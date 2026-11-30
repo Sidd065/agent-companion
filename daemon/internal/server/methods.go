@@ -987,7 +987,14 @@ func (s *Server) registerMethods() {
 
 	// ---- agy management ----
 	m["agy.info"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
-		out := map[string]any{"version": s.CLI.Version(ctx), "settings": s.Mgr.AgySettings(), "dataDir": s.CLI.DataDir}
+		out := map[string]any{
+			"version":                s.CLI.Version(ctx),
+			"settings":               s.Mgr.AgySettings(),
+			"dataDir":                s.CLI.DataDir,
+			"modelProvider":          s.Mgr.AgyModelProvider(),
+			"geminiApiKeyConfigured": s.Mgr.GeminiAPIKeyConfigured(),
+			"geminiBaseUrl":          s.Mgr.GeminiBaseURL(),
+		}
 		if st, err := s.Mgr.UserStatus(ctx); err == nil {
 			out["status"] = st
 		} else {
@@ -1082,6 +1089,12 @@ func (s *Server) registerMethods() {
 			err = s.CLI.SetSetting(in.Key, in.Value)
 		} else {
 			err = errors.New("nothing to save")
+		}
+		if err == nil {
+			if s.CLI != nil {
+				s.CLI.Invalidate()
+			}
+			s.Mgr.OnProviderUpdated("agy")
 		}
 		return map[string]any{"ok": err == nil}, err
 	}

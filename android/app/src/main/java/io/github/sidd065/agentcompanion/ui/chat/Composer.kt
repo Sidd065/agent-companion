@@ -10,9 +10,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,12 +33,15 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AlternateEmail
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -61,6 +67,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -156,6 +165,8 @@ fun Composer(
 ) {
     val ex = LocalExtra.current
     var plusMenu by remember { mutableStateOf(false) }
+    var expandedEditor by remember { mutableStateOf(false) }
+    val showExpand = shouldShowComposerExpandButton(state.value.text)
     val text = state.value.text
     val cursor = state.value.selection.start.coerceIn(0, text.length)
     // Slash command suggestions: "/xyz" as the first token.
@@ -258,23 +269,59 @@ fun Composer(
                         DropdownMenuItem(text = { Text("Commands (/)") }, leadingIcon = { Icon(Icons.Outlined.Code, null) }, onClick = {
                             plusMenu = false; state.setText("/"); runCatching { focus.requestFocus() }
                         })
+                        DropdownMenuItem(text = { Text("Expand prompt editor") }, leadingIcon = { Icon(Icons.Outlined.OpenInFull, null) }, onClick = {
+                            plusMenu = false; expandedEditor = true
+                        })
                     }
                 }
-                TextField(
-                    value = state.value,
-                    onValueChange = { state.value = it },
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp, max = 180.dp).focusRequester(focus),
-                    placeholder = { Text(if (busy) (if (defaultDelivery == "queue") "Queue a message…" else "Steer the agent…") else "Message $agentName…") },
+                Surface(
+                    modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(22.dp),
-                    colors = TextFieldDefaults.colors(
-                        focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh, unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ),
-                    keyboardOptions = KeyboardOptions(imeAction = if (enterSends) ImeAction.Send else ImeAction.Default),
-                    keyboardActions = KeyboardActions(onSend = { send(false) }),
-                    singleLine = false,
-                    maxLines = 8,
-                )
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        TextField(
+                            value = state.value,
+                            onValueChange = { state.value = it },
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp, max = 180.dp).focusRequester(focus),
+                            placeholder = { Text(if (busy) (if (defaultDelivery == "queue") "Queue a message…" else "Steer the agent…") else "Message $agentName…") },
+                            shape = RoundedCornerShape(22.dp),
+                            colors = TextFieldDefaults.colors(
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = if (enterSends) ImeAction.Send else ImeAction.Default),
+                            keyboardActions = KeyboardActions(onSend = { send(false) }),
+                            singleLine = false,
+                            maxLines = 8,
+                        )
+                        if (showExpand) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 6.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                val lineCnt = state.value.text.count { it == '\n' } + 1
+                                Text(
+                                    if (lineCnt > 1) "$lineCnt lines · ${state.value.text.length} chars" else "${state.value.text.length} chars",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ex.muted,
+                                )
+                                IconButton(
+                                    onClick = { expandedEditor = true },
+                                    modifier = Modifier.size(34.dp).testTag("composer_expand_btn"),
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.OpenInFull,
+                                        contentDescription = "Expand prompt",
+                                        modifier = Modifier.size(18.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 Spacer(Modifier.width(6.dp))
                 val showStop = busy && !canSend
                 Box(
@@ -291,6 +338,175 @@ fun Composer(
                         if (showStop) "Stop" else "Send",
                         tint = if (showStop || canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+    }
+
+    if (expandedEditor) {
+        ExpandedPromptDialog(
+            value = state.value,
+            onValueChange = { state.value = it },
+            placeholder = if (busy) (if (defaultDelivery == "queue") "Queue a message…" else "Steer the agent…") else "Message $agentName…",
+            canSend = canSend,
+            attachments = state.attachments,
+            onRemoveAttachment = { idx -> if (idx in state.attachments.indices) state.attachments.removeAt(idx) },
+            onPickPhoto = onPickPhoto,
+            onPickFile = onPickFile,
+            onSend = {
+                expandedEditor = false
+                send(false)
+            },
+            onCollapse = { expandedEditor = false },
+        )
+    }
+}
+
+/**
+ * Pure helper deciding when the inline ChatGPT-style expand prompt button (`OpenInFull`)
+ * appears on the mobile composer: shown once the prompt is multi-line or long enough to
+ * benefit from a full-screen editor, while keeping single short replies uncluttered.
+ */
+fun shouldShowComposerExpandButton(text: String, visualLineCount: Int = 1): Boolean {
+    if (text.isEmpty()) return false
+    return visualLineCount >= 2 || text.contains('\n') || text.length >= 45
+}
+
+/**
+ * Full-screen mobile prompt editor (ChatGPT-style): fills the viewport above the keyboard
+ * with a top-right collapse button (`CloseFullscreen`) and bottom-right circular Send button,
+ * preserving the exact `TextFieldValue` text and cursor selection seamlessly.
+ */
+@Composable
+fun ExpandedPromptDialog(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+    placeholder: String,
+    canSend: Boolean,
+    attachments: List<Pending> = emptyList(),
+    onRemoveAttachment: ((Int) -> Unit)? = null,
+    onPickPhoto: (() -> Unit)? = null,
+    onPickFile: (() -> Unit)? = null,
+    onSend: () -> Unit,
+    onCollapse: () -> Unit,
+) {
+    val ex = LocalExtra.current
+    val expandedFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(40)
+        runCatching { expandedFocus.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onCollapse,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
+        ),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxSize().testTag("expanded_prompt_dialog"),
+            color = MaterialTheme.colorScheme.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .imePadding(),
+            ) {
+                // Top bar with top-right collapse button (matches ChatGPT full-screen editor)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    val lineCnt = if (value.text.isEmpty()) 0 else value.text.count { it == '\n' } + 1
+                    Text(
+                        if (lineCnt > 0) "$lineCnt lines · ${value.text.length} chars" else "Prompt",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ex.muted,
+                    )
+                    IconButton(
+                        onClick = onCollapse,
+                        modifier = Modifier.testTag("composer_collapse_btn"),
+                    ) {
+                        Icon(
+                            Icons.Outlined.CloseFullscreen,
+                            contentDescription = "Collapse prompt",
+                            tint = MaterialTheme.colorScheme.onBackground,
+                        )
+                    }
+                }
+
+                // Full-height scrollable borderless editor
+                TextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp)
+                        .focusRequester(expandedFocus)
+                        .testTag("expanded_prompt_textfield"),
+                    placeholder = { Text(placeholder) },
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    colors = TextFieldDefaults.colors(
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    singleLine = false,
+                )
+
+                // Attachment preview strip if present
+                if (attachments.isNotEmpty() && onRemoveAttachment != null) {
+                    Row(
+                        Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        attachments.forEachIndexed { i, a -> AttachmentChip(a) { onRemoveAttachment(i) } }
+                    }
+                }
+
+                // Bottom action row right above keyboard: optional attach icons on left, prominent Send button on right
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (onPickPhoto != null) {
+                            IconButton(onClick = onPickPhoto) {
+                                Icon(Icons.Outlined.Image, "Attach photo", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (onPickFile != null) {
+                            IconButton(onClick = onPickFile) {
+                                Icon(Icons.Outlined.AttachFile, "Attach file", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(CircleShape)
+                            .background(if (canSend) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+                            .clickable(enabled = canSend, onClick = onSend)
+                            .testTag("expanded_composer_send_btn"),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            Icons.Rounded.ArrowUpward,
+                            contentDescription = "Send",
+                            tint = if (canSend) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }

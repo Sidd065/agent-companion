@@ -1080,18 +1080,10 @@ func (s *Session) start(ctx context.Context, mode string) error {
 			Model: wantModel, Effort: wantThought, Mode: wantMode, AgentName: agentName, ExtraArgs: extra,
 			ResumeAt: resumeAt, ForkFrom: forkOf, Handler: procHandler{s: s}})
 	case isAgy:
-		bin := s.m.cfg.AgyPath
-		env := s.m.agyEnv()
-		if ov, ok := s.m.providerConfig("agy"); ok {
-			if ov.Command != "" {
-				bin = ov.Command
-			}
-			env = providers.MergeEnv(env, ov.Env)
-		}
 		ap, err := agyproc.Start(ctx, agyproc.Options{
-			AgyPath: bin, Cwd: cwd, SkipPermissions: skip, AddDirs: addDirs,
+			AgyPath: s.m.agyBin(), Cwd: cwd, SkipPermissions: skip, AddDirs: addDirs,
 			Sandbox: sandbox, AgentName: agentName, NoTelemetry: noTel, ExtraArgs: extra,
-			LogDir: filepath.Join(s.m.cfg.StateDir, "logs"), Env: env, Handler: procHandler{s: s},
+			LogDir: filepath.Join(s.m.cfg.StateDir, "logs"), Env: s.m.AgyProcessEnv(), Handler: procHandler{s: s},
 		})
 		if err != nil {
 			return err
@@ -1184,6 +1176,9 @@ func (s *Session) start(ctx context.Context, mode string) error {
 	}
 	if setup.Models != nil {
 		s.meta.Models = setup.Models
+		if s.m != nil {
+			s.m.RecordObservedModels(agentID, setup.Models)
+		}
 	}
 	if setup.Modes != nil {
 		s.meta.Modes = setup.Modes

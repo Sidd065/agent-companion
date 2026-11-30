@@ -77,6 +77,9 @@ type Config struct {
 	CodexPath            string            `json:"codexPath,omitempty"`
 	OpenRouterAPIKey     string            `json:"openRouterApiKey,omitempty"`
 	OpenRouterAPIKeyFile string            `json:"openRouterApiKeyFile,omitempty"`
+	GeminiAPIKey         string            `json:"geminiApiKey,omitempty"`
+	GeminiAPIKeyFile     string            `json:"geminiApiKeyFile,omitempty"`
+	GeminiBaseURL        string            `json:"geminiBaseUrl,omitempty"`
 	Env                  map[string]string `json:"env,omitempty"`
 	// ClaudrArgs are the default claude flags `claudr` adds.
 	ClaudrArgs *[]string `json:"claudrArgs,omitempty"`
@@ -265,6 +268,7 @@ func readKeyFileStrict(home, path string) (string, error) {
 		}
 		line = strings.TrimPrefix(line, "export ")
 		line = strings.TrimPrefix(line, "OPENROUTER_API_KEY=")
+		line = strings.TrimPrefix(line, "GEMINI_API_KEY=")
 		line = strings.Trim(line, `"'`)
 		if line != "" {
 			return strings.TrimSpace(line), nil
@@ -298,6 +302,37 @@ func resolveOpenRouterKey(flagKey, flagKeyFile string, cfg Config, home string) 
 	}
 	if strings.TrimSpace(cfg.OpenRouterAPIKeyFile) != "" {
 		if v, err := readKeyFileStrict(home, cfg.OpenRouterAPIKeyFile); err == nil && v != "" {
+			return v, nil
+		}
+	}
+	return "", nil
+}
+
+func resolveGeminiKey(flagKey, flagKeyFile string, cfg Config, home string) (string, error) {
+	if v := strings.TrimSpace(flagKey); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if strings.TrimSpace(flagKeyFile) != "" {
+		return readKeyFileStrict(home, flagKeyFile)
+	}
+	if v := strings.TrimSpace(os.Getenv("GEMINI_API_KEY")); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if envFile := strings.TrimSpace(os.Getenv("GEMINI_API_KEY_FILE")); envFile != "" {
+		if v, err := readKeyFileStrict(home, envFile); err == nil && v != "" {
+			return v, nil
+		}
+	}
+	if v := strings.TrimSpace(cfg.GeminiAPIKey); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if cfg.Env != nil {
+		if v := strings.TrimSpace(cfg.Env["GEMINI_API_KEY"]); v != "" && v != providers.RedactedSecret {
+			return v, nil
+		}
+	}
+	if strings.TrimSpace(cfg.GeminiAPIKeyFile) != "" {
+		if v, err := readKeyFileStrict(home, cfg.GeminiAPIKeyFile); err == nil && v != "" {
 			return v, nil
 		}
 	}
@@ -413,6 +448,8 @@ type serveOptions struct {
 	apk               string
 	openRouterKey     string
 	openRouterKeyFile string
+	geminiKey         string
+	geminiKeyFile     string
 	codexPath         string
 }
 
@@ -423,6 +460,8 @@ func parseServeArgs(cfg Config, defaultAPK string, args []string) (serveOptions,
 	fs.StringVar(&opts.apk, "apk", defaultAPK, "companion APK offered on pairing pages")
 	fs.StringVar(&opts.openRouterKey, "openrouter-api-key", "", "OpenRouter API key (held in daemon memory)")
 	fs.StringVar(&opts.openRouterKeyFile, "openrouter-api-key-file", "", "path to file containing OpenRouter API key")
+	fs.StringVar(&opts.geminiKey, "gemini-api-key", "", "Gemini API key for agy modelProvider=gemini (held in daemon memory)")
+	fs.StringVar(&opts.geminiKeyFile, "gemini-api-key-file", "", "path to file containing Gemini API key")
 	fs.StringVar(&opts.codexPath, "codex-path", "", "path to codex executable")
 	if err := fs.Parse(args); err != nil {
 		return opts, err
@@ -445,6 +484,11 @@ func serve(args []string) int {
 	resolvedORKey, err := resolveOpenRouterKey(opts.openRouterKey, opts.openRouterKeyFile, cfg, p.home)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "serve: openrouter key file: %v\n", err)
+		return 1
+	}
+	resolvedGeminiKey, err := resolveGeminiKey(opts.geminiKey, opts.geminiKeyFile, cfg, p.home)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "serve: gemini key file: %v\n", err)
 		return 1
 	}
 	codexBin := findCodex(p.home, firstNonEmpty(opts.codexPath, cfg.CodexPath))
@@ -478,18 +522,20 @@ func serve(args []string) int {
 	mgr := core.NewManager(core.Config{
 		AgyPath: cfg.AgyPath, ClaudePath: findClaude(p.home, cfg.ClaudePath), CodexPath: codexBin,
 		OpenRouterAPIKey: resolvedORKey, OpenRouterAPIKeyFile: firstNonEmpty(opts.openRouterKeyFile, cfg.OpenRouterAPIKeyFile),
+		GeminiAPIKey: resolvedGeminiKey, GeminiAPIKeyFile: firstNonEmpty(opts.geminiKeyFile, cfg.GeminiAPIKeyFile),
+		GeminiBaseURL: cfg.GeminiBaseURL,
 		Env:      cfg.Env,
 		StateDir: p.state, ConfigDir: p.config, WorktreeDir: filepath.Join(p.share, "worktrees"), HomeDir: p.home,
 		AgyDataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), IdleHibernate: time.Duration(cfg.IdleHibernateMinutes) * time.Minute,
 		MaxLive: cfg.MaxLive, DefaultSkip: skip, AgyAutoAllowReads: cfg.AgyAutoAllowReads, NotifyEvents: cfg.NotifyEvents,
 	}, hub)
-	terms := termManager(p, cfg, mgr.AgyEnv)
+	terms := termManager(p, cfg, mgr.AgyProcessEnv)
 	terms.CodexPath = codexBin
 	terms.CodexLaunch = mgr.CodexTermLaunch
 	if err := terms.Init(); err != nil {
 		log.Printf("terminal init: %v", err)
 	}
-	cli := &agycli.CLI{Agy: cfg.AgyPath, DataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), Gemini: filepath.Join(p.home, ".gemini"), Env: mgr.AgyEnv}
+	cli := &agycli.CLI{Agy: cfg.AgyPath, DataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), Gemini: filepath.Join(p.home, ".gemini"), Env: mgr.AgyProcessEnv}
 	saPath := cfg.FirebaseServiceAccount
 	if saPath == "" {
 		saPath = filepath.Join(p.config, "firebase-service-account.json")
@@ -1651,6 +1697,15 @@ func configCmd(args []string) int {
 			fmt.Println(string(b))
 			return 0
 		}
+		if nk := normalizeConfigKey(args[1]); nk == "agy_model_provider" || nk == "agymodelprovider" {
+			cli := &agycli.CLI{DataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), Gemini: filepath.Join(p.home, ".gemini")}
+			txt, _ := cli.Settings()
+			var s map[string]any
+			_ = json.Unmarshal(agycli.Relax([]byte(txt)), &s)
+			v, _ := s["modelProvider"].(string)
+			fmt.Println(strings.TrimSpace(v))
+			return 0
+		}
 		val, ok := getConfigField(cfg, args[1])
 		if !ok {
 			fmt.Fprintf(os.Stderr, "unknown config key %q\n", args[1])
@@ -1662,6 +1717,23 @@ func configCmd(args []string) int {
 		if len(args) < 3 {
 			fmt.Fprintln(os.Stderr, "usage: agentc config set <key> <value>")
 			return 2
+		}
+		if nk := normalizeConfigKey(args[1]); nk == "agy_model_provider" || nk == "agymodelprovider" {
+			cli := &agycli.CLI{DataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), Gemini: filepath.Join(p.home, ".gemini")}
+			v := strings.ToLower(strings.TrimSpace(args[2]))
+			var err error
+			if v == "" || v == "default" || v == "antigravity" || v == "oauth" {
+				err = cli.SetSetting("modelProvider", nil)
+			} else if v == "gemini" {
+				err = cli.SetSetting("modelProvider", "gemini")
+			} else {
+				err = fmt.Errorf("unsupported agy_model_provider %q (use gemini or default)", args[2])
+			}
+			if err != nil {
+				fmt.Fprintln(os.Stderr, "config set:", err)
+				return 1
+			}
+			return 0
 		}
 		if err := setConfigField(&cfg, args[1], args[2]); err != nil {
 			fmt.Fprintln(os.Stderr, "config set:", err)
@@ -1705,6 +1777,12 @@ func setConfigField(cfg *Config, rawKey, val string) error {
 		cfg.OpenRouterAPIKey = strings.TrimSpace(val)
 	case "openrouter_api_key_file", "openrouterapikeyfile":
 		cfg.OpenRouterAPIKeyFile = strings.TrimSpace(val)
+	case "gemini_api_key", "geminiapikey":
+		cfg.GeminiAPIKey = strings.TrimSpace(val)
+	case "gemini_api_key_file", "geminiapikeyfile":
+		cfg.GeminiAPIKeyFile = strings.TrimSpace(val)
+	case "gemini_base_url", "geminibaseurl", "google_gemini_base_url":
+		cfg.GeminiBaseURL = strings.TrimSpace(val)
 	case "codex_path", "codexpath":
 		cfg.CodexPath = strings.TrimSpace(val)
 	case "claude_path", "claudepath":
@@ -1787,6 +1865,15 @@ func getConfigField(cfg Config, rawKey string) (string, bool) {
 		return "", true
 	case "openrouter_api_key_file", "openrouterapikeyfile":
 		return cfg.OpenRouterAPIKeyFile, true
+	case "gemini_api_key", "geminiapikey":
+		if strings.TrimSpace(cfg.GeminiAPIKey) != "" {
+			return providers.RedactedSecret, true
+		}
+		return "", true
+	case "gemini_api_key_file", "geminiapikeyfile":
+		return cfg.GeminiAPIKeyFile, true
+	case "gemini_base_url", "geminibaseurl", "google_gemini_base_url":
+		return cfg.GeminiBaseURL, true
 	case "codex_path", "codexpath":
 		return cfg.CodexPath, true
 	case "claude_path", "claudepath":
@@ -1865,6 +1952,15 @@ func redactedConfigMap(cfg Config) map[string]any {
 	}
 	if strings.TrimSpace(cfg.OpenRouterAPIKey) != "" {
 		m["openRouterApiKey"] = providers.RedactedSecret
+	}
+	if cfg.GeminiAPIKeyFile != "" {
+		m["geminiApiKeyFile"] = cfg.GeminiAPIKeyFile
+	}
+	if strings.TrimSpace(cfg.GeminiAPIKey) != "" {
+		m["geminiApiKey"] = providers.RedactedSecret
+	}
+	if cfg.GeminiBaseURL != "" {
+		m["geminiBaseUrl"] = cfg.GeminiBaseURL
 	}
 	if cfg.CloudflareCredsFile != "" {
 		m["cloudflareCredsFile"] = cfg.CloudflareCredsFile

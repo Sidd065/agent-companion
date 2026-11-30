@@ -4,6 +4,7 @@ package agyproc
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -293,6 +294,29 @@ func (p *Proc) RSSKiB() int64 {
 
 const forceFileTokenStorageEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 
+// SettingsModelProvider reads `modelProvider` from ~/.gemini/antigravity-cli/settings.json
+// (lowercased and trimmed; "" when unset or unreadable).
+func SettingsModelProvider(home string) string {
+	if strings.TrimSpace(home) == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if strings.TrimSpace(home) == "" {
+		return ""
+	}
+	b, err := os.ReadFile(filepath.Join(home, ".gemini", "antigravity-cli", "settings.json"))
+	if err != nil {
+		return ""
+	}
+	b = []byte(strings.TrimPrefix(string(b), "\xef\xbb\xbf"))
+	var s struct {
+		ModelProvider string `json:"modelProvider"`
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(s.ModelProvider))
+}
+
 // BuildEnv prepares the environment for an `agy` subprocess.
 //
 // When a user logs into `agy` over SSH, agy writes OAuth credentials (including
@@ -304,7 +328,8 @@ const forceFileTokenStorageEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"
 //
 // If the file-based token exists and the caller has not explicitly set
 // AGY_CLI_FORCE_FILE_TOKEN_STORAGE, enable it so `agy acp` uses the same
-// credentials as interactive SSH sessions.
+// credentials as interactive SSH sessions — unless settings.json configures
+// `modelProvider: "gemini"`, which authenticates directly via GEMINI_API_KEY.
 func BuildEnv(base []string) []string {
 	var env []string
 	if len(base) > 0 {
@@ -324,7 +349,7 @@ func BuildEnv(base []string) []string {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
-	if home != "" {
+	if home != "" && SettingsModelProvider(home) != "gemini" {
 		tokPath := filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
 		if info, err := os.Stat(tokPath); err == nil && !info.IsDir() && info.Size() > 0 {
 			env = append(env, forceFileTokenStorageEnv+"=1")

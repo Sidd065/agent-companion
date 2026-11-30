@@ -39,6 +39,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -252,6 +253,7 @@ private fun NewSessionContent(
     var codexModeSheet by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<String?>(null) } // "cwd" | "add"
     var creating by remember { mutableStateOf(false) }
+    var expandedPrompt by remember { mutableStateOf(false) }
 
     LaunchedEffect(conn.config.id) {
         if (cwd.isBlank()) {
@@ -440,11 +442,19 @@ private fun NewSessionContent(
                 }
             }
             // Prompt
-            // A long pasted prompt scrolls inside the field, so the flags and Start stay near.
-            OutlinedTextField(
-                text, { text = it }, modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 280.dp),
-                placeholder = { Text("Describe a task or ask a question…") },
-            )
+            // A long pasted prompt scrolls inside the field, with one-tap full-screen expand.
+            Box(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    text, { text = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 280.dp),
+                    placeholder = { Text("Describe a task or ask a question…") },
+                    trailingIcon = {
+                        IconButton(onClick = { expandedPrompt = true }) {
+                            Icon(Icons.Outlined.OpenInFull, "Expand prompt", modifier = Modifier.size(18.dp))
+                        }
+                    },
+                )
+            }
             if (attachments.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     attachments.forEachIndexed { i, a -> AttachmentChip(a) { attachments.removeAt(i) } }
@@ -543,6 +553,29 @@ private fun NewSessionContent(
                 }
             }
         }
+    }
+    if (expandedPrompt) {
+        var expandedVal by remember(expandedPrompt) {
+            mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(text, androidx.compose.ui.text.TextRange(text.length)))
+        }
+        io.github.sidd065.agentcompanion.ui.chat.ExpandedPromptDialog(
+            value = expandedVal,
+            onValueChange = {
+                expandedVal = it
+                text = it.text
+            },
+            placeholder = "Describe a task or ask a question…",
+            canSend = !creating && cwd.isNotBlank() && (text.isNotBlank() || attachments.isNotEmpty()),
+            attachments = attachments,
+            onRemoveAttachment = { idx -> if (idx in attachments.indices) attachments.removeAt(idx) },
+            onPickPhoto = { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+            onPickFile = { file.launch(arrayOf("*/*")) },
+            onSend = {
+                expandedPrompt = false
+                create()
+            },
+            onCollapse = { expandedPrompt = false },
+        )
     }
     picking?.let { which ->
         DirectoryPicker(conn, start = if (which == "cwd") cwd else "", onDismiss = { picking = null }) { picked ->

@@ -250,7 +250,7 @@ func (m *Manager) shutdownCodex() {
 	}
 }
 
-// OnProviderUpdated refreshes cached OpenRouter credentials, catalog, and agent profiles.
+// OnProviderUpdated refreshes cached credentials, model catalogs, utility processes, and agent profiles.
 func (m *Manager) OnProviderUpdated(id string) {
 	m.codexMu.Lock()
 	br := m.codexBridge
@@ -262,11 +262,18 @@ func (m *Manager) OnProviderUpdated(id string) {
 	if cat != nil {
 		cat.Invalidate()
 	}
+	if id == "" || id == "agy" {
+		m.InvalidateAgyModels()
+		m.ResetUtilityProc()
+	}
 	m.InvalidateAgentsCache()
 }
 
 // ProviderHealthEnv builds the environment slice passed to providers.CheckHealth (never sent over RPC).
 func (m *Manager) ProviderHealthEnv(id string) []string {
+	if id == "agy" {
+		return m.AgyProcessEnv()
+	}
 	env := m.agyEnv()
 	if m.Providers != nil {
 		if pc, ok := m.Providers.Get(id); ok {
@@ -313,25 +320,14 @@ func (m *Manager) ProviderModels(ctx context.Context, provider string, refresh b
 		prov = "codex"
 	}
 
-	if prov != "codex" {
-		res := providers.ProviderModelsResult{
-			Provider:             prov,
-			OpenRouterConfigured: m.OpenRouterConfigured(),
-			NativeAuthConfigured: false,
-			Models:               []providers.ProviderModelInfo{},
-			CustomModels:         []providers.CustomModel{},
-			AvailableModes:       []providers.ProviderModeInfo{},
-			ReasoningEfforts:     []string{"low", "medium", "high"},
-		}
-		if m.Providers != nil {
-			if pc, ok := m.Providers.Get(prov); ok {
-				res.DefaultModelID = pc.DefaultModel
-				if len(pc.CustomModels) > 0 {
-					res.CustomModels = append([]providers.CustomModel(nil), pc.CustomModels...)
-				}
-			}
-		}
-		return res, nil
+	switch prov {
+	case "agy":
+		return m.agyProviderModels(ctx, refresh), nil
+	case "claude":
+		return m.claudeProviderModels(), nil
+	case "codex":
+	default:
+		return m.genericACPProviderModels(prov), nil
 	}
 
 	apiKey := m.OpenRouterAPIKey()

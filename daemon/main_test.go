@@ -212,3 +212,26 @@ func TestConfigSubcommandAndSecretRedaction(t *testing.T) {
 		t.Fatalf("redactedConfigMap env mismatch: %+v", envMap)
 	}
 }
+
+func TestConfigSetGetGeminiAPIKeyAndRedaction(t *testing.T) {
+	var cfg Config
+	if err := setConfigField(&cfg, "gemini_api_key", "AIzaSecret999"); err != nil {
+		t.Fatalf("set gemini_api_key: %v", err)
+	}
+	if err := setConfigField(&cfg, "gemini_base_url", "https://custom.gemini.local"); err != nil {
+		t.Fatalf("set gemini_base_url: %v", err)
+	}
+	if got, ok := getConfigField(cfg, "gemini_api_key"); !ok || got != "***" {
+		t.Fatalf("expected redacted gemini_api_key, got %q ok=%v", got, ok)
+	}
+	if got, ok := getConfigField(cfg, "gemini_base_url"); !ok || got != "https://custom.gemini.local" {
+		t.Fatalf("expected gemini_base_url, got %q ok=%v", got, ok)
+	}
+	rm := redactedConfigMap(cfg)
+	if rm["geminiApiKey"] != "***" {
+		t.Fatalf("expected redacted geminiApiKey in redactedConfigMap, got %v", rm["geminiApiKey"])
+	}
+	if rm["geminiBaseUrl"] != "https://custom.gemini.local" {
+		t.Fatalf("expected geminiBaseUrl in redactedConfigMap, got %v", rm["geminiBaseUrl"])
+	}
+}

@@ -137,9 +137,13 @@ export function mergeAvailableModels(opts: MergeModelsOptions): MergedModelOptio
 
   if (mode === 'draft') {
     const defId = matchingCatalog?.defaultModelId?.trim() || '';
+    const defName =
+      defId
+        ? matchingCatalog?.models?.find((m) => m.modelId === defId)?.name || defId
+        : '';
     out.push({
       modelId: '',
-      name: defId ? `Provider Default (${defId})` : 'Provider Default',
+      name: defName ? `Provider Default (${defName})` : 'Provider Default',
       description: 'Use provider default model',
       provider: agentId,
     });
@@ -556,6 +560,63 @@ export function buildProviderUpsertPayload(
     ...(customModels !== undefined ? { customModels } : {}),
     ...(icon ? { icon } : {}),
     ...(features && features.length > 0 ? { features } : {}),
+  };
+}
+
+export interface AgyProviderUpsertPatch {
+  enabled?: boolean;
+  command?: string;
+  defaultModel?: string;
+  geminiApiKeyInput?: string;
+  clearGeminiApiKey?: boolean;
+  geminiBaseUrl?: string;
+}
+
+/**
+ * Builds a `ProviderConfig` payload for `providers.upsert` for Antigravity (`agy`)
+ * that strictly preserves redacted `"***"` secret env values in `providers.json`
+ * unless the user explicitly enters a new `GEMINI_API_KEY` or clears it.
+ */
+export function buildAgyProviderUpsertPayload(
+  existing: ProviderConfig | undefined | null,
+  patch: AgyProviderUpsertPatch,
+): ProviderConfig {
+  const nextEnv: Record<string, string> = { ...(existing?.env ?? {}) };
+  const trimmedKey = (patch.geminiApiKeyInput ?? '').trim();
+
+  if (patch.clearGeminiApiKey) {
+    nextEnv.GEMINI_API_KEY = '';
+  } else if (trimmedKey && trimmedKey !== '***') {
+    nextEnv.GEMINI_API_KEY = trimmedKey;
+  }
+
+  if (patch.geminiBaseUrl !== undefined) {
+    const base = patch.geminiBaseUrl.trim();
+    if (base) {
+      nextEnv.GOOGLE_GEMINI_BASE_URL = base;
+    } else if ('GOOGLE_GEMINI_BASE_URL' in nextEnv) {
+      nextEnv.GOOGLE_GEMINI_BASE_URL = '';
+    }
+  }
+
+  const hasEnvKeys = Object.keys(nextEnv).length > 0;
+  const command = patch.command !== undefined ? patch.command.trim() : existing?.command;
+  const defaultModel =
+    patch.defaultModel !== undefined ? patch.defaultModel.trim() : existing?.defaultModel;
+
+  return {
+    id: 'agy',
+    name: existing?.name || 'Antigravity (agy)',
+    driver: 'agy',
+    enabled: patch.enabled ?? existing?.enabled ?? true,
+    builtin: true,
+    ...(command ? { command } : {}),
+    ...(hasEnvKeys ? { env: nextEnv } : {}),
+    ...(defaultModel ? { defaultModel } : {}),
+    ...(existing?.customModels !== undefined ? { customModels: existing.customModels } : {}),
+    ...(existing?.args && existing.args.length > 0 ? { args: existing.args } : {}),
+    ...(existing?.icon ? { icon: existing.icon } : {}),
+    ...(existing?.features && existing.features.length > 0 ? { features: existing.features } : {}),
   };
 }
 

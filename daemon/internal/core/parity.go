@@ -37,6 +37,8 @@ type SearchHit struct {
 	Kind      string `json:"kind"` // session | message | file
 	SessionID string `json:"sessionId,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
+	Agent     string `json:"agent,omitempty"`
+	MatchKind string `json:"matchKind,omitempty"` // title | user | agent | thought | tool | plan | perm | notice | aside | history
 	Title     string `json:"title"`
 	Snippet   string `json:"snippet,omitempty"`
 	Path      string `json:"path,omitempty"`
@@ -653,56 +655,7 @@ func matchAllTerms(foldedHaystack string, terms []string) bool {
 	return true
 }
 
-// GlobalSearch searches across session titles and transcript messages, supporting
-// quoted exact phrases ("...") and multi-token queries with Unicode-safe folding.
-func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, limit int) []SearchHit {
-	terms := parseSearchTerms(query)
-	if len(terms) == 0 {
-		return []SearchHit{}
-	}
-	if limit <= 0 || limit > 100 {
-		limit = 40
-	}
-	var hits []SearchHit
-
-	for _, s := range m.all() {
-		s.mu.Lock()
-		meta := s.meta
-		items := append([]*Item(nil), s.tr.Items...)
-		s.mu.Unlock()
-		if projectID != "" && meta.ProjectID != projectID {
-			continue
-		}
-		combinedMeta := foldSearchText(meta.Title + " " + meta.Branch)
-		if matchAllTerms(combinedMeta, terms) {
-			hits = append(hits, SearchHit{
-				Kind: "session", SessionID: meta.ID, ProjectID: meta.ProjectID,
-				Title: meta.Title, Snippet: meta.LastText, Path: meta.Cwd, UpdatedAt: meta.UpdatedAt,
-			})
-		}
-		for i := len(items) - 1; i >= 0 && len(hits) < limit; i-- {
-			it := items[i]
-			if it.Kind != "user" && it.Kind != "agent" {
-				continue
-			}
-			if snip, ok := caseFoldTermsSnippet(it.Text, terms, 40, 80); ok {
-				hits = append(hits, SearchHit{
-					Kind: "message", SessionID: meta.ID, ProjectID: meta.ProjectID,
-					Title: meta.Title, Snippet: snip, UpdatedAt: it.Ts,
-				})
-				break
-			}
-		}
-		if len(hits) >= limit {
-			break
-		}
-	}
-	sort.SliceStable(hits, func(i, j int) bool { return hits[i].UpdatedAt > hits[j].UpdatedAt })
-	if len(hits) > limit {
-		hits = hits[:limit]
-	}
-	return hits
-}
+// GlobalSearch is implemented in search.go.
 
 func caseFoldSnippet(text, queryLower string, contextRunesBefore, contextRunesAfter int) (string, bool) {
 	if queryLower == "" {

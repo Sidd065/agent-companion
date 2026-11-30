@@ -75,8 +75,8 @@ func (m *Manager) asideAgy(ctx context.Context, s *Session, question string) (st
 
 	h := &asideHandler{}
 	p, err := agyproc.Start(ctx, agyproc.Options{
-		AgyPath: m.cfg.AgyPath, Cwd: cwd, AddDirs: addDirs, AgentName: agentName, NoTelemetry: noTel,
-		LogDir: filepath.Join(m.cfg.StateDir, "logs"), Env: m.agyEnv(), Handler: h,
+		AgyPath: m.agyBin(), Cwd: cwd, AddDirs: addDirs, AgentName: agentName, NoTelemetry: noTel,
+		LogDir: filepath.Join(m.cfg.StateDir, "logs"), Env: m.AgyProcessEnv(), Handler: h,
 	})
 	if err != nil {
 		return "", err

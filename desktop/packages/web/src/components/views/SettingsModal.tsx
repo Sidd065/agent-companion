@@ -33,7 +33,7 @@ import type {
 import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/appStore.js';
 import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
-import { buildProviderUpsertPayload } from '../../utils/codexModels.js';
+import { buildAgyProviderUpsertPayload, buildProviderUpsertPayload } from '../../utils/codexModels.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
 
 const TABS = [
@@ -149,6 +149,15 @@ export const SettingsModal: React.FC = () => {
   const [codexDefaultModelInput, setCodexDefaultModelInput] = useState('');
   const [codexSaving, setCodexSaving] = useState(false);
   const [codexRefreshing, setCodexRefreshing] = useState(false);
+
+  // Antigravity (agy) & Gemini API configuration state
+  const [agyEnabled, setAgyEnabled] = useState(true);
+  const [agyModelProvider, setAgyModelProvider] = useState<'' | 'gemini'>('');
+  const [agyGeminiApiKeyInput, setAgyGeminiApiKeyInput] = useState('');
+  const [agyGeminiBaseUrlInput, setAgyGeminiBaseUrlInput] = useState('');
+  const [agyDefaultModelInput, setAgyDefaultModelInput] = useState('');
+  const [agySaving, setAgySaving] = useState(false);
+  const [agyRefreshing, setAgyRefreshing] = useState(false);
   const [newCustomSlug, setNewCustomSlug] = useState('');
   const [newCustomName, setNewCustomName] = useState('');
 
@@ -200,6 +209,8 @@ export const SettingsModal: React.FC = () => {
   const providersLoading = Boolean(hostId) && (!providersReadyForHost || providersFetching);
   const codexCatalog = hostId ? providerCatalogs[providerCatalogKey(hostId, 'codex')] : undefined;
   const codexCfg = useMemo(() => providerConfigs.find((c) => c.id === 'codex'), [providerConfigs]);
+  const agyCatalog = hostId ? providerCatalogs[providerCatalogKey(hostId, 'agy')] : undefined;
+  const agyCfg = useMemo(() => providerConfigs.find((c) => c.id === 'agy'), [providerConfigs]);
 
   const prevSettingsHostRef = useRef(hostId);
   useEffect(() => {
@@ -208,6 +219,7 @@ export const SettingsModal: React.FC = () => {
       resetProvidersRequestTracker(providersTrackerRef.current);
       setProvidersFetching(false);
       setCodexApiKeyInput('');
+      setAgyGeminiApiKeyInput('');
       setProviderHealth({});
       setHealth(null);
     }
@@ -229,6 +241,21 @@ export const SettingsModal: React.FC = () => {
         setCodexEnabled(cx?.enabled ?? true);
         setCodexCommandInput(cx?.command ?? '');
         setCodexDefaultModelInput(cx?.defaultModel ?? '');
+        const ag = cfgs.find((c) => c.id === 'agy');
+        setAgyEnabled(ag?.enabled ?? true);
+        setAgyDefaultModelInput(ag?.defaultModel ?? '');
+        setAgyGeminiBaseUrlInput(ag?.env?.GOOGLE_GEMINI_BASE_URL ?? '');
+        try {
+          const info = await callHost<{ modelProvider?: string; geminiBaseUrl?: string }>(hId, 'agy.info', {});
+          if (isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) {
+            setAgyModelProvider(info?.modelProvider === 'gemini' ? 'gemini' : '');
+            if (!ag?.env?.GOOGLE_GEMINI_BASE_URL && info?.geminiBaseUrl) {
+              setAgyGeminiBaseUrlInput(info.geminiBaseUrl);
+            }
+          }
+        } catch {
+          // ignore if agy not installed on host
+        }
       } catch {
         if (!isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) return;
         setProvidersState({ hostId: hId, configs: [], loaded: true });
@@ -294,6 +321,7 @@ export const SettingsModal: React.FC = () => {
       }
       void checkHealthAll();
       void loadProviderModels(hostId, 'codex', false);
+      void loadProviderModels(hostId, 'agy', false);
     }
     if (tab === 'health') {
       void loadHostHealth();
@@ -356,7 +384,7 @@ export const SettingsModal: React.FC = () => {
     general: 'notification notifications desktop tray working shelf group threads shortcut enter follow-up steer queue action required completed halted auto-allow antigravity read requests',
     appearance: 'theme light dark font size obsidian paper tokyo catppuccin solarized custom css chat width math katex',
     hosts: 'pair host remote daemon devices unpair cloudflare static quick tunnel url',
-    providers: 'providers acp claude codex antigravity openrouter api key custom model slug',
+    providers: 'providers acp claude codex antigravity agy gemini modelprovider openrouter api key custom model slug',
     chat: 'chat diffs wrap word split unified',
     keybindings: 'keyboard shortcuts keybindings hotkeys ctrl',
     projects: 'projects scripts worktree git init clone',
@@ -421,6 +449,72 @@ export const SettingsModal: React.FC = () => {
       pushToast({ text: 'Refreshed Codex & OpenRouter model catalog', level: 'info' });
     } finally {
       setCodexRefreshing(false);
+    }
+  };
+
+  const agyAgentProfile = (targetHost?.agents ?? []).find((a) => a.id === 'agy');
+  const agyHealth = providerHealth.agy;
+  const agyHasStoredGeminiKey =
+    Boolean(agyCfg?.env?.GEMINI_API_KEY) || Boolean(agyCatalog?.geminiApiKeyConfigured);
+  const agyEffectiveMode: '' | 'gemini' =
+    agyModelProvider || (agyCatalog?.modelProvider === 'gemini' ? 'gemini' : '');
+
+  const handleSaveAgy = async (clearGeminiApiKey = false, overrideMode?: '' | 'gemini') => {
+    if (!hostId) return;
+    const nextMode = overrideMode !== undefined ? overrideMode : agyModelProvider;
+    setAgySaving(true);
+    try {
+      let existingAgy = agyCfg;
+      if (!providersReadyForHost) {
+        try {
+          const fresh = await callHost<{ configs?: ProviderConfig[] }>(hostId, 'providers.list', {});
+          existingAgy = (fresh?.configs ?? []).find((c) => c.id === 'agy');
+        } catch {
+          // proceed with best available config
+        }
+      }
+      const payload = buildAgyProviderUpsertPayload(existingAgy, {
+        enabled: agyEnabled,
+        defaultModel: agyDefaultModelInput,
+        geminiApiKeyInput: clearGeminiApiKey ? '' : agyGeminiApiKeyInput,
+        clearGeminiApiKey,
+        geminiBaseUrl: agyGeminiBaseUrlInput,
+      });
+      await callHost(hostId, 'providers.upsert', payload);
+      await callHost(hostId, 'agy.settings.set', {
+        key: 'modelProvider',
+        value: nextMode === 'gemini' ? 'gemini' : null,
+      });
+      setAgyGeminiApiKeyInput('');
+      setAgyModelProvider(nextMode);
+      await Promise.all([
+        refreshHostInfo(hostId),
+        hydrateProvidersForHost(hostId),
+        checkHealthAll(),
+        loadProviderModels(hostId, 'agy', true),
+      ]);
+      pushToast({
+        text: clearGeminiApiKey
+          ? 'Cleared stored Gemini API key'
+          : `Saved Antigravity settings (${nextMode === 'gemini' ? 'Gemini API Key' : 'Antigravity OAuth'})`,
+        level: 'success',
+      });
+    } catch (e) {
+      pushToast({ text: `Save Antigravity failed: ${(e as Error).message}`, level: 'error' });
+    } finally {
+      setAgySaving(false);
+    }
+  };
+
+  const handleRefreshAgyCatalog = async () => {
+    if (!hostId || agyRefreshing) return;
+    setAgyRefreshing(true);
+    try {
+      await loadProviderModels(hostId, 'agy', true);
+      await checkHealthAll();
+      pushToast({ text: 'Refreshed Antigravity model catalog', level: 'info' });
+    } finally {
+      setAgyRefreshing(false);
     }
   };
 
@@ -1244,10 +1338,201 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Dedicated Antigravity (agy) & Gemini API Key Card */}
+                <div
+                  data-testid="agy-provider-card"
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)] p-4 space-y-3.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {agyAgentProfile?.available || agyHealth?.available ? (
+                          <CheckCircle2 className="w-4 h-4 text-[var(--success)]" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-[var(--warning)]" />
+                        )}
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          Antigravity (agy) &amp; Gemini API
+                        </span>
+                        <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                          AGY · acp
+                        </span>
+                        {(agyHealth?.version || agyAgentProfile?.version) && (
+                          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                            {agyHealth?.version || agyAgentProfile?.version}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span
+                          data-testid="agy-auth-mode-badge"
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${
+                            agyEffectiveMode === 'gemini'
+                              ? agyHasStoredGeminiKey
+                                ? 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]'
+                                : 'border-[var(--warning)]/40 bg-[var(--warning)]/10 text-[var(--warning)]'
+                              : 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                          }`}
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          {agyEffectiveMode === 'gemini'
+                            ? agyHasStoredGeminiKey
+                              ? 'Gemini API Key Ready'
+                              : 'Gemini API Key Missing'
+                            : 'Antigravity OAuth (Default)'}
+                        </span>
+                        <span className="text-[10.5px] text-[var(--text-muted)] font-mono">
+                          {agyCatalog?.models.length ?? 0} models
+                        </span>
+                      </div>
+                      {(agyHealth?.message || agyCatalog?.authError || agyAgentProfile?.reason) && (
+                        <div className="text-[10.5px] text-[var(--text-secondary)]">
+                          {agyHealth?.message || agyCatalog?.authError || agyAgentProfile?.reason}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="agy-enabled-checkbox"
+                          checked={agyEnabled}
+                          onChange={(e) => setAgyEnabled(e.target.checked)}
+                        />
+                        Enabled
+                      </label>
+                      <button
+                        type="button"
+                        data-testid="agy-refresh-catalog-btn"
+                        disabled={agyRefreshing || !hostId}
+                        onClick={() => void handleRefreshAgyCatalog()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${agyRefreshing ? 'animate-spin' : ''}`} />
+                        Refresh Models
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Backend Selector: OAuth vs Gemini API Key */}
+                  <div className="space-y-2.5 pt-2 border-t border-[var(--border)]">
+                    <div>
+                      <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                        Model Provider Backend (<code className="font-mono text-[10px]">~/.gemini/antigravity-cli/settings.json</code>)
+                      </div>
+                      <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          data-testid="agy-provider-oauth-btn"
+                          onClick={() => setAgyModelProvider('')}
+                          className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                            agyModelProvider !== 'gemini'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Antigravity OAuth (Default)
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="agy-provider-gemini-btn"
+                          onClick={() => setAgyModelProvider('gemini')}
+                          className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
+                            agyModelProvider === 'gemini'
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
+                              : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                          }`}
+                        >
+                          Gemini API Key (modelProvider: gemini)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="sm:col-span-2">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                            GEMINI_API_KEY (write-only · stored in providers.json)
+                          </label>
+                          {agyHasStoredGeminiKey && (
+                            <div className="flex items-center gap-2 shrink-0 whitespace-nowrap">
+                              <span className="font-mono text-[10.5px] text-[var(--success)]">
+                                Stored: ***
+                              </span>
+                              <button
+                                type="button"
+                                data-testid="agy-clear-key-btn"
+                                disabled={agySaving || providersLoading}
+                                onClick={() => void handleSaveAgy(true)}
+                                className="text-[10.5px] text-[var(--danger)] hover:underline cursor-pointer"
+                              >
+                                Clear key
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <input
+                          type="password"
+                          data-testid="agy-gemini-key-input"
+                          value={agyGeminiApiKeyInput}
+                          onChange={(e) => setAgyGeminiApiKeyInput(e.target.value)}
+                          placeholder={
+                            agyHasStoredGeminiKey
+                              ? 'Leave blank to keep stored GEMINI_API_KEY (***), or paste a new key'
+                              : 'AIza...'
+                          }
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          Custom Gemini Base URL (optional)
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="agy-gemini-baseurl-input"
+                          value={agyGeminiBaseUrlInput}
+                          onChange={(e) => setAgyGeminiBaseUrlInput(e.target.value)}
+                          placeholder="GOOGLE_GEMINI_BASE_URL (optional)"
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1">
+                          Default Model Override (optional)
+                        </label>
+                        <input
+                          type="text"
+                          data-testid="agy-default-model-input"
+                          value={agyDefaultModelInput}
+                          onChange={(e) => setAgyDefaultModelInput(e.target.value)}
+                          placeholder={agyCatalog?.defaultModelId || 'Use agy settings.json default'}
+                          className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        data-testid="agy-save-btn"
+                        disabled={agySaving || providersLoading || !hostId}
+                        onClick={() => void handleSaveAgy(false)}
+                        className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        {agySaving ? 'Saving…' : 'Save Antigravity Settings'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
                 {/* Other Built-in & Registered Providers */}
                 <div className="space-y-2">
                   {(targetHost?.agents ?? [])
-                    .filter((ag) => ag.id !== 'codex')
+                    .filter((ag) => ag.id !== 'codex' && ag.id !== 'agy')
                     .map((ag) => {
                       const hl = providerHealth[ag.id];
                       const cfg = providerConfigs.find((c) => c.id === ag.id);
@@ -1694,7 +1979,7 @@ export const SettingsModal: React.FC = () => {
                   hosts.
                 </p>
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.1'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.2'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

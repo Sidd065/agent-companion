@@ -39,6 +39,8 @@ var Capabilities = []string{
 	"remain_on_exit",
 	"providers.codex",
 	"providers.openrouter",
+	"providers.agy.gemini",
+	"search.fulltext",
 	"customModels",
 	"tunnel.cloudflare",
 	"notifications.filter",
@@ -566,6 +568,9 @@ func (s *Server) registerParityMethods() {
 		if err != nil {
 			return nil, err
 		}
+		if s.CLI != nil && (saved.ID == "agy" || saved.ID == "") {
+			s.CLI.Invalidate()
+		}
 		s.Mgr.OnProviderUpdated(saved.ID)
 		return saved.Redacted(), nil
 	}
@@ -573,6 +578,9 @@ func (s *Server) registerParityMethods() {
 		in, _ := bind[idParam](p)
 		if err := s.Mgr.Providers.Remove(in.ID); err != nil {
 			return nil, err
+		}
+		if s.CLI != nil && in.ID == "agy" {
+			s.CLI.Invalidate()
 		}
 		s.Mgr.OnProviderUpdated(in.ID)
 		return map[string]any{"ok": true}, nil

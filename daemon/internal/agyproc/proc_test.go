@@ -58,3 +58,25 @@ func TestBuildEnvRespectsExplicitOverride(t *testing.T) {
 		t.Fatalf("expected explicit override %s=0 to be preserved, got ok=%v val=%q", forceFileTokenStorageEnv, ok, v)
 	}
 }
+
+func TestBuildEnvSkipsForceFileTokenStorageForGeminiProvider(t *testing.T) {
+	home := t.TempDir()
+	tokDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(tokDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokDir, "antigravity-oauth-token"), []byte(`{"token":"x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tokDir, "settings.json"), []byte(`{"modelProvider":"gemini"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := SettingsModelProvider(home); got != "gemini" {
+		t.Fatalf("SettingsModelProvider = %q, want gemini", got)
+	}
+	env := BuildEnv([]string{"HOME=" + home, "GEMINI_API_KEY=test-key"})
+	if v, ok := envVal(env, forceFileTokenStorageEnv); ok {
+		t.Fatalf("expected %s unset when modelProvider=gemini, got %q", forceFileTokenStorageEnv, v)
+	}
+}

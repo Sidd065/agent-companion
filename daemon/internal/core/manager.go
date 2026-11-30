@@ -39,6 +39,9 @@ type Config struct {
 	OpenRouterAPIKey     string
 	OpenRouterAPIKeyFile string
 	OpenRouterBaseURL    string // optional override for hermetic tests
+	GeminiAPIKey         string
+	GeminiAPIKeyFile     string
+	GeminiBaseURL        string
 	Env                  map[string]string
 	StateDir             string
 	ConfigDir            string
@@ -103,8 +106,13 @@ type Manager struct {
 	codexMu         sync.Mutex
 	codexStateDir   string
 	codexStateOwned bool
-	codexBridge     *codex.Bridge
-	codexCatalog    *codex.Catalog
+	codexBridge      *codex.Bridge
+	codexCatalog     *codex.Catalog
+	agyModelsMu      sync.Mutex
+	agyModels        []providers.ProviderModelInfo
+	agyModelsAt      time.Time
+	observedModelsMu sync.Mutex
+	observedModels   map[string][]acp.Model
 	stopCh          chan struct{}
 	stopOnce        sync.Once
 	stopped         atomic.Bool
@@ -591,7 +599,17 @@ func (m *Manager) defaultModel(agent string) string {
 		return codex.DefaultModelID(cfgDef, m.OpenRouterConfigured(), codex.HasNativeOpenAIAuth(m.CodexHome(), m.cfg.HomeDir, m.ProviderHealthEnv("codex")))
 	}
 	if agent != "agy" {
+		if m.Providers != nil {
+			if pc, ok := m.Providers.Get(agent); ok && strings.TrimSpace(pc.DefaultModel) != "" {
+				return strings.TrimSpace(pc.DefaultModel)
+			}
+		}
 		return "" // the agent's own default
+	}
+	if m.Providers != nil {
+		if pc, ok := m.Providers.Get("agy"); ok && strings.TrimSpace(pc.DefaultModel) != "" {
+			return strings.TrimSpace(pc.DefaultModel)
+		}
 	}
 	if v, _ := m.AgySettings()["model"].(string); v != "" {
 		return v
@@ -608,8 +626,8 @@ func (m *Manager) utility(ctx context.Context) (*agyproc.Proc, error) {
 	if m.util != nil && m.util.Alive() {
 		return m.util, nil
 	}
-	p, err := agyproc.Start(ctx, agyproc.Options{AgyPath: m.cfg.AgyPath, Cwd: m.cfg.HomeDir,
-		LogDir: filepath.Join(m.cfg.StateDir, "logs"), Env: m.agyEnv(), Handler: utilHandler{}})
+	p, err := agyproc.Start(ctx, agyproc.Options{AgyPath: m.agyBin(), Cwd: m.cfg.HomeDir,
+		LogDir: filepath.Join(m.cfg.StateDir, "logs"), Env: m.AgyProcessEnv(), Handler: utilHandler{}})
 	if err != nil {
 		return nil, err
 	}

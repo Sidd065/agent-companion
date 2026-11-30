@@ -220,6 +220,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const [modelSearch, setModelSearch] = useState('');
   const [pickerAgent, setPickerAgent] = useState('');
   const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(false);
 
   // Autocomplete popover state
   const [acKind, setAcKind] = useState<'file' | 'slash' | 'skill' | null>(null);
@@ -858,21 +859,29 @@ export const Composer: React.FC<ComposerProps> = ({
       ? providerCatalogs[providerCatalogKey(hostId, activePickerAgent)]
       : undefined;
 
-  // Preload dynamic provider catalog for BOTH currentAgentId and activePickerAgent
+  // Preload dynamic provider catalog for BOTH currentAgentId and activePickerAgent once connected
   useEffect(() => {
-    if (!hostId || !currentAgentId) return;
+    if (!hostId || !currentAgentId || host?.state !== 'connected') return;
     void loadProviderModels(hostId, currentAgentId, false);
-  }, [hostId, currentAgentId, loadProviderModels]);
+  }, [hostId, host?.state, currentAgentId, loadProviderModels]);
 
   useEffect(() => {
-    if (!hostId || !activePickerAgent || activePickerAgent === currentAgentId) return;
+    if (!hostId || !activePickerAgent || activePickerAgent === currentAgentId || host?.state !== 'connected') return;
     void loadProviderModels(hostId, activePickerAgent, false);
-  }, [hostId, activePickerAgent, currentAgentId, loadProviderModels]);
+  }, [hostId, host?.state, activePickerAgent, currentAgentId, loadProviderModels]);
 
   useEffect(() => {
-    if (!modelPickerOpen || !hostId || !activePickerAgent) return;
-    void loadProviderModels(hostId, activePickerAgent, false);
-  }, [modelPickerOpen, hostId, activePickerAgent, loadProviderModels]);
+    if (!modelPickerOpen || !hostId || !activePickerAgent || host?.state !== 'connected') return;
+    let alive = true;
+    const hasExisting = Boolean(providerCatalogs[providerCatalogKey(hostId, activePickerAgent)]?.models?.length);
+    if (!hasExisting) setCatalogLoading(true);
+    void loadProviderModels(hostId, activePickerAgent, false).finally(() => {
+      if (alive) setCatalogLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [modelPickerOpen, hostId, host?.state, activePickerAgent, loadProviderModels]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const currentAgentObj = agents.find((a) => a.id === currentAgentId);
 
@@ -937,7 +946,13 @@ export const Composer: React.FC<ComposerProps> = ({
         scopedCurrentCustomModels.find((c) => c.slug === draftConfig.model)?.name;
       return matched && matched !== draftConfig.model ? `${matched}` : draftConfig.model;
     }
-    return currentCatalog?.defaultModelId ? `Default (${currentCatalog.defaultModelId})` : 'Default model';
+    if (currentCatalog?.defaultModelId) {
+      const defName =
+        currentCatalog.models.find((m) => m.modelId === currentCatalog.defaultModelId)?.name ||
+        currentCatalog.defaultModelId;
+      return `Default (${defName})`;
+    }
+    return 'Default model';
   }, [
     mode,
     currentModelId,
@@ -1688,7 +1703,11 @@ export const Composer: React.FC<ComposerProps> = ({
                               }
                             }
                           }}
-                          placeholder="Search or enter OpenRouter slug (e.g. google/gemini-3-flash-preview)..."
+                          placeholder={
+                            agentSupportsCustomModels(activePickerAgent)
+                              ? 'Search or enter OpenRouter slug (e.g. google/gemini-3-flash-preview)...'
+                              : `Search ${activePickerAgent || 'provider'} models...`
+                          }
                           className="flex-1 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg-base)] px-2.5 py-1 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
                         />
                         <button
@@ -1736,7 +1755,32 @@ export const Composer: React.FC<ComposerProps> = ({
                         </div>
                       )}
 
+                      {activeCatalog?.authError && (
+                        <div
+                          data-testid="model-picker-auth-error"
+                          className="rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2.5 py-1.5 text-[11px] text-[var(--text-secondary)] space-y-1"
+                        >
+                          <div className="text-[var(--warning)] font-medium">Authentication needed for {activePickerAgent}</div>
+                          <div className="text-[10.5px] leading-snug">{activeCatalog.authError}</div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModelPickerOpen(false);
+                              openSettingsTab('providers');
+                            }}
+                            className="text-[10.5px] font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Configure in Providers settings →
+                          </button>
+                        </div>
+                      )}
+
                       <div className="max-h-44 overflow-y-auto space-y-0.5">
+                        {catalogLoading && filteredResult.visible.filter((m) => m.modelId).length === 0 && (
+                          <div className="px-2 py-2 text-[11px] text-[var(--text-muted)] text-center">
+                            Loading {activePickerAgent} models…
+                          </div>
+                        )}
                         {filteredResult.visible.map((m) => {
                           const isFav = settings.favoriteModels.includes(m.modelId);
                           const isSel = m.modelId === currentModelId && activePickerAgent === currentAgentId;
@@ -1747,7 +1791,9 @@ export const Composer: React.FC<ComposerProps> = ({
                               ? 'OpenRouter'
                               : m.provider === 'openai'
                                 ? 'OpenAI'
-                                : '';
+                                : m.provider === 'gemini'
+                                  ? 'Gemini API'
+                                  : '';
                           return (
                             <div
                               key={m.modelId || 'default'}

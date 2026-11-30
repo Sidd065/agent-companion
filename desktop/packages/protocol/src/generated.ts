@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 2 as const;
 
-export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers"] as const;
+export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","search.fulltext","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers"] as const;
 export type ServerCapability = (typeof SERVER_CAPABILITIES)[number];
 
 export interface WireHello {
@@ -410,6 +410,8 @@ export interface SearchHit {
   kind: string;
   sessionId?: string;
   projectId?: string;
+  agent?: string;
+  matchKind?: string;
   title: string;
   snippet?: string;
   path?: string;
@@ -716,6 +718,9 @@ export interface ProviderModelsResult {
   defaultModelId: string;
   openRouterConfigured: boolean;
   nativeAuthConfigured: boolean;
+  modelProvider?: string;
+  geminiApiKeyConfigured?: boolean;
+  authError?: string;
   models: ProviderModelInfo[];
   customModels: CustomModel[];
   availableModes: ProviderModeInfo[];

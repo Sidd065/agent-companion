@@ -48,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -59,6 +60,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -98,9 +100,16 @@ import io.github.sidd065.agentcompanion.ui.components.dateBucket
 import io.github.sidd065.agentcompanion.ui.components.relTime
 import io.github.sidd065.agentcompanion.ui.components.rememberHomeDir
 import io.github.sidd065.agentcompanion.ui.components.shortPath
+import io.github.sidd065.agentcompanion.core.SearchHit
+import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -212,6 +221,8 @@ fun SessionsScreen() {
     }.collectAsState(emptyList())
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var remoteSearching by remember { mutableStateOf(false) }
+    var remoteHits by remember { mutableStateOf<Map<String, Pair<HostConnection, SearchHit>>>(emptyMap()) }
     var refreshing by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
     var notesFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
@@ -221,18 +232,93 @@ fun SessionsScreen() {
         runCatching { block() }.onFailure { snack.showSnackbar("$label failed: ${it.message}") }
     }
 
-    val visible = hosted.filter { (c, s) ->
-        val f = when (filter) {
-            "working" -> s.busy && !s.needsInput
-            "input" -> s.needsInput
-            "idle" -> !s.busy && !s.needsInput && !s.archived && !s.settled
-            "settled" -> s.settled && !s.archived
-            "archived" -> s.archived
-            else -> !s.archived && !s.settled
+    // Remote full-text search across all session transcripts & on-disk histories when typing >= 2 chars
+    LaunchedEffect(query, conns, projectFilter) {
+        val qTrim = query.trim()
+        if (qTrim.length < 2 || conns.isEmpty()) {
+            remoteHits = emptyMap()
+            remoteSearching = false
+            return@LaunchedEffect
         }
-        f && (agentFilter == null || s.agent == agentFilter) &&
-            (projectFilter == null || "${c.config.id}:${s.projectId}" == projectFilter) &&
-            matchesSessionSearch(query, s, settings.noteFor(c.config.id, s.id)?.text.orEmpty())
+        remoteSearching = true
+        delay(220)
+        val merged = LinkedHashMap<String, Pair<HostConnection, SearchHit>>()
+        coroutineScope {
+            conns.map { c ->
+                async {
+                    val projParam = projectFilter?.let { pf ->
+                        if (pf.startsWith("${c.config.id}:")) pf.removePrefix("${c.config.id}:") else ""
+                    }.orEmpty()
+                    val hits = runCatching {
+                        c.rpc.call("search.query", params {
+                            put("query", qTrim)
+                            if (projParam.isNotBlank()) put("projectId", projParam)
+                            put("limit", 40)
+                        }, timeoutMs = 15_000).decode(ListSerializer(SearchHit.serializer()))
+                    }.getOrDefault(emptyList())
+                    c to hits
+                }
+            }.awaitAll().forEach { (c, hits) ->
+                for (hit in hits) {
+                    val sid = hit.sessionId ?: continue
+                    val key = "${c.config.id}:$sid"
+                    val prev = merged[key]?.second
+                    if (prev == null || (hit.kind == "message" && !hit.snippet.isNullOrBlank() && (prev.kind != "message" || prev.snippet.isNullOrBlank()))) {
+                        merged[key] = c to hit
+                    }
+                }
+            }
+        }
+        remoteHits = merged
+        remoteSearching = false
+    }
+
+    val qTrim = query.trim()
+    val visible = remember(hosted, filter, agentFilter, projectFilter, qTrim, remoteHits, settings) {
+        val seen = HashSet<String>()
+        val out = ArrayList<Pair<HostConnection, SessionSummary>>()
+        for ((c, s) in hosted) {
+            val key = "${c.config.id}:${s.id}"
+            val remoteHit = if (qTrim.length >= 2) remoteHits[key]?.second else null
+            val f = when (filter) {
+                "working" -> s.busy && !s.needsInput
+                "input" -> s.needsInput
+                "idle" -> !s.busy && !s.needsInput && !s.archived && !s.settled
+                "settled" -> s.settled && !s.archived
+                "archived" -> s.archived
+                else -> (!s.archived && !s.settled) || remoteHit != null
+            }
+            if (!f) continue
+            if (agentFilter != null && s.agent != agentFilter) continue
+            if (projectFilter != null && "${c.config.id}:${s.projectId}" != projectFilter && remoteHit == null) continue
+            if (qTrim.isNotEmpty()) {
+                val localOk = matchesSessionSearch(qTrim, s, settings.noteFor(c.config.id, s.id)?.text.orEmpty())
+                if (!localOk && remoteHit == null) continue
+            }
+            seen += key
+            out += (c to s)
+        }
+        if (qTrim.length >= 2 && (filter == "all" || filter == "idle")) {
+            for ((key, pair) in remoteHits) {
+                if (key in seen) continue
+                val (c, hit) = pair
+                val sid = hit.sessionId ?: continue
+                val hitAgent = hit.agent.ifBlank { "agy" }
+                if (agentFilter != null && hitAgent != agentFilter) continue
+                seen += key
+                out += (c to SessionSummary(
+                    id = sid,
+                    agent = hitAgent,
+                    title = hit.title.ifBlank { "Untitled session" },
+                    cwd = hit.path.orEmpty(),
+                    projectId = hit.projectId,
+                    state = "history",
+                    updatedAt = hit.updatedAt,
+                    createdAt = hit.updatedAt,
+                ))
+            }
+        }
+        out
     }
     val agentsPresent = sessions.map { it.agent }.distinct().sorted()
     val counts = mapOf(
@@ -245,7 +331,7 @@ fun SessionsScreen() {
             TopAppBar(
                 title = {
                     if (searching) {
-                        OutlinedTextField(query, { query = it }, placeholder = { Text("Filter by title, folder or text") }, singleLine = true,
+                        OutlinedTextField(query, { query = it }, placeholder = { Text("Search sessions & all message text") }, singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(end = 8.dp))
                     } else {
                         Box {
@@ -338,10 +424,17 @@ fun SessionsScreen() {
                         Icons.AutoMirrored.Outlined.Chat, "What are we building?",
                         if (multi && hostFilter == null) "Start an agent session in any folder on any of your computers." else "Start an agent session in any folder on ${conn.config.label}.",
                     ) { Button(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }) { Text("Start your first session") } }
+                    visible.isEmpty() && remoteSearching -> LoadingBox(text = "Searching all sessions…")
                     visible.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing here", null)
-                    else -> SessionList(visible, hostedTerms, settings.groupBy, multi && hostFilter == null,
-                        noteLookup = { hId, sId -> settings.noteFor(hId, sId)?.text },
-                        onOpen = { (c, s) -> nav.navigate(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
+                    else -> Column(Modifier.fillMaxSize()) {
+                        if (remoteSearching) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                        }
+                        SessionList(visible, hostedTerms, settings.groupBy, multi && hostFilter == null,
+                            noteLookup = { hId, sId -> settings.noteFor(hId, sId)?.text },
+                            matchLookup = { hId, sId -> if (qTrim.length >= 2) remoteHits["$hId:$sId"]?.second else null },
+                            onOpen = { (c, s) -> nav.navigate(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
+                    }
                 }
             }
         }
@@ -377,6 +470,7 @@ private fun SessionList(
     groupBy: String,
     showHost: Boolean,
     noteLookup: (String, String) -> String? = { _, _ -> null },
+    matchLookup: (String, String) -> SearchHit? = { _, _ -> null },
     onOpen: (Pair<HostConnection, SessionSummary>) -> Unit,
     onLong: (Pair<HostConnection, SessionSummary>) -> Unit,
 ) {
@@ -410,15 +504,19 @@ private fun SessionList(
         if (pinned.isNotEmpty()) {
             item { GroupHeader("Pinned") }
             items(pinned, key = { "p:" + it.first.config.id + it.second.id }) { p ->
+                val hit = matchLookup(p.first.config.id, p.second.id)
                 SessionRow(p.second, p.first.rememberHomeDir(), Modifier.combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }),
-                    host = if (showHost) p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id))
+                    host = if (showHost) p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id),
+                    matchSnippet = hit?.snippet, matchKind = hit?.matchKind)
             }
         }
         groups.forEach { (g, items) ->
             if (g.isNotEmpty()) item(key = "h:$g") { GroupHeader(g) }
             items(items, key = { it.first.config.id + it.second.id }) { p ->
+                val hit = matchLookup(p.first.config.id, p.second.id)
                 SessionRow(p.second, p.first.rememberHomeDir(), Modifier.combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }).animateItem(),
-                    host = if (showHost && groupBy != "host") p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id))
+                    host = if (showHost && groupBy != "host") p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id),
+                    matchSnippet = hit?.snippet, matchKind = hit?.matchKind)
             }
         }
     }
@@ -463,7 +561,7 @@ fun termStateLabel(s: String): String = when {
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = this.combinedClickable(onClick = onClick)
 
 @Composable
-fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null) {
+fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null, matchSnippet: String? = null, matchKind: String? = null) {
     val ex = LocalExtra.current
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attention) }
@@ -513,12 +611,34 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
                     }
                 }
             }
-            s.lastText?.takeIf { it.isNotBlank() }?.let {
-                Text(
-                    io.github.sidd065.agentcompanion.ui.chat.plainPreview(it).take(200), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
+            if (!matchSnippet.isNullOrBlank()) {
+                val tag = matchKind?.takeIf { it.isNotBlank() && it !in setOf("title", "user", "agent") }
+                    ?.let { "[$it] " }.orEmpty()
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.Top) {
+                        Icon(Icons.Outlined.Search, null, Modifier.padding(top = 2.dp).size(13.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            tag + matchSnippet.take(220),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            } else {
+                s.lastText?.takeIf { it.isNotBlank() }?.let {
+                    Text(
+                        io.github.sidd065.agentcompanion.ui.chat.plainPreview(it).take(200), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp),
+                    )
+                }
             }
         }
     }

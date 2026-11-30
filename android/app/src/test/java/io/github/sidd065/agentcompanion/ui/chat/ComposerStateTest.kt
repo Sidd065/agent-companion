@@ -1,7 +1,9 @@
 package io.github.sidd065.agentcompanion.ui.chat
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ComposerStateTest {
@@ -27,5 +29,13 @@ class ComposerStateTest {
         a.setText("draft")
         assertSame(a, Drafts.of("h1", "s1"))
         assertEquals("", Drafts.of("h2", "s1").value.text)
+    }
+
+    @Test fun expandButtonVisibilityRules() {
+        assertFalse(shouldShowComposerExpandButton(""))
+        assertFalse(shouldShowComposerExpandButton("Quick reply"))
+        assertTrue(shouldShowComposerExpandButton("This\nIs a\nMulti\nLine"))
+        assertTrue(shouldShowComposerExpandButton("A single longer prompt line that crosses forty-five chars easily"))
+        assertTrue(shouldShowComposerExpandButton("Short wrapped", visualLineCount = 2))
     }
 }

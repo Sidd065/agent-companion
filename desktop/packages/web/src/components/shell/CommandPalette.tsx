@@ -87,7 +87,7 @@ export const CommandPalette: React.FC = () => {
     const timer = setTimeout(() => {
       void Promise.allSettled(
         connectedHosts.map(async (h) => {
-          const hits = await callHost<SearchHit[]>(h.creds.id, 'search.query', { query: qTrim, limit: 10 });
+          const hits = await callHost<SearchHit[]>(h.creds.id, 'search.query', { query: qTrim, limit: 25 });
           return (Array.isArray(hits) ? hits : []).map((hit) => ({
             ...hit,
             hostId: h.creds.id,
@@ -276,19 +276,29 @@ export const CommandPalette: React.FC = () => {
       ? list.filter((a) => matchesClientSearch(q, a.label, a.detail, a.group))
       : list.slice(0, 28);
 
-    // Append message search hits across all connected daemons
+    // Append full-text search hits across all connected daemons (deduped cleanly)
+    const seenHitSessions = new Set<string>();
     for (const hit of remoteHits) {
-      if (hit.kind === 'message' && hit.sessionId) {
-        const prefix = hostList.length > 1 ? `${hit.hostName} · ` : '';
-        filtered.push({
-          id: `hit-${hit.hostId}-${hit.sessionId}-${hit.updatedAt}`,
-          label: plainInlineTitle(hit.title) || hit.sessionId,
-          detail: `${prefix}${hit.snippet || ''}`,
-          group: 'Message Matches',
-          icon: <Search className="w-4 h-4 text-[var(--accent)]" />,
-          run: () => { selectSession(hit.hostId, hit.sessionId!); close(); },
-        });
+      if (!hit.sessionId) continue;
+      const skey = `${hit.hostId}:${hit.sessionId}`;
+      if (hit.kind === 'session' && filtered.some((a) => a.id === `sess-${hit.hostId}-${hit.sessionId}`)) {
+        continue;
       }
+      if (seenHitSessions.has(`${hit.kind}:${skey}`)) continue;
+      seenHitSessions.add(`${hit.kind}:${skey}`);
+      const hostPrefix = hostList.length > 1 ? `${hit.hostName} · ` : '';
+      const kindTag =
+        hit.matchKind && hit.matchKind !== 'title' && hit.matchKind !== 'user' && hit.matchKind !== 'agent'
+          ? `[${hit.matchKind}] `
+          : '';
+      filtered.push({
+        id: `hit-${hit.kind}-${hit.hostId}-${hit.sessionId}-${hit.updatedAt}`,
+        label: plainInlineTitle(hit.title) || hit.sessionId,
+        detail: `${hostPrefix}${kindTag}${hit.snippet || hit.path || ''}`,
+        group: hit.kind === 'message' ? 'Message Matches' : 'History Threads',
+        icon: <Search className="w-4 h-4 text-[var(--accent)]" />,
+        run: () => { selectSession(hit.hostId, hit.sessionId!); close(); },
+      });
     }
     return filtered;
   }, [

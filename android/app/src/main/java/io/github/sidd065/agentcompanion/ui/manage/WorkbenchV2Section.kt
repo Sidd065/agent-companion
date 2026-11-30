@@ -71,7 +71,11 @@ import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 
 /**
@@ -139,6 +143,51 @@ internal fun buildCodexProviderUpsertConfig(
 }
 
 /**
+ * Pure helper for building the `providers.upsert` payload for Antigravity (`agy`) / Gemini API
+ * while strictly preserving `"***"` secrets unless explicitly updated or cleared.
+ */
+internal fun buildAgyProviderUpsertConfig(
+    existing: ProviderConfig?,
+    agentProfile: AgentProfile?,
+    typedGeminiKey: String,
+    clearStoredKey: Boolean,
+    geminiBaseUrl: String,
+    defaultModel: String,
+): ProviderConfig {
+    val trimmedKey = typedGeminiKey.trim()
+    val trimmedBase = geminiBaseUrl.trim()
+    val m = (existing?.env ?: emptyMap()).toMutableMap()
+    when {
+        clearStoredKey -> m["GEMINI_API_KEY"] = ""
+        trimmedKey.isNotEmpty() && trimmedKey != "***" -> m["GEMINI_API_KEY"] = trimmedKey
+        "GEMINI_API_KEY" in m -> m["GEMINI_API_KEY"] = "***"
+    }
+    if (trimmedBase.isNotEmpty()) {
+        m["GOOGLE_GEMINI_BASE_URL"] = trimmedBase
+    } else if ("GOOGLE_GEMINI_BASE_URL" in m) {
+        m["GOOGLE_GEMINI_BASE_URL"] = ""
+    }
+    val nextEnv: Map<String, String>? = if (m.isEmpty()) null else m
+    return if (existing != null) {
+        existing.copy(
+            env = nextEnv,
+            defaultModel = defaultModel.trim(),
+        )
+    } else {
+        ProviderConfig(
+            id = "agy",
+            name = agentProfile?.name?.ifBlank { "Antigravity (agy)" } ?: "Antigravity (agy)",
+            driver = "agy",
+            enabled = true,
+            env = nextEnv,
+            defaultModel = defaultModel.trim(),
+            builtin = true,
+            features = agentProfile?.features.orEmpty(),
+        )
+    }
+}
+
+/**
  * Protocol v2 management cards: Local Usage & Cost, Scheduled Tasks, Linux Host Health/PSI, and Providers.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -158,6 +207,7 @@ fun WorkbenchV2Section(
     val projects by conn.projects.collectAsState()
     val providerModelsMap by conn.providerModels.collectAsState()
     val codexModels = providerModelsMap["codex"]
+    val agyModels = providerModelsMap["agy"]
 
     var rangeKey by remember { mutableStateOf("30d") }
     var usage by remember(conn.config.id) { mutableStateOf<UsageSummary?>(null) }
@@ -171,6 +221,10 @@ fun WorkbenchV2Section(
     var showNewTask by remember(conn.config.id) { mutableStateOf(false) }
     var showAddCustomModel by remember(conn.config.id) { mutableStateOf(false) }
     var showConfigureCodex by remember(conn.config.id) { mutableStateOf(false) }
+    var showConfigureAgy by remember(conn.config.id) { mutableStateOf(false) }
+    var agyModelProvider by remember(conn.config.id) { mutableStateOf("") }
+    var agyGeminiKeyConfigured by remember(conn.config.id) { mutableStateOf(false) }
+    var agyGeminiBaseUrl by remember(conn.config.id) { mutableStateOf("") }
 
     LaunchedEffect(conn.config.id, reloadKey, localRefresh, rangeKey) {
         usage = runCatching {
@@ -208,11 +262,21 @@ fun WorkbenchV2Section(
                 ?: emptyList()
         }.getOrDefault(emptyList())
         runCatching { conn.fetchProviderModels("codex", refresh = false) }
+        runCatching { conn.fetchProviderModels("agy", refresh = false) }
+        runCatching {
+            val info = conn.rpc.call("agy.info").jsonObject
+            agyModelProvider = info["modelProvider"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            agyGeminiKeyConfigured = info["geminiApiKeyConfigured"]?.jsonPrimitive?.booleanOrNull == true
+            agyGeminiBaseUrl = info["geminiBaseUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        }
     }
 
     val codexConfig = providersList?.configs?.firstOrNull { it.id == "codex" }
     val codexAgent = (providersList?.agents?.firstOrNull { it.id == "codex" })
         ?: agents.firstOrNull { it.id == "codex" }
+    val agyConfig = providersList?.configs?.firstOrNull { it.id == "agy" }
+    val agyAgent = (providersList?.agents?.firstOrNull { it.id == "agy" })
+        ?: agents.firstOrNull { it.id == "agy" }
     val customModels = remember(codexModels, codexConfig, settings.customCodexModels) {
         (codexModels?.customModels.orEmpty() + codexConfig?.customModels.orEmpty() + settings.customCodexModels)
             .map { CustomModel(slug = it.slug.trim(), name = it.name.trim()) }
@@ -400,6 +464,10 @@ fun WorkbenchV2Section(
                     }
                 },
                 onConfigureCodex = { showConfigureCodex = true },
+                agyModelProvider = agyModelProvider.ifBlank { agyModels?.modelProvider.orEmpty() },
+                agyGeminiKeyConfigured = agyGeminiKeyConfigured || agyConfig?.env?.get("GEMINI_API_KEY")?.isNotBlank() == true || agyModels?.geminiApiKeyConfigured == true,
+                agyModelsCount = agyModels?.models?.size,
+                onConfigureAgy = { showConfigureAgy = true },
             )
         }
     }
@@ -587,6 +655,118 @@ fun WorkbenchV2Section(
             dismissButton = { TextButton(onClick = { showConfigureCodex = false }) { Text("Cancel") } },
         )
     }
+
+    if (showConfigureAgy) {
+        val effectiveProv = agyModelProvider.ifBlank { agyModels?.modelProvider.orEmpty() }
+        val hasStoredGemKey = agyGeminiKeyConfigured || agyConfig?.env?.get("GEMINI_API_KEY")?.isNotBlank() == true || agyModels?.geminiApiKeyConfigured == true
+        var selectedMode by remember(conn.config.id, effectiveProv) { mutableStateOf(if (effectiveProv == "gemini") "gemini" else "") }
+        var geminiKey by remember(conn.config.id) { mutableStateOf("") }
+        var clearGemKey by remember(conn.config.id) { mutableStateOf(false) }
+        var baseUrl by remember(conn.config.id, agyGeminiBaseUrl, agyConfig) {
+            mutableStateOf(agyConfig?.env?.get("GOOGLE_GEMINI_BASE_URL").orEmpty().ifBlank { agyGeminiBaseUrl })
+        }
+        var agyDefModel by remember(conn.config.id, agyConfig) { mutableStateOf(agyConfig?.defaultModel.orEmpty()) }
+
+        AlertDialog(
+            onDismissRequest = { showConfigureAgy = false },
+            title = { Text("Configure Antigravity (agy)") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Backend (settings.json modelProvider)", style = MaterialTheme.typography.labelMedium)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = selectedMode != "gemini",
+                            onClick = { selectedMode = "" },
+                            label = { Text("OAuth (Default)") },
+                        )
+                        FilterChip(
+                            selected = selectedMode == "gemini",
+                            onClick = { selectedMode = "gemini" },
+                            label = { Text("Gemini API Key") },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = geminiKey,
+                        onValueChange = {
+                            geminiKey = it
+                            if (it.isNotBlank()) clearGemKey = false
+                        },
+                        label = { Text("GEMINI_API_KEY") },
+                        placeholder = {
+                            Text(
+                                if (hasStoredGemKey && !clearGemKey) {
+                                    "Configured (*** — leave blank to keep)"
+                                } else {
+                                    "AIza…"
+                                },
+                            )
+                        },
+                        visualTransformation = PasswordVisualTransformation(),
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (hasStoredGemKey) {
+                        FilterChip(
+                            selected = clearGemKey,
+                            onClick = {
+                                clearGemKey = !clearGemKey
+                                if (clearGemKey) geminiKey = ""
+                            },
+                            label = { Text(if (clearGemKey) "Will clear stored key on save" else "Clear stored key") },
+                        )
+                    }
+                    OutlinedTextField(
+                        value = baseUrl,
+                        onValueChange = { baseUrl = it },
+                        label = { Text("GOOGLE_GEMINI_BASE_URL (optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = agyDefModel,
+                        onValueChange = { agyDefModel = it },
+                        label = { Text("Default model (optional)") },
+                        placeholder = { Text(agyModels?.defaultModelId?.ifBlank { "Use agy settings.json" } ?: "Use agy settings.json") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val payloadCfg = buildAgyProviderUpsertConfig(
+                            existing = agyConfig,
+                            agentProfile = agyAgent,
+                            typedGeminiKey = geminiKey,
+                            clearStoredKey = clearGemKey,
+                            geminiBaseUrl = baseUrl,
+                            defaultModel = agyDefModel,
+                        )
+                        val modeToSave = selectedMode
+                        showConfigureAgy = false
+                        g.scope.launch {
+                            runCatching {
+                                val json = AppJson.encodeToJsonElement(ProviderConfig.serializer(), payloadCfg).jsonObject
+                                conn.rpc.call("providers.upsert", json)
+                                conn.rpc.call("agy.settings.set", params {
+                                    put("key", "modelProvider")
+                                    if (modeToSave == "gemini") put("value", "gemini") else put("value", JsonNull)
+                                })
+                                conn.fetchProviderModels("agy", refresh = true)
+                            }.onSuccess {
+                                scope.launch { snack.showSnackbar("Saved Antigravity configuration") }
+                                localRefresh++
+                            }.onFailure {
+                                scope.launch { snack.showSnackbar("Save failed: ${it.message}") }
+                            }
+                        }
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showConfigureAgy = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -608,6 +788,10 @@ private fun ProvidersCard(
     onAddCustomModel: () -> Unit,
     onRemoveCustomModel: (String) -> Unit,
     onConfigureCodex: () -> Unit,
+    agyModelProvider: String = "",
+    agyGeminiKeyConfigured: Boolean = false,
+    agyModelsCount: Int? = null,
+    onConfigureAgy: () -> Unit = {},
 ) {
     val ex = LocalExtra.current
     val healthById = remember(providerHealth) { providerHealth.associateBy { it.id } }
@@ -730,6 +914,38 @@ private fun ProvidersCard(
                             "Configure key & default…"
                         } else {
                             "Set OpenRouter key…"
+                        },
+                    )
+                }
+            }
+
+            HorizontalDivider()
+
+            Text("Antigravity (agy) & Gemini API", style = MaterialTheme.typography.labelLarge)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (agyModelProvider == "gemini") {
+                    Pill(
+                        if (agyGeminiKeyConfigured) "Gemini API key ready" else "Gemini API key missing",
+                        if (agyGeminiKeyConfigured) ex.success else ex.warning,
+                    )
+                } else {
+                    Pill("Antigravity OAuth", MaterialTheme.colorScheme.primary)
+                }
+                agyModelsCount?.let { count ->
+                    Pill("$count models", MaterialTheme.colorScheme.primary)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = onConfigureAgy) {
+                    Text(
+                        if (agyModelProvider == "gemini" && !agyGeminiKeyConfigured) {
+                            "Set Gemini API key…"
+                        } else {
+                            "Configure agy / Gemini API…"
                         },
                     )
                 }

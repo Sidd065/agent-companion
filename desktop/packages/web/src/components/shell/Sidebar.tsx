@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
 import { confirmAction } from './ConfirmDialog.js';
 import {
@@ -17,8 +17,9 @@ import {
   Server,
   StickyNote,
   Trash2,
+  X,
 } from 'lucide-react';
-import type { SessionSummary } from '@agentc/protocol';
+import type { SearchHit, SessionSummary } from '@agentc/protocol';
 import { threadKey, useApp } from '../../state/appStore.js';
 import { matchesClientSearch, nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
 
@@ -83,24 +84,122 @@ export const Sidebar: React.FC = () => {
   const [workingShelfOpen, setWorkingShelfOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
   const [collapsedProjectGroups, setCollapsedProjectGroups] = useState<Record<string, boolean>>({});
+  const [remoteSearchHits, setRemoteSearchHits] = useState<Record<string, SearchHit & { hostId: string; hostName: string }>>({});
+  const [remoteSearching, setRemoteSearching] = useState(false);
+  const remoteSearchSeqRef = useRef(0);
+
+  // Full-text session search across all connected hosts whenever user types >= 2 chars
+  useEffect(() => {
+    const qTrim = query.trim();
+    const targetHosts = hostList.filter(
+      (h) => h.state === 'connected' && (selectedHostFilter === 'all' || h.creds.id === selectedHostFilter),
+    );
+    if (qTrim.length < 2 || targetHosts.length === 0) {
+      remoteSearchSeqRef.current++;
+      setRemoteSearchHits({});
+      setRemoteSearching(false);
+      return;
+    }
+    const seq = ++remoteSearchSeqRef.current;
+    setRemoteSearching(true);
+    const timer = setTimeout(() => {
+      void Promise.allSettled(
+        targetHosts.map(async (h) => {
+          let projectIdParam = '';
+          if (selectedProjectFilter !== 'all') {
+            if (selectedProjectFilter.startsWith(`${h.creds.id}:`)) {
+              projectIdParam = selectedProjectFilter.slice(h.creds.id.length + 1);
+            } else if (!selectedProjectFilter.includes(':')) {
+              projectIdParam = selectedProjectFilter;
+            }
+          }
+          const hits = await callHost<SearchHit[]>(h.creds.id, 'search.query', {
+            query: qTrim,
+            ...(projectIdParam ? { projectId: projectIdParam } : {}),
+            limit: 40,
+          });
+          return (Array.isArray(hits) ? hits : []).map((hit) => ({
+            ...hit,
+            hostId: h.creds.id,
+            hostName: formatHostDisplayName(h, hostList),
+          }));
+        }),
+      ).then((results) => {
+        if (seq !== remoteSearchSeqRef.current) return;
+        const map: Record<string, SearchHit & { hostId: string; hostName: string }> = {};
+        for (const r of results) {
+          if (r.status !== 'fulfilled') continue;
+          for (const hit of r.value) {
+            if (!hit.sessionId) continue;
+            const key = threadKey(hit.hostId, hit.sessionId);
+            const prev = map[key];
+            // Prefer a message match with a real snippet over a title-only hit
+            if (!prev || (hit.kind === 'message' && hit.snippet && (prev.kind !== 'message' || !prev.snippet))) {
+              map[key] = hit;
+            }
+          }
+        }
+        setRemoteSearchHits(map);
+        setRemoteSearching(false);
+      });
+    }, 180);
+    return () => clearTimeout(timer);
+  }, [query, hostList, selectedHostFilter, selectedProjectFilter, callHost]);
 
   const filteredSessions = useMemo(() => {
     const q = query.trim();
-    return allSessions.filter((s) => {
-      if (s.archived) return false;
-      if (selectedHostFilter !== 'all' && s.hostId !== selectedHostFilter) return false;
+    const seen = new Set<string>();
+    const out: RowSession[] = [];
+    for (const s of allSessions) {
+      const key = threadKey(s.hostId, s.id);
+      const remoteHit = q ? remoteSearchHits[key] : undefined;
+      if (s.archived && !remoteHit) continue;
+      if (selectedHostFilter !== 'all' && s.hostId !== selectedHostFilter) continue;
       if (selectedProjectFilter !== 'all' && `${s.hostId}:${s.projectId || ''}` !== selectedProjectFilter && s.projectId !== selectedProjectFilter) {
-        return false;
+        if (!remoteHit) continue;
       }
       if (q) {
-        const noteText = sessionNotes[threadKey(s.hostId, s.id)]?.text;
-        if (!matchesClientSearch(q, s.title, s.cwd, s.branch, s.agent, s.hostName, noteText)) {
-          return false;
+        const noteText = sessionNotes[key]?.text;
+        const localMatch = matchesClientSearch(q, s.title, s.cwd, s.branch, s.agent, s.hostName, s.lastText, noteText);
+        if (!localMatch && !remoteHit) {
+          continue;
         }
       }
-      return true;
-    });
-  }, [allSessions, query, selectedHostFilter, selectedProjectFilter, sessionNotes]);
+      seen.add(key);
+      out.push(s);
+    }
+    if (q) {
+      for (const [key, hit] of Object.entries(remoteSearchHits)) {
+        if (seen.has(key) || !hit.sessionId) continue;
+        seen.add(key);
+        out.push({
+          id: hit.sessionId,
+          agent: hit.agent || 'agy',
+          title: hit.title || 'Untitled session',
+          cwd: hit.path || '',
+          projectId: hit.projectId,
+          state: 'history',
+          updatedAt: hit.updatedAt || 0,
+          createdAt: hit.updatedAt || 0,
+          archived: false,
+          pinned: false,
+          settled: false,
+          turns: 0,
+          pendingPermissions: 0,
+          queued: 0,
+          known: true,
+          live: false,
+          skipPermissions: false,
+          contextUsed: 0,
+          contextSize: 0,
+          usage: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 0 },
+          hostId: hit.hostId,
+          hostName: hit.hostName,
+        });
+      }
+    }
+    return out;
+  }, [allSessions, query, remoteSearchHits, selectedHostFilter, selectedProjectFilter, sessionNotes]);
 
   const { pinned, working, active, settled } = useMemo(() => {
     const pinnedList: RowSession[] = [];
@@ -241,6 +340,24 @@ export const Sidebar: React.FC = () => {
           {plainInlineTitle(s.title) || 'Untitled session'}
         </div>
 
+        {query.trim().length >= 2 && remoteSearchHits[threadKey(s.hostId, s.id)]?.snippet && (
+          <div
+            data-testid={`sidebar-search-snippet-${s.id}`}
+            className="flex items-start gap-1 mt-0.5 text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 border-l-2 border-[var(--accent)] rounded-r px-1.5 py-0.5 line-clamp-2"
+          >
+            <Search className="w-2.5 h-2.5 shrink-0 mt-0.5 text-[var(--accent)]" />
+            <span className="truncate">
+              {remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind &&
+              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'title' &&
+              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'user' &&
+              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'agent'
+                ? `[${remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind}] `
+                : ''}
+              {remoteSearchHits[threadKey(s.hostId, s.id)]?.snippet}
+            </span>
+          </div>
+        )}
+
         {nextNoteSummary(sessionNotes[threadKey(s.hostId, s.id)]?.text) && (
           <div className="flex items-center gap-1 mt-0.5 text-[10.5px] text-[var(--accent)] truncate">
             <StickyNote className="w-2.5 h-2.5 shrink-0" />
@@ -345,7 +462,7 @@ export const Sidebar: React.FC = () => {
           </button>
         </div>
 
-        {/* Search threads */}
+        {/* Search threads & all session text */}
         <div className="relative">
           <Search className="w-3.5 h-3.5 absolute left-2.5 top-2 text-[var(--text-muted)]" />
           <input
@@ -353,9 +470,21 @@ export const Sidebar: React.FC = () => {
             data-testid="sidebar-search-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter threads…"
-            className="w-full pl-8 pr-2.5 py-1.5 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
+            placeholder="Search threads & messages…"
+            className="w-full pl-8 pr-7 py-1.5 text-xs rounded-md bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--accent)]"
           />
+          {remoteSearching ? (
+            <Loader2 className="w-3.5 h-3.5 absolute right-2 top-2 animate-spin text-[var(--accent)]" />
+          ) : query ? (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+              className="absolute right-1.5 top-1.5 p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          ) : null}
         </div>
 
         {/* Multi-host selector chips */}

@@ -61,11 +61,18 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
 
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
 
-  // Load dynamic provider catalog for Draft mode
+  // Preload dynamic provider catalogs for Draft mode once the target host connects
   useEffect(() => {
-    if (!targetHostId || !effectiveAgent) return;
-    void loadProviderModels(targetHostId, effectiveAgent, false);
-  }, [targetHostId, effectiveAgent, loadProviderModels]);
+    if (!targetHostId || targetHost?.state !== 'connected') return;
+    if (effectiveAgent) {
+      void loadProviderModels(targetHostId, effectiveAgent, false);
+    }
+    for (const ag of targetHost.agents ?? []) {
+      if (ag.available && ag.id && ag.id !== effectiveAgent) {
+        void loadProviderModels(targetHostId, ag.id, false);
+      }
+    }
+  }, [targetHostId, targetHost?.state, targetHost?.agents, effectiveAgent, loadProviderModels]);
 
   // Ensure draft has valid hostId, cwd, default agent, and supported mode
   useEffect(() => {

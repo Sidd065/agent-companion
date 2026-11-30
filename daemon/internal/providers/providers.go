@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentc/internal/agyproc"
 )
 
 // RedactedSecret masks non-empty secret environment values over RPC and CLI output.
@@ -70,14 +72,17 @@ type ProviderModeInfo struct {
 
 // ProviderModelsResult is the response payload of `providers.models`.
 type ProviderModelsResult struct {
-	Provider             string              `json:"provider"`
-	DefaultModelID       string              `json:"defaultModelId"`
-	OpenRouterConfigured bool                `json:"openRouterConfigured"`
-	NativeAuthConfigured bool                `json:"nativeAuthConfigured"`
-	Models               []ProviderModelInfo `json:"models"`
-	CustomModels         []CustomModel       `json:"customModels"`
-	AvailableModes       []ProviderModeInfo  `json:"availableModes"`
-	ReasoningEfforts     []string            `json:"reasoningEfforts"`
+	Provider               string              `json:"provider"`
+	DefaultModelID         string              `json:"defaultModelId"`
+	OpenRouterConfigured   bool                `json:"openRouterConfigured"`
+	NativeAuthConfigured   bool                `json:"nativeAuthConfigured"`
+	ModelProvider          string              `json:"modelProvider,omitempty"`
+	GeminiAPIKeyConfigured bool                `json:"geminiApiKeyConfigured,omitempty"`
+	AuthError              string              `json:"authError,omitempty"`
+	Models                 []ProviderModelInfo `json:"models"`
+	CustomModels           []CustomModel       `json:"customModels"`
+	AvailableModes         []ProviderModeInfo  `json:"availableModes"`
+	ReasoningEfforts       []string            `json:"reasoningEfforts"`
 }
 
 // HealthResult reports live diagnostics for a provider.
@@ -459,17 +464,42 @@ func CheckHealth(ctx context.Context, id, driver, command string, env []string) 
 			res.Message = "Run `claude auth login` on this host"
 		}
 	case "agy":
-		actx, acancel := context.WithTimeout(ctx, 8*time.Second)
-		acmd := exec.CommandContext(actx, resolved, "models")
-		if len(env) > 0 {
-			acmd.Env = env
+		modelProv := agyproc.SettingsModelProvider(home)
+		gemKey := envGet(env, "GEMINI_API_KEY")
+		hasGemKey := gemKey != "" && gemKey != RedactedSecret
+		if modelProv == "gemini" && !hasGemKey {
+			res.AuthStatus = "unauthenticated"
+			res.Message = `agy settings.json uses modelProvider "gemini", but GEMINI_API_KEY is not configured in agentc (set it in Providers settings or via agentc config set gemini_api_key <key>)`
+			break
 		}
+		actx, acancel := context.WithTimeout(ctx, 15*time.Second)
+		acmd := exec.CommandContext(actx, resolved, "models")
+		acmd.Env = append(agyproc.BuildEnv(env), "NO_COLOR=1", "AGY_CLI_HIDE_LOGO=1", "TERM=dumb")
 		aout, aerr := acmd.CombinedOutput()
 		acancel()
-		if aerr == nil && len(strings.TrimSpace(string(aout))) > 0 {
+		outStr := strings.TrimSpace(string(aout))
+		if aerr == nil && strings.Contains(outStr, "\t") {
 			res.AuthStatus = "ok"
+			if modelProv == "gemini" {
+				res.Message = "Gemini API key configured (modelProvider: gemini)"
+			} else {
+				res.Message = "Antigravity OAuth active"
+			}
+		} else if aerr == nil && len(outStr) > 0 {
+			res.AuthStatus = "ok"
+			if modelProv == "gemini" {
+				res.Message = "Gemini API key configured (modelProvider: gemini)"
+			}
 		} else {
-			res.AuthStatus = "unknown"
+			res.AuthStatus = "unauthenticated"
+			msg := outStr
+			if msg == "" && aerr != nil {
+				msg = aerr.Error()
+			}
+			if len(msg) > 260 {
+				msg = msg[:260] + "…"
+			}
+			res.Message = msg
 		}
 	case "codex":
 		if res.Version != "" && !codexVersionSupported(res.Version) {
