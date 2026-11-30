@@ -627,10 +627,10 @@ func TestTier5_04_OpenRouterAffordCapPersistsAcrossSessions(t *testing.T) {
 
 	reqs := suiteMockOR.ResponsesRequests()
 	if beforeS2 != 2 || len(reqs) != 3 {
-		t.Fatalf("expected 2 requests for s1 (8192->448) + 1 request for s2 (448), got beforeS2=%d total=%d", beforeS2, len(reqs))
+		t.Fatalf("expected 2 requests for s1 (65536->448) + 1 request for s2 (448), got beforeS2=%d total=%d", beforeS2, len(reqs))
 	}
-	if reqs[0].MaxOutputTokens != 8192 || reqs[1].MaxOutputTokens != 448 || reqs[2].MaxOutputTokens != 448 {
-		t.Fatalf("expected max_output_tokens [8192, 448, 448], got [%d, %d, %d]",
+	if reqs[0].MaxOutputTokens != 65536 || reqs[1].MaxOutputTokens != 448 || reqs[2].MaxOutputTokens != 448 {
+		t.Fatalf("expected max_output_tokens [65536, 448, 448], got [%d, %d, %d]",
 			reqs[0].MaxOutputTokens, reqs[1].MaxOutputTokens, reqs[2].MaxOutputTokens)
 	}
 }

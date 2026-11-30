@@ -22,7 +22,7 @@ import (
 
 const (
 	DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
-	DefaultMaxOutputTokens   = 8192
+	DefaultMaxOutputTokens   = 65536
 	DefaultAffordCapTTL      = 5 * time.Minute
 )
 
@@ -36,12 +36,13 @@ var (
 // /v1/responses requests, caps max_output_tokens with automatic 402 retry,
 // and translates custom:apply_patch <-> function:apply_patch for third-party models.
 type Bridge struct {
-	mu           sync.RWMutex
-	apiKey       string
-	upstreamURL  string
-	maxTokens    int
-	affordCap    int
-	affordCapExp time.Time
+	mu                sync.RWMutex
+	apiKey            string
+	upstreamURL       string
+	maxTokens         int
+	explicitMaxTokens bool
+	affordCap         int
+	affordCapExp      time.Time
 
 	bridgeToken string
 	ln          net.Listener
@@ -49,7 +50,7 @@ type Bridge struct {
 	client      *http.Client
 }
 
-// DefaultMaxTokensFromEnv reads CODEX_OPENROUTER_MAX_OUTPUT_TOKENS (default 8192).
+// DefaultMaxTokensFromEnv reads CODEX_OPENROUTER_MAX_OUTPUT_TOKENS (default 65536).
 func DefaultMaxTokensFromEnv() int {
 	if raw := strings.TrimSpace(os.Getenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
@@ -64,7 +65,8 @@ func NewBridge(apiKey, upstreamURL string, maxOutputTokens int) (*Bridge, error)
 	if strings.TrimSpace(upstreamURL) == "" {
 		upstreamURL = DefaultOpenRouterBaseURL
 	}
-	if maxOutputTokens <= 0 {
+	explicitMax := maxOutputTokens > 0
+	if !explicitMax {
 		maxOutputTokens = DefaultMaxTokensFromEnv()
 	}
 	tokBytes := make([]byte, 32)
@@ -76,10 +78,11 @@ func NewBridge(apiKey, upstreamURL string, maxOutputTokens int) (*Bridge, error)
 		return nil, fmt.Errorf("bridge listen: %w", err)
 	}
 	b := &Bridge{
-		apiKey:      strings.TrimSpace(apiKey),
-		upstreamURL: strings.TrimRight(strings.TrimSpace(upstreamURL), "/"),
-		maxTokens:   maxOutputTokens,
-		bridgeToken: hex.EncodeToString(tokBytes),
+		apiKey:            strings.TrimSpace(apiKey),
+		upstreamURL:       strings.TrimRight(strings.TrimSpace(upstreamURL), "/"),
+		maxTokens:         maxOutputTokens,
+		explicitMaxTokens: explicitMax,
+		bridgeToken:       hex.EncodeToString(tokBytes),
 		ln:          ln,
 		client: &http.Client{
 			Transport: &http.Transport{
@@ -146,11 +149,14 @@ func (b *Bridge) SetUpstreamURL(u string) {
 }
 
 // SetMaxOutputTokens overrides the max_output_tokens cap.
+// Pass n <= 0 to clear any explicit override and fall back to env/DefaultMaxOutputTokens.
 func (b *Bridge) SetMaxOutputTokens(n int) {
-	if n <= 0 {
+	explicit := n > 0
+	if !explicit {
 		n = DefaultMaxTokensFromEnv()
 	}
 	b.mu.Lock()
+	b.explicitMaxTokens = explicit
 	if n > 0 && b.maxTokens != n {
 		b.maxTokens = n
 		b.affordCap = 0
@@ -196,10 +202,10 @@ func (b *Bridge) checkAuth(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
-func (b *Bridge) snapshotConfig() (apiKey, upstream string, maxTokens int) {
+func (b *Bridge) snapshotConfig() (apiKey, upstream string, maxTokens int, explicitMax bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
-	return b.apiKey, b.upstreamURL, b.maxTokens
+	return b.apiKey, b.upstreamURL, b.maxTokens, b.explicitMaxTokens
 }
 
 func writeBridgeErr(w http.ResponseWriter, status int, msg string) {
@@ -215,16 +221,15 @@ func (b *Bridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		writeBridgeErr(w, http.StatusUnauthorized, "invalid bridge bearer token")
 		return
 	}
-	apiKey, upstream, maxTokens := b.snapshotConfig()
+	apiKey, upstream, maxTokens, explicitMax := b.snapshotConfig()
 	if apiKey == "" {
 		writeBridgeErr(w, http.StatusUnauthorized, "OpenRouter API key is not configured in agentc")
 		return
 	}
-	// Re-read env override dynamically if set so tests using t.Setenv work seamlessly.
-	if raw := strings.TrimSpace(os.Getenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS")); raw != "" {
-		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
-			maxTokens = n
-		}
+	// Re-read env override dynamically when no explicit config/provider override is set
+	// so daemon env and tests using t.Setenv work seamlessly.
+	if !explicitMax {
+		maxTokens = DefaultMaxTokensFromEnv()
 	}
 
 	relPath := strings.TrimPrefix(r.URL.Path, "/v1")
@@ -310,7 +315,11 @@ func (b *Bridge) handleResponses(w http.ResponseWriter, r *http.Request, apiKey,
 
 	effMax := b.effectiveMaxTokens(maxTokens)
 	curMax, ok := asJSONInt(body["max_output_tokens"])
+	injectedMax := false
 	if !ok || curMax <= 0 || curMax > effMax {
+		if !ok || curMax <= 0 {
+			injectedMax = true
+		}
 		curMax = effMax
 		body["max_output_tokens"] = curMax
 	}
@@ -353,15 +362,32 @@ func (b *Bridge) handleResponses(w http.ResponseWriter, r *http.Request, apiKey,
 		}
 	}
 
+	// If the bridge injected max_output_tokens and upstream rejected it (HTTP 400)
+	// because the chosen model has a lower output limit, retry once without max_output_tokens
+	// so OpenRouter/upstream applies the model's native maximum.
+	if resp.StatusCode == http.StatusBadRequest && injectedMax {
+		lowErr := bytes.ToLower(errBody)
+		if bytes.Contains(lowErr, []byte("max_output_tokens")) || bytes.Contains(lowErr, []byte("max_tokens")) {
+			_ = resp.Body.Close()
+			delete(body, "max_output_tokens")
+			curMax = 0
+			resp, errBody, err = b.postResponses(r.Context(), upstream+"/responses", apiKey, body, isStream)
+			if err != nil {
+				writeBridgeErr(w, http.StatusBadGateway, err.Error())
+				return
+			}
+		}
+	}
+
 	// HTTP 402 "$0-credit BYOK preflight" retry: parse "can only afford <N>".
 	if resp.StatusCode == http.StatusPaymentRequired {
 		if m := canOnlyAffordRe.FindSubmatch(errBody); len(m) == 2 {
 			if afford, perr := strconv.Atoi(string(m[1])); perr == nil && afford >= 256 {
-				retryMax := curMax
-				if afford-64 < retryMax {
-					retryMax = afford - 64
+				retryMax := afford - 64
+				if curMax > 0 && curMax < retryMax {
+					retryMax = curMax
 				}
-				if retryMax > 0 && retryMax < curMax {
+				if retryMax > 0 && (curMax == 0 || retryMax < curMax) {
 					_ = resp.Body.Close()
 					body["max_output_tokens"] = retryMax
 					resp, errBody, err = b.postResponses(r.Context(), upstream+"/responses", apiKey, body, isStream)

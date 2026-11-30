@@ -1164,8 +1164,8 @@ func TestTier1_F5_06_LoopbackBridgeCapsMaxOutputTokensAndInjectsBearer(t *testin
 			if r.AuthHeader != "Bearer "+hermeticSharedSecret {
 				t.Fatalf("expected Bearer injection on loopback bridge, got %q", r.AuthHeader)
 			}
-			if r.MaxOutputTokens != 8192 {
-				t.Fatalf("expected max_output_tokens capped from 65536 to 8192, got %d", r.MaxOutputTokens)
+			if r.MaxOutputTokens != 65536 {
+				t.Fatalf("expected max_output_tokens capped from 131072 to 65536, got %d", r.MaxOutputTokens)
 			}
 			verified = true
 		}

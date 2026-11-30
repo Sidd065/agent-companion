@@ -1018,8 +1018,8 @@ func TestTier2_F5_01_Http402CanOnlyAffordAutoRetriesWithReducedMaxTokens(t *test
 	if len(attempts) != 2 {
 		t.Fatalf("expected exactly 2 /responses attempts (initial + retry), got %d", len(attempts))
 	}
-	if attempts[0].MaxOutputTokens != 8192 {
-		t.Fatalf("attempt #1 MaxOutputTokens=%d, want 8192", attempts[0].MaxOutputTokens)
+	if attempts[0].MaxOutputTokens != 65536 {
+		t.Fatalf("attempt #1 MaxOutputTokens=%d, want 65536", attempts[0].MaxOutputTokens)
 	}
 	if attempts[1].MaxOutputTokens > 1436 || attempts[1].MaxOutputTokens < 256 {
 		t.Fatalf("attempt #2 MaxOutputTokens=%d, want <= 1436 (1500-64)", attempts[1].MaxOutputTokens)

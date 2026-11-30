@@ -36,9 +36,10 @@ type Config struct {
 	AgyPath              string
 	ClaudePath           string // claude executable ("" = ~/.local/bin/claude or PATH)
 	CodexPath            string // codex executable ("" = ~/.local/bin/codex or PATH)
-	OpenRouterAPIKey     string
-	OpenRouterAPIKeyFile string
-	OpenRouterBaseURL    string // optional override for hermetic tests
+	OpenRouterAPIKey          string
+	OpenRouterAPIKeyFile      string
+	OpenRouterBaseURL         string // optional override for hermetic tests
+	OpenRouterMaxOutputTokens int    // optional override for OpenRouter max_output_tokens (0 = env/default)
 	GeminiAPIKey         string
 	GeminiAPIKeyFile     string
 	GeminiBaseURL        string

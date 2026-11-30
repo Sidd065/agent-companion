@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -202,16 +203,48 @@ func (m *Manager) OpenRouterConfigured() bool {
 	return m.OpenRouterAPIKey() != ""
 }
 
-// CodexBridge returns the shared loopback OpenRouter Responses proxy, keeping its key synced.
+func parsePositiveInt(raw string) int {
+	n, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n
+}
+
+// OpenRouterMaxOutputTokens resolves any explicit max_output_tokens override from
+// providers.json ("codex" env) or daemon config. Returns 0 when unset so the bridge
+// uses CODEX_OPENROUTER_MAX_OUTPUT_TOKENS env or codex.DefaultMaxOutputTokens.
+func (m *Manager) OpenRouterMaxOutputTokens() int {
+	if m.Providers != nil {
+		if pc, ok := m.Providers.Get("codex"); ok && pc.Env != nil {
+			if n := parsePositiveInt(pc.Env["CODEX_OPENROUTER_MAX_OUTPUT_TOKENS"]); n > 0 {
+				return n
+			}
+		}
+	}
+	if m.cfg.OpenRouterMaxOutputTokens > 0 {
+		return m.cfg.OpenRouterMaxOutputTokens
+	}
+	if m.cfg.Env != nil {
+		if n := parsePositiveInt(m.cfg.Env["CODEX_OPENROUTER_MAX_OUTPUT_TOKENS"]); n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// CodexBridge returns the shared loopback OpenRouter Responses proxy, keeping its key and cap synced.
 func (m *Manager) CodexBridge() (*codex.Bridge, error) {
 	key := m.OpenRouterAPIKey()
+	maxOut := m.OpenRouterMaxOutputTokens()
 	m.codexMu.Lock()
 	defer m.codexMu.Unlock()
 	if m.codexBridge != nil {
 		m.codexBridge.SetAPIKey(key)
+		m.codexBridge.SetMaxOutputTokens(maxOut)
 		return m.codexBridge, nil
 	}
-	br, err := codex.NewBridge(key, m.cfg.OpenRouterBaseURL, 0)
+	br, err := codex.NewBridge(key, m.cfg.OpenRouterBaseURL, maxOut)
 	if err != nil {
 		return nil, err
 	}
@@ -258,6 +291,7 @@ func (m *Manager) OnProviderUpdated(id string) {
 	m.codexMu.Unlock()
 	if br != nil {
 		br.SetAPIKey(m.OpenRouterAPIKey())
+		br.SetMaxOutputTokens(m.OpenRouterMaxOutputTokens())
 	}
 	if cat != nil {
 		cat.Invalidate()

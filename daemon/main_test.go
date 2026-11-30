@@ -235,3 +235,26 @@ func TestConfigSetGetGeminiAPIKeyAndRedaction(t *testing.T) {
 		t.Fatalf("expected geminiBaseUrl in redactedConfigMap, got %v", rm["geminiBaseUrl"])
 	}
 }
+
+func TestConfigSetGetOpenRouterMaxOutputTokens(t *testing.T) {
+	var cfg Config
+	if err := setConfigField(&cfg, "openrouter_max_output_tokens", "131072"); err != nil {
+		t.Fatalf("set openrouter_max_output_tokens: %v", err)
+	}
+	if got, ok := getConfigField(cfg, "openRouterMaxOutputTokens"); !ok || got != "131072" {
+		t.Fatalf("expected 131072, got %q ok=%v", got, ok)
+	}
+	rm := redactedConfigMap(cfg)
+	if rm["openRouterMaxOutputTokens"] != 131072 {
+		t.Fatalf("expected openRouterMaxOutputTokens=131072 in redactedConfigMap, got %v", rm["openRouterMaxOutputTokens"])
+	}
+	if err := setConfigField(&cfg, "openrouter_max_output_tokens", "100"); err == nil {
+		t.Fatal("expected error for openrouter_max_output_tokens < 256")
+	}
+	if err := setConfigField(&cfg, "openrouter_max_output_tokens", "default"); err != nil {
+		t.Fatalf("reset openrouter_max_output_tokens: %v", err)
+	}
+	if cfg.OpenRouterMaxOutputTokens != 0 {
+		t.Fatalf("expected 0 after reset, got %d", cfg.OpenRouterMaxOutputTokens)
+	}
+}

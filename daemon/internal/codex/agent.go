@@ -757,7 +757,7 @@ func (a *Agent) buildModelsState(ctx context.Context, p *AppServerProc, currentM
 	if a.o.Catalog != nil {
 		var apiKey string
 		if a.o.Bridge != nil {
-			apiKey, _, _ = a.o.Bridge.snapshotConfig()
+			apiKey, _, _, _ = a.o.Bridge.snapshotConfig()
 		}
 		if list, err := a.o.Catalog.FetchModels(ctx, apiKey, false, a.o.CustomModels, nil, a.o.HasNativeAuth); err == nil {
 			for _, m := range list {

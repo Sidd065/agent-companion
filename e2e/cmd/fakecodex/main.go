@@ -2299,7 +2299,7 @@ func (s *appServer) callLoopbackBridge(ctx context.Context, th storedThread, tur
 	reqPayload := map[string]any{
 		"model":             wireModel,
 		"stream":            true,
-		"max_output_tokens": 65536,
+		"max_output_tokens": 131072,
 		"tools": []map[string]any{
 			{
 				"type":        "custom",

@@ -94,7 +94,7 @@ func TestTier3_01_CustomModelVariant_CatalogRefresh_CreateAndBridgeAuth(t *testi
 	var sawBridge bool
 	for _, r := range suiteMockOR.ResponsesRequests() {
 		if strings.Contains(r.PromptText, "T3-01 check") {
-			if r.AuthHeader != "Bearer "+secret || r.MaxOutputTokens != 8192 {
+			if r.AuthHeader != "Bearer "+secret || r.MaxOutputTokens != 65536 {
 				t.Fatalf("unexpected bridge auth/cap: auth=%q maxOut=%d", r.AuthHeader, r.MaxOutputTokens)
 			}
 			sawBridge = true

@@ -75,8 +75,9 @@ type Config struct {
 	ClaudePath string `json:"claudePath,omitempty"`
 	// CodexPath is the OpenAI Codex CLI executable (default ~/.local/bin/codex or PATH).
 	CodexPath            string            `json:"codexPath,omitempty"`
-	OpenRouterAPIKey     string            `json:"openRouterApiKey,omitempty"`
-	OpenRouterAPIKeyFile string            `json:"openRouterApiKeyFile,omitempty"`
+	OpenRouterAPIKey          string            `json:"openRouterApiKey,omitempty"`
+	OpenRouterAPIKeyFile      string            `json:"openRouterApiKeyFile,omitempty"`
+	OpenRouterMaxOutputTokens int               `json:"openRouterMaxOutputTokens,omitempty"`
 	GeminiAPIKey         string            `json:"geminiApiKey,omitempty"`
 	GeminiAPIKeyFile     string            `json:"geminiApiKeyFile,omitempty"`
 	GeminiBaseURL        string            `json:"geminiBaseUrl,omitempty"`
@@ -522,6 +523,7 @@ func serve(args []string) int {
 	mgr := core.NewManager(core.Config{
 		AgyPath: cfg.AgyPath, ClaudePath: findClaude(p.home, cfg.ClaudePath), CodexPath: codexBin,
 		OpenRouterAPIKey: resolvedORKey, OpenRouterAPIKeyFile: firstNonEmpty(opts.openRouterKeyFile, cfg.OpenRouterAPIKeyFile),
+		OpenRouterMaxOutputTokens: cfg.OpenRouterMaxOutputTokens,
 		GeminiAPIKey: resolvedGeminiKey, GeminiAPIKeyFile: firstNonEmpty(opts.geminiKeyFile, cfg.GeminiAPIKeyFile),
 		GeminiBaseURL: cfg.GeminiBaseURL,
 		Env:      cfg.Env,
@@ -1777,6 +1779,17 @@ func setConfigField(cfg *Config, rawKey, val string) error {
 		cfg.OpenRouterAPIKey = strings.TrimSpace(val)
 	case "openrouter_api_key_file", "openrouterapikeyfile":
 		cfg.OpenRouterAPIKeyFile = strings.TrimSpace(val)
+	case "openrouter_max_output_tokens", "openroutermaxoutputtokens", "codex_openrouter_max_output_tokens":
+		trimmed := strings.TrimSpace(val)
+		if trimmed == "" || trimmed == "0" || strings.EqualFold(trimmed, "default") {
+			cfg.OpenRouterMaxOutputTokens = 0
+			return nil
+		}
+		n, err := strconv.Atoi(trimmed)
+		if err != nil || n < 256 {
+			return fmt.Errorf("invalid openRouterMaxOutputTokens %q (must be >= 256 or 0/default)", val)
+		}
+		cfg.OpenRouterMaxOutputTokens = n
 	case "gemini_api_key", "geminiapikey":
 		cfg.GeminiAPIKey = strings.TrimSpace(val)
 	case "gemini_api_key_file", "geminiapikeyfile":
@@ -1865,6 +1878,11 @@ func getConfigField(cfg Config, rawKey string) (string, bool) {
 		return "", true
 	case "openrouter_api_key_file", "openrouterapikeyfile":
 		return cfg.OpenRouterAPIKeyFile, true
+	case "openrouter_max_output_tokens", "openroutermaxoutputtokens", "codex_openrouter_max_output_tokens":
+		if cfg.OpenRouterMaxOutputTokens > 0 {
+			return strconv.Itoa(cfg.OpenRouterMaxOutputTokens), true
+		}
+		return "", true
 	case "gemini_api_key", "geminiapikey":
 		if strings.TrimSpace(cfg.GeminiAPIKey) != "" {
 			return providers.RedactedSecret, true
@@ -1952,6 +1970,9 @@ func redactedConfigMap(cfg Config) map[string]any {
 	}
 	if strings.TrimSpace(cfg.OpenRouterAPIKey) != "" {
 		m["openRouterApiKey"] = providers.RedactedSecret
+	}
+	if cfg.OpenRouterMaxOutputTokens > 0 {
+		m["openRouterMaxOutputTokens"] = cfg.OpenRouterMaxOutputTokens
 	}
 	if cfg.GeminiAPIKeyFile != "" {
 		m["geminiApiKeyFile"] = cfg.GeminiAPIKeyFile

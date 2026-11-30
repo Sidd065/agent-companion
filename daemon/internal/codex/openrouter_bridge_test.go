@@ -878,3 +878,176 @@ func TestNormalizeV4APatchAddFileMixedLeadingPlus(t *testing.T) {
 		t.Fatalf("main.go content = %q, want %q", string(mainBytes), wantMain)
 	}
 }
+
+func TestBridgeDefaultMaxOutputTokensAndEnvPrecedence(t *testing.T) {
+	t.Setenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS", "")
+
+	var mu sync.Mutex
+	var seen []int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		mu.Lock()
+		seen = append(seen, int(m["max_output_tokens"].(float64)))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"id":"resp_ok","output":[]}`))
+	}))
+	defer upstream.Close()
+
+	br, err := NewBridge("sk-test-default", upstream.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer br.Close()
+
+	post := func() {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, br.BaseURL()+"/responses", strings.NewReader(`{"model":"google/gemini-4-neon","input":[]}`))
+		req.Header.Set("Authorization", "Bearer "+br.BridgeToken())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200, got %d", resp.StatusCode)
+		}
+	}
+
+	// 1. Default when unset is DefaultMaxOutputTokens (65536).
+	post()
+	// 2. Dynamic env var applies when no explicit cap is configured.
+	t.Setenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS", "16384")
+	post()
+	// 3. Explicit SetMaxOutputTokens beats env var.
+	br.SetMaxOutputTokens(131072)
+	post()
+	// 4. Clearing explicit override (<=0) falls back to env var again.
+	br.SetMaxOutputTokens(0)
+	post()
+	// 5. Clearing env var falls back to DefaultMaxOutputTokens (65536).
+	t.Setenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS", "")
+	post()
+
+	mu.Lock()
+	got := fmt.Sprint(seen)
+	mu.Unlock()
+	if got != "[65536 16384 131072 16384 65536]" {
+		t.Fatalf("expected [65536 16384 131072 16384 65536], got %s", got)
+	}
+}
+
+func TestBridgeInjectedMaxOutputTokens400FallbackAnd402Chain(t *testing.T) {
+	t.Setenv("CODEX_OPENROUTER_MAX_OUTPUT_TOKENS", "")
+
+	var mu sync.Mutex
+	var calls []map[string]any
+	mode := "400_then_200"
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		var m map[string]any
+		_ = json.Unmarshal(raw, &m)
+		mu.Lock()
+		calls = append(calls, m)
+		curMode := mode
+		mu.Unlock()
+
+		_, hasMax := m["max_output_tokens"]
+		switch curMode {
+		case "400_then_200":
+			if hasMax {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"max_output_tokens exceeds model maximum of 16384"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"resp_ok","output":[]}`))
+		case "400_then_402_then_200":
+			if !hasMax {
+				w.WriteHeader(http.StatusPaymentRequired)
+				_, _ = w.Write([]byte(`{"error":{"message":"You requested up to 100000 tokens, but can only afford 4096."}}`))
+				return
+			}
+			mt := int(m["max_output_tokens"].(float64))
+			if mt > 16384 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":{"message":"max_tokens exceeds model limit"}}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"id":"resp_ok","output":[]}`))
+		}
+	}))
+	defer upstream.Close()
+
+	br, err := NewBridge("sk-test-400", upstream.URL, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer br.Close()
+
+	send := func(payload string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, br.BaseURL()+"/responses", strings.NewReader(payload))
+		req.Header.Set("Authorization", "Bearer "+br.BridgeToken())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp
+	}
+
+	// 1. Bridge injected 65536 -> 400 mentioning max_output_tokens -> retries without max_output_tokens -> 200 OK.
+	resp := send(`{"model":"legacy/model-16k","input":[]}`)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after 400 fallback, got %d", resp.StatusCode)
+	}
+	mu.Lock()
+	if len(calls) != 2 {
+		t.Fatalf("expected 2 calls, got %d", len(calls))
+	}
+	if int(calls[0]["max_output_tokens"].(float64)) != 65536 {
+		t.Fatalf("expected initial injected max_output_tokens=65536, got %v", calls[0]["max_output_tokens"])
+	}
+	if _, ok := calls[1]["max_output_tokens"]; ok {
+		t.Fatalf("expected retry to omit max_output_tokens, got %v", calls[1]["max_output_tokens"])
+	}
+	calls = nil
+	mu.Unlock()
+
+	// 2. Caller explicitly provided max_output_tokens -> bridge does NOT strip it on 400.
+	resp2 := send(`{"model":"legacy/model-16k","max_output_tokens":32768,"input":[]}`)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 surfaced when caller explicitly passed max_output_tokens, got %d", resp2.StatusCode)
+	}
+	mu.Lock()
+	if len(calls) != 1 {
+		t.Fatalf("expected single call when caller set max_output_tokens, got %d", len(calls))
+	}
+	calls = nil
+	mode = "400_then_402_then_200"
+	mu.Unlock()
+
+	// 3. Bridge injected 65536 -> 400 (omit max_output_tokens) -> 402 (can only afford 4096) -> retries 4032 -> 200 OK.
+	resp3 := send(`{"model":"legacy/model-16k","input":[]}`)
+	_ = resp3.Body.Close()
+	if resp3.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 after 400->402 chain, got %d", resp3.StatusCode)
+	}
+	mu.Lock()
+	if len(calls) != 3 {
+		t.Fatalf("expected 3 calls (65536 -> omitted -> 4032), got %d: %+v", len(calls), calls)
+	}
+	if int(calls[2]["max_output_tokens"].(float64)) != 4032 {
+		t.Fatalf("expected 3rd call max_output_tokens=4032, got %v", calls[2]["max_output_tokens"])
+	}
+	mu.Unlock()
+}
