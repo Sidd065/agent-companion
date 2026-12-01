@@ -33,6 +33,7 @@ import type {
   SessionSummary,
   SkillEntry,
   SlashCommand,
+  TerminalInfo,
   ToolCall,
   TranscriptItem,
 } from '@agentc/protocol';
@@ -49,6 +50,7 @@ import {
   type ResolvedModeOption,
 } from '../../utils/codexModels.js';
 import { extractToolInlineDiffs } from '../../utils/diffParser.js';
+import { parseAutoResumeSlashArgs } from './ClaudeLimitBanner.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 
 export interface PendingAttachment {
@@ -201,6 +203,8 @@ export const Composer: React.FC<ComposerProps> = ({
     pushToast,
     openRightTab,
     setTerminalDrawerOpen,
+    upsertHostTerminal,
+    refreshHostTerminals,
     selectSession,
     openSettingsTab,
   } = useApp();
@@ -464,14 +468,22 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const slashMatches = useMemo(() => {
     if (acKind !== 'slash') return [];
+    const claudeBuiltins: Array<{ name: string; description: string; builtin?: boolean }> =
+      session?.agent === 'claude'
+        ? [
+            { name: 'auto-resume', description: 'Toggle or schedule 5h limit auto-resume (on|off|cancel|now|<prompt>)', builtin: true },
+            { name: 'low-priority', description: 'Hand off to Claude terminal & send /low-priority (uses weekly limit)', builtin: true },
+          ]
+        : [];
     const agentCmds: Array<{ name: string; description: string; builtin?: boolean }> = (detail?.commands ?? []).map(
       (c: SlashCommand) => ({ name: c.name.replace(/^\//, ''), description: c.description }),
     );
-    const merged = [...BUILTIN_SLASH, ...agentCmds.filter((c) => !BUILTIN_SLASH.some((b) => b.name === c.name))];
+    const base = [...claudeBuiltins, ...BUILTIN_SLASH];
+    const merged = [...base, ...agentCmds.filter((c) => !base.some((b) => b.name === c.name))];
     return merged.filter(
       (c) => !acQuery || c.name.toLowerCase().includes(acQuery) || c.description.toLowerCase().includes(acQuery),
     );
-  }, [acKind, acQuery, detail?.commands]);
+  }, [acKind, acQuery, detail?.commands, session?.agent]);
 
   const skillMatches = useMemo(() => {
     if (acKind !== 'skill') return [];
@@ -701,6 +713,49 @@ export const Composer: React.FC<ComposerProps> = ({
       if (cmd === 'settle') {
         setText('');
         void callHost(hostId, 'session.settle', { id: session.id, settled: !session.settled });
+        return;
+      }
+      if (cmd === 'auto-resume' && session.agent === 'claude') {
+        setText('');
+        scheduleDraftSave('');
+        const { payload, toast } = parseAutoResumeSlashArgs(arg, Boolean(session.autoResumeEnabled));
+        try {
+          await callHost(hostId, 'session.autoResume', { id: session.id, ...payload });
+          pushToast({ text: toast, level: 'info' });
+        } catch (e) {
+          pushToast({ text: `Auto-resume failed: ${(e as Error).message}`, level: 'error' });
+        }
+        return;
+      }
+      if (cmd === 'low-priority' && session.agent === 'claude') {
+        setText('');
+        scheduleDraftSave('');
+        try {
+          const res = await callHost<{ term?: TerminalInfo; message?: string }>(hostId, 'session.claudeLowPriority', {
+            id: session.id,
+            cols: 100,
+            rows: 28,
+            sendContinue: true,
+            continuePrompt: arg || undefined,
+          });
+          if (res?.term?.id) {
+            upsertHostTerminal(hostId, res.term);
+            void refreshHostTerminals(hostId);
+            openRightTab({
+              id: `term-${res.term.id}`,
+              kind: 'terminal',
+              title: res.term.name || 'claude (low-priority)',
+              termId: res.term.id,
+              hostId,
+            });
+          } else {
+            void refreshHostTerminals(hostId);
+            setTerminalDrawerOpen(true);
+          }
+          pushToast({ text: res?.message || 'Opened Claude terminal for /low-priority', level: 'info' });
+        } catch (e) {
+          pushToast({ text: `/low-priority failed: ${(e as Error).message}`, level: 'error' });
+        }
         return;
       }
       if (cmd === 'fork') {

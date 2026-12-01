@@ -45,6 +45,7 @@ const (
 	ExtLive        = "_agentc/live"        // {tasks: []Task}
 	ExtUserMessage = "_agentc/userMessage" // {itemId, uuid}
 	ExtRateLimit   = "_agentc/rateLimit"   // rate_limit_info
+	ExtAPIError    = "_agentc/apiError"    // {error, text, synthetic}
 	ExtSuggestion  = "_agentc/suggestion"  // {text}
 	ExtStatus      = "_agentc/status"      // {status}
 	ExtPermGone    = "_agentc/permWithdrawn"
@@ -642,6 +643,8 @@ var builtinCommands = []acp.Command{
 	{Name: "context", Description: "Show what is using the context window"},
 	{Name: "cost", Description: "Show usage and cost"},
 	{Name: "clear", Description: "Start a fresh conversation"},
+	{Name: "auto-resume", Description: "Toggle or schedule auto-resume after Claude 5h limit resets (on|off|cancel|now|<prompt>)"},
+	{Name: "low-priority", Description: "Open interactive Claude terminal & run /low-priority to continue using weekly limit"},
 }
 
 func (a *Agent) commandsLocked() []acp.Command {
@@ -824,7 +827,8 @@ type assistantMsg struct {
 		Content []json.RawMessage `json:"content"`
 		Usage   *usage            `json:"usage"`
 	} `json:"message"`
-	Error string `json:"error"`
+	Error          string          `json:"error"`
+	APIErrorParams json.RawMessage `json:"api_error_params"`
 }
 
 type usage struct {
@@ -971,6 +975,21 @@ func (a *Agent) onAssistant(raw json.RawMessage) {
 		a.resolved = m.Message.Model
 	}
 	a.mu.Unlock()
+	if len(m.APIErrorParams) > 0 {
+		var ep struct {
+			RateLimitInfo json.RawMessage `json:"rate_limit_info"`
+		}
+		if json.Unmarshal(m.APIErrorParams, &ep) == nil && len(ep.RateLimitInfo) > 0 {
+			a.notify(ExtRateLimit, ep.RateLimitInfo)
+		}
+	}
+	if m.Error != "" {
+		a.notify(ExtAPIError, map[string]any{
+			"error":     m.Error,
+			"text":      apiErrorText(m.Error, m.Message.Content),
+			"synthetic": m.Message.Model == "<synthetic>",
+		})
+	}
 	for _, rb := range m.Message.Content {
 		var b block
 		if json.Unmarshal(rb, &b) != nil {
@@ -1188,7 +1207,7 @@ func (a *Agent) onResult(raw json.RawMessage) {
 	switch {
 	case cancelled:
 		stop = "cancelled"
-	case r.Subtype == "success":
+	case r.Subtype == "success" && !r.IsError:
 		if r.StopReason != nil && *r.StopReason != "" && *r.StopReason != "tool_use" {
 			stop = *r.StopReason
 		}
@@ -1198,11 +1217,11 @@ func (a *Agent) onResult(raw json.RawMessage) {
 		err = errors.New("stopped: the spending limit (--max-budget-usd) was reached")
 	default:
 		msg := strings.Join(r.Errors, "; ")
-		if strings.HasPrefix(msg, "[ede_diagnostic]") || msg == "" {
-			msg = "Claude stopped with an error (" + r.Subtype + ")"
-		}
 		if r.Result != "" && r.IsError {
 			msg = r.Result
+		}
+		if strings.HasPrefix(msg, "[ede_diagnostic]") || msg == "" {
+			msg = "Claude stopped with an error (" + r.Subtype + ")"
 		}
 		err = errors.New(msg)
 	}

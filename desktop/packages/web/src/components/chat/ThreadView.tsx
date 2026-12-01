@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
+import { ClaudeLimitBanner } from './ClaudeLimitBanner.js';
 import { Composer } from './Composer.js';
 import { ThreadInfoCard } from './ThreadInfoCard.js';
 import { Timeline } from './Timeline.js';
@@ -94,6 +95,8 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
           </button>
         </div>
       )}
+
+      <ClaudeLimitBanner hostId={activeHost.creds.id} session={activeSession} />
 
       <Timeline
         hostId={activeHost.creds.id}

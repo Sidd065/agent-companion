@@ -20,7 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -36,9 +39,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.text.font.FontWeight
+import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Date
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,6 +101,156 @@ fun LiveElsewhereBanner(s: SessionSummary?, onOpenTerminal: (() -> Unit)? = null
             TextButton(onClick = onFork) { Text("Fork") }
         }
     }
+}
+
+fun formatClaudeCountdown(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+    val hrs = totalSec / 3600L
+    val mins = (totalSec % 3600L) / 60L
+    val secs = totalSec % 60L
+    return when {
+        hrs > 0L -> "${hrs}h ${mins}m"
+        mins > 0L -> "${mins}m ${secs}s"
+        else -> "${secs}s"
+    }
+}
+
+data class ClaudeAutoResumeAction(
+    val enabled: Boolean? = null,
+    val schedule: Boolean = false,
+    val cancelPending: Boolean = false,
+    val resumeNow: Boolean = false,
+    val prompt: String? = null,
+    val toast: String,
+)
+
+fun parseClaudeAutoResumeCommand(rawArg: String, currentlyEnabled: Boolean): ClaudeAutoResumeAction {
+    val arg = rawArg.trim()
+    return when (arg.lowercase()) {
+        "" -> {
+            val next = !currentlyEnabled
+            ClaudeAutoResumeAction(
+                enabled = next,
+                toast = if (next) "Claude 5h auto-resume enabled" else "Claude 5h auto-resume disabled",
+            )
+        }
+        "on", "enable", "true" -> ClaudeAutoResumeAction(enabled = true, toast = "Claude 5h auto-resume enabled")
+        "off", "disable", "false" -> ClaudeAutoResumeAction(enabled = false, toast = "Claude 5h auto-resume disabled")
+        "cancel", "stop" -> ClaudeAutoResumeAction(cancelPending = true, toast = "Cancelled pending auto-resume")
+        "now", "resume" -> ClaudeAutoResumeAction(resumeNow = true, toast = "Resuming Claude session now")
+        "schedule", "arm" -> ClaudeAutoResumeAction(schedule = true, toast = "Scheduled auto-resume at limit reset")
+        "reset", "default" -> ClaudeAutoResumeAction(prompt = "", toast = "Reset auto-resume prompt to smart default")
+        else -> ClaudeAutoResumeAction(enabled = true, prompt = arg, toast = "Auto-resume prompt set to \"${arg.take(50)}\"")
+    }
+}
+
+/** Shown on Claude sessions when a 5-hour/weekly usage limit is active or auto-resume is scheduled. */
+@Composable
+fun ClaudeLimitBanner(
+    s: SessionSummary?,
+    onSchedule: () -> Unit,
+    onCancelPending: () -> Unit,
+    onResumeNow: () -> Unit,
+    onEditPrompt: () -> Unit,
+    onLowPriority: () -> Unit,
+    nowMsOverride: Long? = null,
+) {
+    if (s == null || !s.isClaude) return
+    var nowMs by remember { mutableLongStateOf(nowMsOverride ?: System.currentTimeMillis()) }
+    val isRateLimited = s.rateLimitedUntil > nowMs
+    val isScheduled = s.autoResumeAt > nowMs
+    if (!isRateLimited && !isScheduled) return
+
+    LaunchedEffect(s.id, s.rateLimitedUntil, s.autoResumeAt, nowMsOverride) {
+        if (nowMsOverride != null) {
+            nowMs = nowMsOverride
+            return@LaunchedEffect
+        }
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            if (s.rateLimitedUntil <= nowMs && s.autoResumeAt <= nowMs) break
+            delay(1000L)
+        }
+    }
+
+    val ex = LocalExtra.current
+    val targetMs = if (isScheduled) s.autoResumeAt else s.rateLimitedUntil
+    val clockLabel = remember(targetMs) {
+        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(targetMs))
+    }
+    val pendingPrompt = s.autoResumePending?.takeIf { it.isNotBlank() }
+        ?: s.autoResumePrompt?.takeIf { it.isNotBlank() }
+        ?: "Continue"
+    val limitLabel = if (s.rateLimitType == "seven_day") "Weekly limit reached" else "5-hour limit reached"
+
+    Surface(color = ex.warning.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = ex.warning)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (isScheduled) {
+                        "Auto-resuming in ${formatClaudeCountdown(s.autoResumeAt - nowMs)} ($clockLabel) · \"${pendingPrompt.take(40)}\""
+                    } else {
+                        "$limitLabel · resets in ${formatClaudeCountdown(s.rateLimitedUntil - nowMs)} ($clockLabel)"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isScheduled) {
+                    TextButton(onClick = onEditPrompt) { Text("Prompt") }
+                    TextButton(onClick = onResumeNow) { Text("Resume now") }
+                    TextButton(onClick = onCancelPending) { Text("Cancel") }
+                } else {
+                    TextButton(onClick = onSchedule) { Text("Auto-resume") }
+                }
+                TextButton(onClick = onLowPriority) { Text("/low-priority") }
+            }
+        }
+    }
+}
+
+@Composable
+fun AutoResumePromptDialog(
+    initial: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var draft by remember(initial) { mutableStateOf(initial) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Auto-resume prompt") },
+        text = {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("Smart default (blocked prompt or \"Continue\")") },
+                singleLine = false,
+                maxLines = 3,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onSave(draft.trim()) }) { Text("Save") }
+        },
+        dismissButton = {
+            Row {
+                if (draft.isNotBlank()) {
+                    TextButton(onClick = { onSave("") }) { Text("Reset") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 /** Claude's predicted next prompt; tap to put it in the composer. */

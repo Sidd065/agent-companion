@@ -166,6 +166,24 @@ fun SettingsScreen() {
                     }
                 }
             }
+            SwitchRow(
+                "Auto-resume Claude after 5h limit",
+                "Automatically arm 5-hour session limit auto-resume on new and opened Claude Code sessions",
+                s.claudeAutoResume,
+            ) { v ->
+                scope.launch {
+                    g.prefs.update { it.copy(claudeAutoResume = v) }
+                    g.connections.value.forEach { c ->
+                        if (c.rpc.isConnected) {
+                            runCatching {
+                                c.rpc.call("daemon.config.set", io.github.sidd065.agentcompanion.net.params {
+                                    put("claudeAutoResume", kotlinx.serialization.json.JsonPrimitive(v))
+                                })
+                            }
+                        }
+                    }
+                }
+            }
             io.github.sidd065.agentcompanion.ui.components.AgyFlagsCard(kind = "tui", onEdit = { flagsOpen = true })
             Spacer(Modifier.height(8.dp))
             io.github.sidd065.agentcompanion.ui.components.AgentFlagsCard("claude", kind = "tui", onEdit = { claudeFlagsOpen = true })

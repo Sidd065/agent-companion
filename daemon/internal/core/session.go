@@ -66,6 +66,16 @@ type SessionMeta struct {
 	// parent of a fork whose transcript Claude hasn't written yet.
 	ResumeAt string `json:"resumeAt,omitempty"`
 	ForkOf   string `json:"forkOf,omitempty"`
+	// Claude 5-hour session limit tracking and persistent auto-resume state.
+	AutoResumeEnabled bool   `json:"autoResumeEnabled,omitempty"`
+	AutoResumeAt      int64  `json:"autoResumeAt,omitempty"`
+	AutoResumePrompt  string `json:"autoResumePrompt,omitempty"`
+	AutoResumePending string `json:"autoResumePending,omitempty"`
+	AutoResumeReason  string `json:"autoResumeReason,omitempty"`
+	RateLimitedUntil  int64  `json:"rateLimitedUntil,omitempty"`
+	RateLimitType     string `json:"rateLimitType,omitempty"`
+	LowPriorityOffer  bool   `json:"lowPriorityOffer,omitempty"`
+	LastBlockedPrompt string `json:"lastBlockedPrompt,omitempty"`
 	// Codex app-server backing rollout UUID ("-" when unmaterialized; "" defaults to ID)
 	// and portable context handoff seed for unmaterialized synthetic forks.
 	CodexThreadID string         `json:"codexThreadId,omitempty"`
@@ -137,8 +147,16 @@ type Summary struct {
 	Settled        bool                        `json:"settled,omitempty"`
 	SnoozedUntil   int64                       `json:"snoozedUntil,omitempty"`
 	GroupedUnder   string                      `json:"groupedUnder,omitempty"`
-	Draft          string                      `json:"draft,omitempty"`
-	LastCheckpoint *checkpoints.TurnCheckpoint `json:"lastCheckpoint,omitempty"`
+	Draft             string                      `json:"draft,omitempty"`
+	LastCheckpoint    *checkpoints.TurnCheckpoint `json:"lastCheckpoint,omitempty"`
+	AutoResumeEnabled bool                        `json:"autoResumeEnabled,omitempty"`
+	AutoResumeAt      int64                       `json:"autoResumeAt,omitempty"`
+	AutoResumePrompt  string                      `json:"autoResumePrompt,omitempty"`
+	AutoResumePending string                      `json:"autoResumePending,omitempty"`
+	AutoResumeReason  string                      `json:"autoResumeReason,omitempty"`
+	RateLimitedUntil  int64                       `json:"rateLimitedUntil,omitempty"`
+	RateLimitType     string                      `json:"rateLimitType,omitempty"`
+	LowPriorityOffer  bool                        `json:"lowPriorityOffer,omitempty"`
 }
 
 // Detail is the full view sent when a client opens a session.
@@ -201,10 +219,15 @@ type Session struct {
 	saveTimer    *time.Timer
 	lastActivity time.Time
 	sentInFlight []string
-	// Claude Code: background tasks/subagents, transient status, suggestion.
-	tasks      []claude.Task
-	status     string
-	suggestion string
+	// Claude Code: background tasks/subagents, transient status, suggestion, auto-resume.
+	tasks                 []claude.Task
+	status                string
+	suggestion            string
+	autoResumeTimer       *time.Timer
+	turnHitRateLimit      bool
+	turnSawSyntheticError bool
+	turnHadRealOutput     bool
+	turnUserText          string
 	replaying  bool        // replaying stored history: not new activity
 	autoTurn   bool        // the agent is working on a turn it started itself
 	agy        agyRunState // agy's run state from its agent state stream
@@ -260,6 +283,10 @@ func (s *Session) summaryLocked() Summary {
 		ForkedFrom: m.ForkedFrom, Origin: m.Origin, Error: m.LastError, Status: s.status, Suggestion: s.suggestion,
 		ProjectID: m.ProjectID, WorktreePath: m.WorktreePath, Branch: m.Branch, Settled: m.Settled,
 		SnoozedUntil: m.SnoozedUntil, GroupedUnder: m.GroupedUnder, Draft: m.Draft,
+		AutoResumeEnabled: m.AutoResumeEnabled, AutoResumeAt: m.AutoResumeAt,
+		AutoResumePrompt: m.AutoResumePrompt, AutoResumePending: m.AutoResumePending,
+		AutoResumeReason: m.AutoResumeReason, RateLimitedUntil: m.RateLimitedUntil,
+		RateLimitType: m.RateLimitType, LowPriorityOffer: m.LowPriorityOffer,
 	}
 	if len(m.Checkpoints) > 0 {
 		cp := m.Checkpoints[len(m.Checkpoints)-1]
@@ -329,6 +356,10 @@ func (s *Session) stopTimers() {
 	if s.saveTimer != nil {
 		s.saveTimer.Stop()
 		s.saveTimer = nil
+	}
+	if s.autoResumeTimer != nil {
+		s.autoResumeTimer.Stop()
+		s.autoResumeTimer = nil
 	}
 	s.mu.Unlock()
 }
@@ -512,6 +543,9 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 			kind = "thought"
 		}
 		if b, ok := textOf(raw); ok {
+			if !s.replaying && !s.turnSawSyntheticError && (strings.TrimSpace(b.Text) != "" || b.Type != "text") {
+				s.turnHadRealOutput = true
+			}
 			if b.Type == "text" || b.Type == "" {
 				s.queueOpsLocked(s.tr.TextChunk(kind, b.Text)...)
 			} else if blk := s.blockForLocked(b); blk != nil {
@@ -522,6 +556,9 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 		}
 	case "tool_call", "tool_call_update":
 		s.ackSentLocked()
+		if !s.replaying {
+			s.turnHadRealOutput = true
+		}
 		ops, _ := s.tr.ToolCall(raw, h.SessionUpdate == "tool_call")
 		s.queueOpsLocked(ops...)
 	case "plan":
@@ -1461,6 +1498,13 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 	it, op := s.tr.AddUser(in.Text, shown, "sent")
 	it.Ref = ref
 	s.queueOpsLocked(op)
+	s.cancelPendingAutoResumeLocked()
+	if s.inflight == 0 {
+		s.turnUserText = in.Text
+		s.turnHitRateLimit = false
+		s.turnSawSyntheticError = false
+		s.turnHadRealOutput = false
+	}
 	s.promptSentLocked()
 	s.beginTurnLocked()
 	s.suggestion = ""
@@ -1620,6 +1664,11 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 		s.meta.LastText = s.lastAgentTextLocked()
 		s.lastActivity = time.Now()
 		cancelled := err == nil && res.StopReason == "cancelled"
+		if s.isClaude() {
+			if armedBody := s.handleClaudeTurnAutoResumeLocked(err, cancelled); armedBody != "" {
+				notifyKind, notifyBody = "error", armedBody
+			}
+		}
 		if err == nil && !cancelled {
 			switch s.meta.Attention {
 			case "question":

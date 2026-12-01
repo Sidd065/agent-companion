@@ -263,6 +263,14 @@ export interface SessionSummary {
   groupedUnder?: string;
   draft?: string;
   lastCheckpoint?: TurnCheckpoint | null;
+  autoResumeEnabled?: boolean;
+  autoResumeAt?: number;
+  autoResumePrompt?: string;
+  autoResumePending?: string;
+  autoResumeReason?: string;
+  rateLimitedUntil?: number;
+  rateLimitType?: string;
+  lowPriorityOffer?: boolean;
 }
 
 export interface SessionDetail {
@@ -308,6 +316,14 @@ export interface SessionDetail {
   groupedUnder?: string;
   draft?: string;
   lastCheckpoint?: TurnCheckpoint | null;
+  autoResumeEnabled?: boolean;
+  autoResumeAt?: number;
+  autoResumePrompt?: string;
+  autoResumePending?: string;
+  autoResumeReason?: string;
+  rateLimitedUntil?: number;
+  rateLimitType?: string;
+  lowPriorityOffer?: boolean;
   addDirs?: string[];
   sandbox?: boolean;
   agentName?: string;

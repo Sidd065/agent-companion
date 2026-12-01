@@ -258,3 +258,17 @@ func TestConfigSetGetOpenRouterMaxOutputTokens(t *testing.T) {
 		t.Fatalf("expected 0 after reset, got %d", cfg.OpenRouterMaxOutputTokens)
 	}
 }
+
+func TestConfigSetGetClaudeAutoResume(t *testing.T) {
+	var cfg Config
+	if err := setConfigField(&cfg, "claude_auto_resume", "true"); err != nil {
+		t.Fatalf("set claude_auto_resume: %v", err)
+	}
+	if got, ok := getConfigField(cfg, "claudeAutoResume"); !ok || got != "true" {
+		t.Fatalf("expected true, got %q ok=%v", got, ok)
+	}
+	rm := redactedConfigMap(cfg)
+	if rm["claudeAutoResume"] != true {
+		t.Fatalf("expected claudeAutoResume=true in redactedConfigMap, got %v", rm["claudeAutoResume"])
+	}
+}

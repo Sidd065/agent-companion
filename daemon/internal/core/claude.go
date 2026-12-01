@@ -155,7 +155,9 @@ func (s *Session) onExtension(method string, params json.RawMessage) {
 		}
 		s.mu.Unlock()
 	case claude.ExtRateLimit:
-		s.m.setClaudeRateLimit(params)
+		s.onClaudeRateLimit(params)
+	case claude.ExtAPIError:
+		s.onClaudeAPIError(params)
 	case claude.ExtSuggestion:
 		var n struct {
 			Text string `json:"text"`
@@ -1046,7 +1048,7 @@ func (m *Manager) openClaude(h *HistEntry, flags *Flags) (*Session, error) {
 	if st, err := os.Stat(cwd); cwd == "" || err != nil || !st.IsDir() {
 		cwd = m.cfg.HomeDir
 	}
-	meta := SessionMeta{ID: h.ID, Agent: "claude", Cwd: cwd, SkipPerms: m.cfg.DefaultSkip, Title: firstNonEmpty(h.Title, "Conversation"),
+	meta := SessionMeta{ID: h.ID, Agent: "claude", Cwd: cwd, SkipPerms: m.cfg.DefaultSkip, AutoResumeEnabled: m.ClaudeAutoResume(), Title: firstNonEmpty(h.Title, "Conversation"),
 		CreatedAt: h.UpdatedAt, UpdatedAt: h.UpdatedAt, Origin: "history", Archived: h.Archived, Pinned: h.Pinned}
 	if flags != nil {
 		// An existing conversation keeps Claude's own defaults for model,

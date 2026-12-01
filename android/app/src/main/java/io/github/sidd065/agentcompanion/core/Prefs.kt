@@ -49,6 +49,7 @@ data class AppSettings(
     val lastNotifSeq: Map<String, Long> = emptyMap(),
     val agyFlags: AgyFlags = AgyFlags(),
     val claudeFlags: ClaudeFlags = ClaudeFlags(),
+    val claudeAutoResume: Boolean = false,
     val codexFlags: CodexFlags = CodexFlags(),
     val customCodexModels: List<CustomModel> = emptyList(),
     val recentCodexModels: List<String> = emptyList(),
@@ -173,6 +174,7 @@ class Prefs(
         val notifSeq = stringPreferencesKey("notif_seq")
         val flags = stringPreferencesKey("agy_flags")
         val claudeFlags = stringPreferencesKey("claude_flags")
+        val claudeAutoResume = booleanPreferencesKey("claude_auto_resume")
         val codexFlags = stringPreferencesKey("codex_flags")
         val customCodexModels = stringPreferencesKey("custom_codex_models")
         val recentCodexModels = stringPreferencesKey("recent_codex_models")
@@ -213,6 +215,7 @@ class Prefs(
             // First run after the flags feature: carry over the older individual defaults.
             ?: AgyFlags(skipPermissions = p[K.skip] ?: true, model = p[K.model] ?: "", mode = p[K.mode] ?: ""),
         claudeFlags = p[K.claudeFlags]?.let { runCatching { AppJson.decodeFromString(ClaudeFlags.serializer(), it) }.getOrNull() } ?: ClaudeFlags(),
+        claudeAutoResume = p[K.claudeAutoResume] ?: false,
         codexFlags = p[K.codexFlags]?.let { runCatching { AppJson.decodeFromString(CodexFlags.serializer(), it) }.getOrNull() } ?: CodexFlags(),
         customCodexModels = p[K.customCodexModels]?.let { runCatching { AppJson.decodeFromString(customModelsSer, it) }.getOrNull() } ?: emptyList(),
         recentCodexModels = p[K.recentCodexModels]?.let { runCatching { AppJson.decodeFromString(stringListSer, it) }.getOrNull() } ?: emptyList(),
@@ -259,6 +262,7 @@ class Prefs(
             p[K.notifSeq] = AppJson.encodeToString(seqSer, n.lastNotifSeq)
             p[K.flags] = AppJson.encodeToString(AgyFlags.serializer(), n.agyFlags)
             p[K.claudeFlags] = AppJson.encodeToString(ClaudeFlags.serializer(), n.claudeFlags)
+            p[K.claudeAutoResume] = n.claudeAutoResume
             p[K.codexFlags] = AppJson.encodeToString(CodexFlags.serializer(), n.codexFlags)
             p[K.customCodexModels] = AppJson.encodeToString(customModelsSer, n.customCodexModels)
             p[K.recentCodexModels] = AppJson.encodeToString(stringListSer, n.recentCodexModels)

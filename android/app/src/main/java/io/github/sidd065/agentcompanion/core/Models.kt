@@ -96,6 +96,14 @@ data class SessionSummary(
     val snoozedUntil: Long = 0,
     val draft: String? = null,
     val lastCheckpoint: TurnCheckpoint? = null,
+    val autoResumeEnabled: Boolean = false,
+    val autoResumeAt: Long = 0,
+    val autoResumePrompt: String? = null,
+    val autoResumePending: String? = null,
+    val autoResumeReason: String? = null,
+    val rateLimitedUntil: Long = 0,
+    val rateLimitType: String? = null,
+    val lowPriorityOffer: Boolean = false,
 ) {
     val busy: Boolean get() = state == "running" || state == "starting" || state == "waiting"
     val needsInput: Boolean get() = !attention.isNullOrEmpty() || state == "waiting"

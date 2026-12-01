@@ -42,6 +42,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.QuestionAnswer
@@ -159,6 +160,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var editingAutoResumePrompt by remember { mutableStateOf(false) }
     var userAction by remember { mutableStateOf<Item?>(null) }
     var agentAction by remember { mutableStateOf<Item?>(null) }
     var rewindTarget by remember { mutableStateOf<Item?>(null) }
@@ -243,6 +245,38 @@ fun ChatScreen(sessionId: String, prefill: String) {
                 }
             }
             nav.navigate(Routes.asides(sessionId, host = conn.config.id))
+            return
+        }
+        if (isClaude && (t == "/auto-resume" || t.startsWith("/auto-resume ") || t.startsWith("/auto-resume\n"))) {
+            val arg = t.removePrefix("/auto-resume").trim()
+            val act = parseClaudeAutoResumeCommand(arg, s?.autoResumeEnabled == true)
+            composer.clear()
+            rpc("Auto-resume") {
+                conn.rpc.call("session.autoResume", params {
+                    put("id", sessionId)
+                    act.enabled?.let { put("enabled", it) }
+                    if (act.schedule) put("schedule", true)
+                    if (act.cancelPending) put("cancelPending", true)
+                    if (act.resumeNow) put("resumeNow", true)
+                    act.prompt?.let { put("prompt", it) }
+                })
+                snack.showSnackbar(act.toast)
+            }
+            return
+        }
+        if (isClaude && (t == "/low-priority" || t.startsWith("/low-priority ") || t.startsWith("/low-priority\n"))) {
+            val arg = t.removePrefix("/low-priority").trim()
+            composer.clear()
+            openClaudeLowPriority(
+                conn = conn,
+                settings = settings,
+                sessionId = sessionId,
+                skipPerms = s?.skipPermissions ?: settings.skipPermissions("claude"),
+                continuePrompt = arg.takeIf { it.isNotBlank() },
+                nav = { nav.navigate(it) },
+                rpc = ::rpc,
+                snack = { m -> scope.launch { snack.showSnackbar(m) } },
+            )
             return
         }
         if (t.startsWith("/") && !t.contains(' ')) {
@@ -379,8 +413,13 @@ fun ChatScreen(sessionId: String, prefill: String) {
     val canRewind = conn.agentHasFeature(s?.agent, "rewind")
     val canTerminal = conn.agentHasFeature(s?.agent, "terminal")
     val defaultSteer = isClaude || isCodex || conn.agentHasFeature(s?.agent, "steer")
-    val cmds = remember(extras.commands) {
-        localCommands + extras.commands.filter { c -> localCommands.none { it.name == c.name } }.map { CmdEntry(it.name, it.description, false) }
+    val cmds = remember(extras.commands, isClaude) {
+        val claudeCmds = if (isClaude) listOf(
+            CmdEntry("auto-resume", "Toggle or schedule 5h limit auto-resume (on|off|cancel|now|<prompt>)", false),
+            CmdEntry("low-priority", "Open Claude terminal & run /low-priority (uses weekly limit)", false),
+        ) else emptyList()
+        val base = claudeCmds + localCommands
+        base + extras.commands.filter { c -> base.none { it.name == c.name } }.map { CmdEntry(it.name, it.description, false) }
     }
 
     Scaffold(
@@ -442,6 +481,30 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             }
                             if (isClaude) MenuRow(Icons.Outlined.DataUsage, "Context usage") { menu = false; sheet = "context" }
                             if (isClaude) MenuRow(Icons.Outlined.Extension, "MCP servers") { menu = false; sheet = "mcp" }
+                            if (isClaude) MenuRow(
+                                Icons.Outlined.Schedule,
+                                if (s?.autoResumeEnabled == true) "Auto-resume (5h limit): On" else "Auto-resume after 5h limit",
+                            ) {
+                                menu = false
+                                val next = s?.autoResumeEnabled != true
+                                rpc("Auto-resume") {
+                                    conn.rpc.call("session.autoResume", params { put("id", sessionId); put("enabled", next) })
+                                    snack.showSnackbar(if (next) "Auto-resume armed for 5h Claude limit" else "Auto-resume disabled")
+                                }
+                            }
+                            if (isClaude) MenuRow(Icons.Outlined.Terminal, "Continue at /low-priority") {
+                                menu = false
+                                openClaudeLowPriority(
+                                    conn = conn,
+                                    settings = settings,
+                                    sessionId = sessionId,
+                                    skipPerms = s?.skipPermissions ?: settings.skipPermissions("claude"),
+                                    continuePrompt = null,
+                                    nav = { nav.navigate(it) },
+                                    rpc = ::rpc,
+                                    snack = { m -> scope.launch { snack.showSnackbar(m) } },
+                                )
+                            }
                             if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.agent, s?.skipPermissions ?: settings.skipPermissions(s?.agent), nav = { nav.navigate(it) }, rpc = ::rpc) }
                             if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null) }
                             if (canRewind) MenuRow(Icons.AutoMirrored.Outlined.Undo, "Rewind…") { menu = false; sheet = "rewind" }
@@ -468,6 +531,39 @@ fun ChatScreen(sessionId: String, prefill: String) {
             LiveElsewhereBanner(s, onOpenTerminal = termHere?.let { t -> { nav.navigate(Routes.term(t.id, host = conn.config.id)) } }) {
                 if (canFork) fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null)
             }
+            ClaudeLimitBanner(
+                s = s,
+                onSchedule = {
+                    rpc("Auto-resume") {
+                        conn.rpc.call("session.autoResume", params { put("id", sessionId); put("schedule", true) })
+                        snack.showSnackbar("Auto-resume scheduled at limit reset")
+                    }
+                },
+                onCancelPending = {
+                    rpc("Cancel auto-resume") {
+                        conn.rpc.call("session.autoResume", params { put("id", sessionId); put("cancelPending", true) })
+                        snack.showSnackbar("Cancelled pending auto-resume")
+                    }
+                },
+                onResumeNow = {
+                    rpc("Resume now") {
+                        conn.rpc.call("session.autoResume", params { put("id", sessionId); put("resumeNow", true) })
+                    }
+                },
+                onEditPrompt = { editingAutoResumePrompt = true },
+                onLowPriority = {
+                    openClaudeLowPriority(
+                        conn = conn,
+                        settings = settings,
+                        sessionId = sessionId,
+                        skipPerms = s?.skipPermissions ?: settings.skipPermissions("claude"),
+                        continuePrompt = null,
+                        nav = { nav.navigate(it) },
+                        rpc = ::rpc,
+                        snack = { m -> scope.launch { snack.showSnackbar(m) } },
+                    )
+                },
+            )
             Box(Modifier.weight(1f)) {
                 if (!loaded && items.isEmpty()) {
                     LoadingBox(text = if (s?.state == "history" || s?.state == "starting") "Loading conversation…" else "Loading…")
@@ -649,6 +745,19 @@ fun ChatScreen(sessionId: String, prefill: String) {
             rpc("Rename") { conn.rpc.call("session.rename", params { put("id", sessionId); put("title", t) }) }
         }
     }
+    if (editingAutoResumePrompt) {
+        AutoResumePromptDialog(
+            initial = s?.autoResumePrompt.orEmpty(),
+            onDismiss = { editingAutoResumePrompt = false },
+            onSave = { p ->
+                editingAutoResumePrompt = false
+                rpc("Auto-resume prompt") {
+                    conn.rpc.call("session.autoResume", params { put("id", sessionId); put("prompt", p) })
+                    snack.showSnackbar(if (p.isNotBlank()) "Updated auto-resume prompt" else "Reset auto-resume prompt to smart default")
+                }
+            },
+        )
+    }
     if (deleting) {
         ConfirmDialog("Delete session?", "This permanently deletes the conversation from ${io.github.sidd065.agentcompanion.core.agentProduct(s?.agent)}.", "Delete", destructive = true, onDismiss = { deleting = false }) {
             rpc("Delete") {
@@ -768,6 +877,35 @@ private fun fork(conn: HostConnection, sessionId: String, itemId: String?, nav: 
         val prefill = r["prefill"]?.jsonPrimitive?.content.orEmpty()
         nav(Routes.chat(id, prefill, host = conn.config.id))
         if (prefill.isNotEmpty()) onPrefill?.invoke("")
+    }
+}
+
+private fun openClaudeLowPriority(
+    conn: HostConnection,
+    settings: AppSettings,
+    sessionId: String,
+    skipPerms: Boolean,
+    continuePrompt: String?,
+    nav: (String) -> Unit,
+    rpc: (String, suspend () -> Unit) -> Any,
+    snack: (String) -> Unit,
+) {
+    rpc("/low-priority") {
+        val r = conn.rpc.call("session.claudeLowPriority", params {
+            put("id", sessionId)
+            put("skipPermissions", skipPerms)
+            put("sendContinue", true)
+            if (!continuePrompt.isNullOrBlank()) put("continuePrompt", continuePrompt)
+            val extra = settings.tuiResumeArgs("claude")
+            if (extra.isNotEmpty()) put("args", kotlinx.serialization.json.JsonArray(extra.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        }).jsonObject
+        val msg = r["message"]?.jsonPrimitive?.content.orEmpty()
+        if (msg.isNotBlank()) snack(msg)
+        val tEl = r["term"]
+        if (tEl != null && tEl !is kotlinx.serialization.json.JsonNull) {
+            val t = tEl.decode(Term.serializer())
+            nav(Routes.term(t.id, host = conn.config.id))
+        }
     }
 }
 

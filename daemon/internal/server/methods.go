@@ -618,6 +618,45 @@ func (s *Server) registerMethods() {
 		}
 		return t, err
 	}
+	m["session.autoResume"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, err := bind[struct {
+			ID            string  `json:"id"`
+			Enabled       *bool   `json:"enabled"`
+			Schedule      bool    `json:"schedule"`
+			CancelPending bool    `json:"cancelPending"`
+			ResumeNow     bool    `json:"resumeNow"`
+			RunAt         int64   `json:"runAt"`
+			DelaySeconds  int     `json:"delaySeconds"`
+			Prompt        *string `json:"prompt"`
+		}](p)
+		if err != nil {
+			return nil, err
+		}
+		ss, err := s.session(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		sum, err := ss.ConfigureAutoResume(core.AutoResumeOptions{
+			Enabled:       in.Enabled,
+			Schedule:      in.Schedule,
+			CancelPending: in.CancelPending,
+			ResumeNow:     in.ResumeNow,
+			RunAt:         in.RunAt,
+			DelaySeconds:  in.DelaySeconds,
+			Prompt:        in.Prompt,
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"session": sum}, nil
+	}
+	m["session.claudeLowPriority"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, err := bind[claudeLowPriorityReq](p)
+		if err != nil {
+			return nil, err
+		}
+		return s.handleClaudeLowPriority(ctx, in)
+	}
 	m["notifications.since"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
 			Seq int64 `json:"seq"`

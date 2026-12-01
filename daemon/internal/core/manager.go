@@ -53,6 +53,7 @@ type Config struct {
 	MaxLive              int
 	DefaultSkip          bool
 	AgyAutoAllowReads    bool
+	ClaudeAutoResume     bool
 	NotifyEvents         []string
 }
 
@@ -101,6 +102,7 @@ type Manager struct {
 	notSeq          int64
 	notifyEvents      []string
 	agyAutoAllowReads atomic.Bool
+	claudeAutoResume  atomic.Bool
 	agentsMu        sync.Mutex
 	agentsList      []AgentProfile
 	agentsAt        time.Time
@@ -138,6 +140,7 @@ func NewManager(cfg Config, hub *Hub) *Manager {
 	}
 	m := &Manager{cfg: cfg, hub: hub, sessions: map[string]*Session{}, stopCh: make(chan struct{}), liveWatches: map[string]*liveWatch{}, Git: gitops.New(), notifyEvents: push.NormalizeEvents(cfg.NotifyEvents)}
 	m.agyAutoAllowReads.Store(cfg.AgyAutoAllowReads)
+	m.claudeAutoResume.Store(cfg.ClaudeAutoResume)
 	_ = os.MkdirAll(filepath.Join(cfg.StateDir, "sessions"), 0o700)
 	_ = os.MkdirAll(filepath.Join(cfg.StateDir, "attachments"), 0o700)
 	cfgDir := cfg.ConfigDir
@@ -247,6 +250,7 @@ func (m *Manager) loadSessions() {
 		s.tr.LoadItems(ss.Items, ss.Seq)
 		s.lastActivity = time.UnixMilli(ss.Meta.UpdatedAt)
 		m.sessions[ss.Meta.ID] = s
+		s.restoreAutoResumeTimer()
 		if compacted {
 			// Write the smaller file once instead of reading the old one at every start.
 			go m.saveSession(s)
@@ -396,6 +400,16 @@ func (m *Manager) SetNotifyEvents(events []string) {
 		m.notifyEvents = push.NormalizeEvents(events)
 	}
 	m.notMu.Unlock()
+}
+
+// ClaudeAutoResume reports whether new/opened Claude sessions default to auto-resuming after a 5h limit.
+func (m *Manager) ClaudeAutoResume() bool {
+	return m.claudeAutoResume.Load()
+}
+
+// SetClaudeAutoResume updates the host-level default for Claude 5h limit auto-resume.
+func (m *Manager) SetClaudeAutoResume(v bool) {
+	m.claudeAutoResume.Store(v)
 }
 
 // AgyAutoAllowReads reports whether agy file read/search permission prompts are auto-approved.
@@ -1221,7 +1235,8 @@ func (m *Manager) Create(ctx context.Context, p CreateParams) (*Session, error) 
 	ts := now()
 	title := firstNonEmpty(p.Title, "New session")
 	meta := SessionMeta{Agent: agent, Cwd: cwd, ProjectID: projID, WorktreePath: wtPath, Branch: branch,
-		GroupedUnder: p.GroupedUnder, SkipPerms: m.cfg.DefaultSkip, AutoAllowReads: m.AgyAutoAllowReads(), WantModel: m.defaultModel(agent),
+		GroupedUnder: p.GroupedUnder, SkipPerms: m.cfg.DefaultSkip, AutoAllowReads: m.AgyAutoAllowReads(),
+		AutoResumeEnabled: agent == "claude" && m.ClaudeAutoResume(), WantModel: m.defaultModel(agent),
 		CreatedAt: ts, UpdatedAt: ts, Origin: "app", Title: title, TitleLocked: strings.TrimSpace(p.Title) != ""}
 	m.applyFlags(&meta, p.FlagsNested)
 	m.applyFlags(&meta, &p.Flags)

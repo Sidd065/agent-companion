@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRightLeft,
   ChevronDown,
+  Clock,
   Code2,
   FolderGit2,
   GitBranch,
@@ -216,6 +217,47 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     }
   };
 
+  const handleToggleAutoResume = async () => {
+    const next = !Boolean(session.autoResumeEnabled);
+    try {
+      await callHost(hostId, 'session.autoResume', { id: session.id, enabled: next });
+      pushToast({
+        text: next ? 'Auto-resume armed for 5h Claude limit' : 'Auto-resume disabled for this session',
+        level: 'info',
+      });
+    } catch (e) {
+      pushToast({ text: `Auto-resume update failed: ${(e as Error).message}`, level: 'error' });
+    }
+  };
+
+  const handleLowPriority = async () => {
+    try {
+      const res = await callHost<{ term?: TerminalInfo; message?: string }>(hostId, 'session.claudeLowPriority', {
+        id: session.id,
+        cols: 100,
+        rows: 28,
+        sendContinue: true,
+      });
+      if (res?.term?.id) {
+        upsertHostTerminal(hostId, res.term);
+        void refreshHostTerminals(hostId);
+        openRightTab({
+          id: `term-${res.term.id}`,
+          kind: 'terminal',
+          title: res.term.name || 'claude (low-priority)',
+          termId: res.term.id,
+          hostId,
+        });
+      } else {
+        void refreshHostTerminals(hostId);
+        setTerminalDrawerOpen(true);
+      }
+      pushToast({ text: res?.message || 'Opened Claude terminal for /low-priority', level: 'info' });
+    } catch (e) {
+      pushToast({ text: `/low-priority failed: ${(e as Error).message}`, level: 'error' });
+    }
+  };
+
   const handleOpenInTerminal = async () => {
     try {
       const term = await callHost<TerminalInfo>(hostId, 'session.openInTerminal', {
@@ -399,6 +441,36 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               >
                 <Upload className="w-3 h-3" />
                 <span>Push</span>
+              </button>
+            </>
+          )}
+
+          {/* Claude 5h Auto-Resume Toggle & /low-priority Handoff */}
+          {session.agent === 'claude' && (
+            <>
+              <button
+                type="button"
+                data-testid="info-claude-autoresume-btn"
+                onClick={() => void handleToggleAutoResume()}
+                title="Automatically resume this Claude session after its 5-hour limit resets"
+                className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] cursor-pointer transition-colors ${
+                  session.autoResumeEnabled
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25'
+                    : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Clock className="w-3 h-3" />
+                <span>{session.autoResumeEnabled ? 'Auto-resume: On' : 'Auto-resume (5h)'}</span>
+              </button>
+              <button
+                type="button"
+                data-testid="info-claude-lowpriority-btn"
+                onClick={() => void handleLowPriority()}
+                title="Open Claude in interactive terminal and run /low-priority (uses weekly limit)"
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <TerminalSquare className="w-3 h-3 text-amber-400" />
+                <span>/low-priority</span>
               </button>
             </>
           )}

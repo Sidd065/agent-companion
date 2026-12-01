@@ -814,6 +814,31 @@ export const SettingsModal: React.FC = () => {
                     }}
                   />
                 </label>
+
+                <label
+                  data-testid="settings-claude-auto-resume"
+                  className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-medium">Auto-resume Claude sessions after 5-hour limit</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Automatically arm 5-hour session limit auto-resume on new and opened Claude Code sessions
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settings.claudeAutoResume)}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      updateSettings({ claudeAutoResume: next });
+                      for (const h of hostList) {
+                        if (h.state === 'connected') {
+                          void callHost(h.creds.id, 'daemon.config.set', { claudeAutoResume: next }).catch(() => {});
+                        }
+                      }
+                    }}
+                  />
+                </label>
               </div>
             )}
 
@@ -1979,7 +2004,7 @@ export const SettingsModal: React.FC = () => {
                   hosts.
                 </p>
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.3'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.4'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

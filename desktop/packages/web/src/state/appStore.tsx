@@ -60,6 +60,7 @@ export interface ClientSettings {
   notifyOnProgress: boolean;
   expandToolCalls: boolean;
   agyAutoAllowReads: boolean;
+  claudeAutoResume: boolean;
   sidebarWidth: number;
   closeToTray: boolean;
   renderMath: boolean;
@@ -91,6 +92,7 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   notifyOnProgress: false,
   expandToolCalls: false,
   agyAutoAllowReads: false,
+  claudeAutoResume: false,
   sidebarWidth: 276,
   closeToTray: false,
   renderMath: true,
@@ -929,7 +931,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-          appVersion: window.agentcDesktop?.version ?? '0.6.3',
+          appVersion: window.agentcDesktop?.version ?? '0.6.4',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1082,7 +1084,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-        appVersion: window.agentcDesktop?.version ?? '0.6.3',
+        appVersion: window.agentcDesktop?.version ?? '0.6.4',
         isLocal,
       });
       mountSupervisor(credentials);

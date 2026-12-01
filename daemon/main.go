@@ -50,6 +50,7 @@ type Config struct {
 	MaxLive                int   `json:"maxLive"`
 	DefaultSkipPermissions *bool `json:"defaultSkipPermissions,omitempty"`
 	AgyAutoAllowReads      bool  `json:"agyAutoAllowReads,omitempty"`
+	ClaudeAutoResume       bool  `json:"claudeAutoResume,omitempty"`
 	// Listen is the local address the daemon serves on (cloudflared connects
 	// to it). Default 127.0.0.1:<port>.
 	Listen string `json:"listen,omitempty"`
@@ -529,7 +530,7 @@ func serve(args []string) int {
 		Env:      cfg.Env,
 		StateDir: p.state, ConfigDir: p.config, WorktreeDir: filepath.Join(p.share, "worktrees"), HomeDir: p.home,
 		AgyDataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), IdleHibernate: time.Duration(cfg.IdleHibernateMinutes) * time.Minute,
-		MaxLive: cfg.MaxLive, DefaultSkip: skip, AgyAutoAllowReads: cfg.AgyAutoAllowReads, NotifyEvents: cfg.NotifyEvents,
+		MaxLive: cfg.MaxLive, DefaultSkip: skip, AgyAutoAllowReads: cfg.AgyAutoAllowReads, ClaudeAutoResume: cfg.ClaudeAutoResume, NotifyEvents: cfg.NotifyEvents,
 	}, hub)
 	terms := termManager(p, cfg, mgr.AgyProcessEnv)
 	terms.CodexPath = codexBin
@@ -625,6 +626,7 @@ func serve(args []string) int {
 			"maxLive":                cfg.MaxLive,
 			"defaultSkipPermissions": curSkip,
 			"agyAutoAllowReads":      mgr.AgyAutoAllowReads(),
+			"claudeAutoResume":       mgr.ClaudeAutoResume(),
 			"agyPath":                cfg.AgyPath,
 			"claudePath":             findClaude(p.home, cfg.ClaudePath),
 			"codexPath":              codexBin,
@@ -654,6 +656,10 @@ func serve(args []string) int {
 		if v, ok := in["agyAutoAllowReads"].(bool); ok {
 			cfg.AgyAutoAllowReads = v
 			mgr.SetAgyAutoAllowReads(v)
+		}
+		if v, ok := in["claudeAutoResume"].(bool); ok {
+			cfg.ClaudeAutoResume = v
+			mgr.SetClaudeAutoResume(v)
 		}
 		if v, ok := in["pushContent"].(string); ok && (v == "full" || v == "minimal") {
 			cfg.PushContent = v
@@ -1828,6 +1834,8 @@ func setConfigField(cfg *Config, rawKey, val string) error {
 		cfg.CloudflareNoFallback = val == "true" || val == "1"
 	case "agy_auto_allow_reads", "agyautoallowreads":
 		cfg.AgyAutoAllowReads = val == "true" || val == "1"
+	case "claude_auto_resume", "claudeautoresume":
+		cfg.ClaudeAutoResume = val == "true" || val == "1"
 	case "notify_events", "notifyevents":
 		if strings.TrimSpace(val) == "" || strings.EqualFold(strings.TrimSpace(val), "default") {
 			cfg.NotifyEvents = nil
@@ -1930,6 +1938,8 @@ func getConfigField(cfg Config, rawKey string) (string, bool) {
 		return strconv.FormatBool(cfg.CloudflareNoFallback), true
 	case "agy_auto_allow_reads", "agyautoallowreads":
 		return strconv.FormatBool(cfg.AgyAutoAllowReads), true
+	case "claude_auto_resume", "claudeautoresume":
+		return strconv.FormatBool(cfg.ClaudeAutoResume), true
 	case "notify_events", "notifyevents":
 		return strings.Join(cfg.NotifyEvents, ","), true
 	case "port":
@@ -2012,6 +2022,9 @@ func redactedConfigMap(cfg Config) map[string]any {
 	}
 	if cfg.AgyAutoAllowReads {
 		m["agyAutoAllowReads"] = true
+	}
+	if cfg.ClaudeAutoResume {
+		m["claudeAutoResume"] = true
 	}
 	if len(cfg.NotifyEvents) > 0 {
 		m["notifyEvents"] = cfg.NotifyEvents
