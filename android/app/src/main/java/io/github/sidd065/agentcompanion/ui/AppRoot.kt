@@ -191,6 +191,8 @@ object Routes {
     }
     fun files(path: String, host: String? = null) = "folder?path=${enc(path)}&${h(host)}"
     fun term(id: String, host: String? = null) = "term/$id?${h(host)}"
+    /** The terminal's text as a selectable page, at the text size the terminal is shown in. */
+    fun termText(id: String, fontSp: Int, host: String? = null) = "termtext/$id?sp=$fontSp&${h(host)}"
     fun diff(sessionId: String = "-", path: String = "", host: String? = null) = "diff/$sessionId?path=${enc(path)}&${h(host)}"
     fun artifact(sessionId: String, path: String, host: String? = null) = "artifact/$sessionId?path=${enc(path)}&${h(host)}"
     fun text(key: String) = "text/$key"
@@ -203,6 +205,7 @@ internal const val ROUTE_CHAT = "chat/{sid}?prefill={prefill}&h={h}"
 internal const val ROUTE_NEW = "new?cwd={cwd}&text={text}&h={h}"
 internal const val ROUTE_FILE = "file?path={path}&edit={edit}&h={h}"
 internal const val ROUTE_TERM = "term/{tid}?h={h}"
+internal const val ROUTE_TERM_TEXT = "termtext/{tid}?sp={sp}&h={h}"
 internal const val ROUTE_DIFF = "diff/{sid}?path={path}&h={h}"
 internal const val ROUTE_ARTIFACT = "artifact/{sid}?path={path}&h={h}"
 
@@ -401,6 +404,17 @@ private fun MainNav(nav: NavHostController, settings: AppSettings) {
         }
         composable(ROUTE_TERM, arguments = listOf(navArgument("tid") { type = NavType.StringType }, hArg)) {
             HostScope(it.arguments?.getString("h")) { TerminalScreen(termId = it.arguments.navString("tid")) }
+        }
+        composable(
+            ROUTE_TERM_TEXT,
+            arguments = listOf(navArgument("tid") { type = NavType.StringType }, navArgument("sp") { type = NavType.IntType; defaultValue = 12 }, hArg),
+        ) {
+            HostScope(it.arguments?.getString("h")) {
+                io.github.sidd065.agentcompanion.ui.terminal.TerminalTextScreen(
+                    termId = it.arguments.navString("tid"),
+                    fontSp = (it.arguments?.getInt("sp") ?: 12).coerceIn(7, 28),
+                )
+            }
         }
         composable(
             ROUTE_DIFF,

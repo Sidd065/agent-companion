@@ -886,11 +886,16 @@ func (s *Server) registerMethods() {
 	}
 	m["term.capture"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
-			ID    string `json:"id"`
-			Lines int    `json:"lines"`
+			ID      string `json:"id"`
+			Lines   int    `json:"lines"`
+			Joined  bool   `json:"joined"`
+			Escapes bool   `json:"escapes"`
 		}](p)
-		txt, err := s.Terms.Capture(ctx, in.ID, in.Lines)
-		return map[string]any{"text": txt}, err
+		sc, err := s.Terms.CaptureScreen(ctx, in.ID, term.CaptureOpts{Lines: in.Lines, Joined: in.Joined, Escapes: in.Escapes})
+		if err != nil {
+			return map[string]any{"text": ""}, err
+		}
+		return sc, nil
 	}
 
 	// ---- Claude Code management ----

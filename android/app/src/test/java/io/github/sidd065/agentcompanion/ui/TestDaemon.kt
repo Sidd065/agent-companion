@@ -1,0 +1,203 @@
+package io.github.sidd065.agentcompanion.ui
+
+import io.github.sidd065.agentcompanion.App
+import io.github.sidd065.agentcompanion.core.HostConfig
+import io.github.sidd065.agentcompanion.core.Term
+import io.github.sidd065.agentcompanion.net.ConnState
+import io.github.sidd065.agentcompanion.net.HostConnection
+import io.github.sidd065.agentcompanion.net.Noise
+import io.github.sidd065.agentcompanion.net.SecureSocket
+import io.github.sidd065.agentcompanion.net.decode
+import io.github.sidd065.agentcompanion.net.params
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.OkHttpClient
+import java.io.File
+import java.net.ServerSocket
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Base64
+import java.util.UUID
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * A real agentc daemon for tests: its own home, settings and sockets, no tunnel, the test agent ("Fake ACP")
+ * installed, and this "phone" paired with it. Terminals it starts are real tmux terminals.
+ *
+ * @param daemonBinary an agentc binary to run instead of the one built from this checkout, to check the app
+ *   against an older daemon.
+ */
+internal class TestDaemon private constructor(
+    private val tmp: File,
+    private val process: Process,
+    private val env: Map<String, String>,
+    val http: OkHttpClient,
+    val config: HostConfig,
+    private val deviceKey: Noise.KeyPair,
+    /** A folder on the "computer" to work in. */
+    val work: File,
+    /** What `agentc version` printed. */
+    val version: String,
+) {
+    companion object {
+        fun start(daemonBinary: File? = null): TestDaemon {
+            val userHome = System.getProperty("user.home")!!
+            // Not under /tmp: unix socket paths are limited to 108 bytes.
+            val tmp = File(userHome, ".cache/agc-td-" + UUID.randomUUID().toString().take(6)).apply { mkdirs() }
+            val repoRoot = generateSequence(File(System.getProperty("user.dir")!!).canonicalFile) { it.parentFile }
+                .firstOrNull { File(it, "daemon/go.mod").isFile } ?: error("Could not locate daemon/go.mod")
+            val go = listOf(File(userHome, "tools/go-dl/go/bin/go"), File(userHome, ".local/go/bin/go"), File("/usr/local/go/bin/go"), File("/usr/bin/go"))
+                .firstOrNull { it.canExecute() } ?: error("Go not found")
+            fun build(out: File, pkg: String) {
+                val p = ProcessBuilder(go.absolutePath, "build", "-o", out.absolutePath, pkg).directory(File(repoRoot, "daemon")).redirectErrorStream(true).start()
+                val log = p.inputStream.bufferedReader().readText()
+                check(p.waitFor() == 0) { "go build $pkg failed: $log" }
+            }
+            val agentc = daemonBinary ?: File(tmp, "agentc").also { build(it, ".") }
+            val fakeacp = File(tmp, "fakeacp").also { build(it, "./cmd/fakeacp") }
+
+            val home = File(tmp, "home").apply { mkdirs() }
+            val work = File(home, "project").apply { mkdirs() }
+            val cfg = File(tmp, "cfg/agentc").apply { mkdirs() }
+            val rt = File(tmp, "rt").apply { mkdirs() }
+            val port = ServerSocket(0).use { it.localPort }
+            val url = "http://127.0.0.1:$port"
+            // Only the test agent exists for this daemon, whatever is installed on the machine running the
+            // tests: with a real agy, Claude Code or Codex on the PATH the app would offer and prefer those.
+            File(cfg, "config.json").writeText(
+                "{\"tunnel\":\"none\",\"listen\":\"127.0.0.1:$port\",\"publicUrl\":\"$url\"," +
+                    "\"agyPath\":\"/nonexistent/agy\",\"claudePath\":\"/nonexistent/claude\",\"codexPath\":\"/nonexistent/codex\"}",
+            )
+            val env = mapOf(
+                "HOME" to home.absolutePath,
+                "SHELL" to "/bin/sh",
+                "XDG_CONFIG_HOME" to File(tmp, "cfg").absolutePath,
+                "XDG_STATE_HOME" to File(tmp, "st").apply { mkdirs() }.absolutePath,
+                "XDG_DATA_HOME" to File(tmp, "dt").apply { mkdirs() }.absolutePath,
+                "XDG_RUNTIME_DIR" to rt.absolutePath,
+                "AGENTC_FAKE_ACP" to fakeacp.absolutePath,
+                "FAKEACP_STATE_DIR" to File(tmp, "fake").apply { mkdirs() }.absolutePath,
+            )
+            fun run(vararg args: String): Pair<Int, String> {
+                val p = ProcessBuilder(agentc.absolutePath, *args).apply { environment().putAll(env) }.redirectErrorStream(true).start()
+                val out = p.inputStream.bufferedReader().readText()
+                return p.waitFor() to out
+            }
+            val version = run("version").second.trim()
+            val process = ProcessBuilder(agentc.absolutePath, "serve", "--listen", "127.0.0.1:$port")
+                .apply { environment().putAll(env) }
+                .redirectErrorStream(true).redirectOutput(File(tmp, "daemon.log")).start()
+            val sock = File(rt, "agentc/agentc.sock")
+            val deadline = System.currentTimeMillis() + 10_000
+            while (!sock.exists() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+            check(sock.exists()) { "daemon did not start: " + File(tmp, "daemon.log").readText() }
+
+            val http = OkHttpClient.Builder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+            val (code, pairOut) = run("pair", "--url", url)
+            check(code == 0) { pairOut }
+            val link = URI(Regex("http://127\\.0\\.0\\.1:\\d+/p/\\S+").find(pairOut)!!.value)
+            val frag = link.rawFragment.split("&").associate { val kv = it.split("=", limit = 2); kv[0] to URLDecoder.decode(kv.getOrElse(1) { "" }, "UTF-8") }
+            val deviceKey = Noise.generateKeyPair()
+            val paired = CompletableFuture<JsonObject>()
+            val pairing = SecureSocket(
+                http = http, baseUrl = "${link.scheme}://${link.authority}",
+                daemonKey = Base64.getUrlDecoder().decode(frag["k"]!!), deviceKey = deviceKey,
+                hello = buildJsonObject { put("v", 1); put("purpose", "rpc"); put("name", "TestPhone"); put("platform", "android"); put("app", "test") },
+                listener = object : SecureSocket.Listener {
+                    override fun onOpen(socket: SecureSocket, reply: JsonObject) { paired.complete(reply) }
+                    override fun onClosed(error: String?) { if (!paired.isDone) paired.completeExceptionally(RuntimeException(error ?: "closed")) }
+                },
+                mode = SecureSocket.MODE_PAIR, pairId = link.path.substringAfter("/p/"), psk = Base64.getUrlDecoder().decode(frag["s"]!!),
+            )
+            pairing.connect()
+            val reply = paired.get(10, TimeUnit.SECONDS)
+            pairing.close()
+            val config = HostConfig(
+                id = reply["hostId"]!!.jsonPrimitive.content, name = "dev-box", url = "${link.scheme}://${link.authority}", hostKey = frag["k"]!!,
+                devicePub = Base64.getEncoder().encodeToString(deviceKey.publicKey), devicePrivWrapped = "test-wrapped",
+                deviceId = reply["deviceId"]?.jsonPrimitive?.content.orEmpty(),
+            )
+            return TestDaemon(tmp, process, env, http, config, deviceKey, work, version)
+        }
+    }
+
+    fun stop() {
+        runCatching {
+            ProcessBuilder("tmux", "-S", File(tmp, "rt/agentc/tmux.sock").absolutePath, "kill-server").apply { environment().putAll(env) }.start().waitFor(5, TimeUnit.SECONDS)
+        }
+        runCatching { process.destroy(); if (!process.waitFor(3, TimeUnit.SECONDS)) process.destroyForcibly() }
+        runCatching { http.dispatcher.executorService.shutdown() }
+        tmp.deleteRecursively()
+    }
+
+    /** A live connection that the app's screens will use as the selected computer. */
+    fun connect(app: App): HostConnection = runBlocking {
+        val c = HostConnection(config = config, http = http, deviceName = "TestPhone", onNotifySeq = { _, _ -> }, lastNotifSeq = { 0L }, keyPairProvider = { deviceKey })
+        c.start()
+        withTimeout(10_000) { c.rpc.state.first { it is ConnState.Connected } }
+        c.refreshSessions(force = true)
+        c.refreshTerms()
+        // The app builds its own connection for every saved host, a moment after the settings change, and that
+        // one cannot work here (it needs the phone's key store). Put this connection in its place, in the app's
+        // table as well as in the list screens read, so that the app keeps it when it catches up.
+        val graph = app.graph
+        graph.prefs.update { it.copy(hosts = listOf(config), activeHostId = config.id) }
+        val table = graph.javaClass.getDeclaredField("conns").apply { isAccessible = true }
+        val list = graph.javaClass.getDeclaredField("_connections").apply { isAccessible = true }
+        synchronized(graph) {
+            @Suppress("UNCHECKED_CAST")
+            (table.get(graph) as HashMap<String, HostConnection>).put(config.id, c)?.takeIf { it !== c }?.close()
+            @Suppress("UNCHECKED_CAST")
+            (list.get(graph) as kotlinx.coroutines.flow.MutableStateFlow<List<HostConnection>>).value = listOf(c)
+        }
+        CurrentHost.id = config.id
+        ExplicitHostChoice.hostId = config.id
+        c
+    }
+
+    /**
+     * A terminal the size of a phone held upright, running [program] (a shell script that prints "READY" when
+     * it has drawn everything and then keeps running).
+     */
+    fun startTerminal(conn: HostConnection, program: String, cols: Int = 46, rows: Int = 24): Term = runBlocking {
+        val script = File(work, "show-${System.nanoTime()}.sh").apply { writeText(program); setExecutable(true) }
+        val t = conn.rpc.call("term.create", params {
+            put("kind", "cmd"); put("cwd", work.absolutePath); put("command", script.absolutePath); put("cols", cols); put("rows", rows)
+        }).decode(Term.serializer())
+        withTimeout(15_000) { while (!conn.captureTerm(t.id, 0).text.contains("READY")) delay(100) }
+        conn.refreshTerms()
+        t
+    }
+
+    /** A thread with the test agent that has finished its first turn. */
+    fun startThread(conn: HostConnection, title: String, prompt: String): String = runBlocking {
+        val res = conn.rpc.call("session.create", params {
+            put("agent", "fakeacp"); put("cwd", work.absolutePath); put("title", title)
+            put("prompt", buildJsonObject { put("text", prompt); put("attachments", buildJsonArray { }) })
+        }, timeoutMs = 60_000).jsonObject
+        val id = res["session"]!!.jsonObject["id"]!!.jsonPrimitive.content
+        awaitIdle(conn, id)
+        id
+    }
+
+    /** Waits until the thread has finished at least one turn and is waiting for the user. */
+    fun awaitIdle(conn: HostConnection, sessionId: String) = runBlocking {
+        withTimeout(30_000) {
+            while (true) {
+                conn.refreshSessions(force = true)
+                val s = conn.session(sessionId)
+                if (s != null && s.state == "idle" && s.turns >= 1) break
+                delay(150)
+            }
+        }
+    }
+}

@@ -2352,7 +2352,7 @@ export const SettingsModal: React.FC = () => {
                   hosts.
                 </p>
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.6'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.7'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

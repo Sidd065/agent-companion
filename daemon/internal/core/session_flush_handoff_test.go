@@ -444,7 +444,7 @@ for raw in sys.stdin:
 	waitIdleTurns(src, 1)
 
 	// 1. Promptless Handoff to codex AND generic ACP (fakeacp), then restart Manager to verify disk persistence of SeedHandoff.
-	nsCodex, handoffCodex, err := mgr.Handoff(ctx, src.ID(), "codex", "google/gemini-3-flash-preview", "full-access", workDir, "")
+	nsCodex, handoffCodex, err := mgr.Handoff(ctx, src.ID(), "codex", "google/gemini-3-flash-preview", "full-access", workDir, "", nil)
 	if err != nil {
 		t.Fatalf("Handoff(codex, empty prompt): %v", err)
 	}
@@ -452,9 +452,26 @@ for raw in sys.stdin:
 		t.Fatalf("expected non-empty SeedHandoff with ZEPHYR-9000 on codex handoff, got len=%d", len(nsCodex.meta.SeedHandoff))
 	}
 
-	nsACP, handoffACP, err := mgr.Handoff(ctx, src.ID(), "fakeacp", "", "", workDir, "   ")
+	// The client sends the launch flags it uses for new threads of the target
+	// agent, so the handed-off thread starts the way its other threads do.
+	skipOn := true
+	extraDir := filepath.Join(root, "extra-workspace")
+	if err := os.MkdirAll(extraDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	nsACP, handoffACP, err := mgr.Handoff(ctx, src.ID(), "fakeacp", "", "", workDir, "   ",
+		&Flags{SkipPermissions: &skipOn, Effort: "high", AddDirs: []string{extraDir}})
 	if err != nil {
 		t.Fatalf("Handoff(fakeacp, whitespace prompt): %v", err)
+	}
+	nsACP.mu.Lock()
+	gotSkip, gotEffort, gotDirs := nsACP.meta.SkipPerms, nsACP.meta.WantThought, append([]string(nil), nsACP.meta.AddDirs...)
+	nsACP.mu.Unlock()
+	if !gotSkip || gotEffort != "high" || len(gotDirs) != 1 || gotDirs[0] != extraDir {
+		t.Fatalf("handoff ignored the launch flags: skipPermissions=%v effort=%q addDirs=%v", gotSkip, gotEffort, gotDirs)
+	}
+	if nsCodex.meta.SkipPerms {
+		t.Fatalf("a handoff without flags must keep the daemon default (permissions asked)")
 	}
 	if !strings.Contains(handoffACP, "HANDOFF_CODE:ZEPHYR-9000") || nsACP.meta.SeedHandoff == "" {
 		t.Fatalf("expected non-empty SeedHandoff with ZEPHYR-9000 on fakeacp handoff, got len=%d", len(nsACP.meta.SeedHandoff))
@@ -653,7 +670,7 @@ for raw in sys.stdin:
 
 	// Part A: Prompted Manager.Handoff where Turn 1 fails -> SeedHandoff retained, clean bubble, [notice, user, notice], cross-cwd worktree cleared.
 	userInstruction := "Run migration [fail-transient]"
-	ns, handoffText, err := mgr.Handoff(ctx, src.ID(), "customacp", "", "", otherDir, userInstruction)
+	ns, handoffText, err := mgr.Handoff(ctx, src.ID(), "customacp", "", "", otherDir, userInstruction, nil)
 	if err != nil {
 		t.Fatalf("Manager.Handoff(prompted): %v", err)
 	}

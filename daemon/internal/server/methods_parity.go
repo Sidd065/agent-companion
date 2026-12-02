@@ -46,6 +46,11 @@ var Capabilities = []string{
 	"tunnel.cloudflare",
 	"notifications.filter",
 	"devices.revokeOthers",
+	// term.capture returns the pane size and screen mode, and can rejoin wrapped
+	// lines and keep hyperlink sequences.
+	"term.captureScreen",
+	// session.handoff accepts the launch flags for the thread it starts.
+	"handoff.flags",
 }
 
 func (s *Server) registerParityMethods() {
@@ -517,8 +522,12 @@ func (s *Server) registerParityMethods() {
 			TargetMode  string `json:"targetMode"`
 			Cwd         string `json:"cwd"`
 			Prompt      string `json:"prompt"`
+			// Flags are the launch settings the client uses for new threads of
+			// the target agent (permissions, effort, extra folders), so a
+			// handed-off thread starts like any other thread started there.
+			Flags *core.Flags `json:"flags"`
 		}](p)
-		ns, handoffText, err := s.Mgr.Handoff(ctx, in.ID, in.TargetAgent, in.TargetModel, in.TargetMode, in.Cwd, in.Prompt)
+		ns, handoffText, err := s.Mgr.Handoff(ctx, in.ID, in.TargetAgent, in.TargetModel, in.TargetMode, in.Cwd, in.Prompt, in.Flags)
 		if ns == nil && err != nil {
 			return nil, err
 		}

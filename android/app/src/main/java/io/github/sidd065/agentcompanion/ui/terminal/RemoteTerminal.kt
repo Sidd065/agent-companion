@@ -34,6 +34,9 @@ class RemoteTerminal(private val ctx: Context, private val conn: HostConnection,
     private var rows = 0
     private var started = false
 
+    /** The width in columns this phone's view has given the terminal, or 0 before it is laid out. */
+    val columns: Int get() = cols
+
     private fun connect() {
         if (started) return
         started = true

@@ -19,6 +19,7 @@ import io.github.sidd065.agentcompanion.core.ProviderConfig
 import io.github.sidd065.agentcompanion.core.ProviderModelsResult
 import io.github.sidd065.agentcompanion.core.ProvidersListResult
 import io.github.sidd065.agentcompanion.core.Term
+import io.github.sidd065.agentcompanion.core.TermScreen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -216,6 +217,22 @@ class HostConnection(
     suspend fun refreshTerms() {
         val res = rpc.call("term.list")
         _terms.value = if (res is JsonNull) emptyList() else res.decode(ListSerializer(Term.serializer()))
+    }
+
+    /**
+     * The terminal's text: the screen and up to [lines] rows above it, with lines the terminal wrapped put back
+     * together and hyperlinks kept.
+     *
+     * Daemons before 0.6.7 return the rows as shown and no size. The width then comes from [knownWidth], the
+     * width this phone's own view of the terminal has just set, or else from the terminal list, which can be a
+     * few seconds behind after a resize.
+     */
+    suspend fun captureTerm(termId: String, lines: Int = 2000, knownWidth: Int = 0): TermScreen {
+        val sc = rpc.call("term.capture", params {
+            put("id", termId); put("lines", lines); put("joined", true); put("escapes", true)
+        }, timeoutMs = 30_000).decode(TermScreen.serializer())
+        if (sc.width > 0) return sc
+        return sc.copy(width = knownWidth.takeIf { it > 0 } ?: _terms.value.firstOrNull { it.id == termId }?.width ?: 0)
     }
 
     suspend fun refreshProjects() {

@@ -38,8 +38,10 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.TextDecrease
 import androidx.compose.material.icons.outlined.TextIncrease
@@ -100,7 +102,9 @@ import io.github.sidd065.agentcompanion.ui.sessions.ConnectionBanner
 import io.github.sidd065.agentcompanion.ui.sessions.DirectoryPicker
 import io.github.sidd065.agentcompanion.ui.sessions.termStateLabel
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.map
 import io.github.sidd065.agentcompanion.net.HostConnection
 import kotlinx.serialization.json.JsonArray
@@ -355,8 +359,19 @@ fun TerminalScreen(termId: String) {
     var fontSp by remember { mutableIntStateOf(settings.terminalFontSize) }
     var menu by remember { mutableStateOf(false) }
     var killing by remember { mutableStateOf(false) }
+    var linksOpen by remember { mutableStateOf(false) }
     val ex = LocalExtra.current
     val bg = Color(0xFF0C0D10)
+    fun hideKeyboard() = remote.view?.let { v -> ctx.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0) }
+    /** Opens the select-text page. With [capture], the terminal is read first, while this phone is still attached. */
+    fun selectText(capture: Boolean = true) {
+        hideKeyboard()
+        scope.launch {
+            if (capture) captureForSelectText(conn, termId, remote.columns)
+            // The answer may arrive on a network thread; navigation belongs to the main one.
+            withContext(Dispatchers.Main.immediate) { nav.navigate(Routes.termText(termId, fontSp, host = conn.config.id)) }
+        }
+    }
 
     DisposableEffect(remote) {
         onDispose { remote.close() }
@@ -376,7 +391,7 @@ fun TerminalScreen(termId: String) {
                 ),
                 title = {
                     Column {
-                        Text(term?.name ?: termName.ifBlank { "Terminal" }, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(term?.name ?: termName.ifBlank { "Terminal" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(
                             listOfNotNull(
                                 when (state) { "connecting" -> "connecting…"; "connected" -> "live"; "closed" -> if (exited) "exited" else "detached"; else -> remote.error ?: "error" },
@@ -393,9 +408,11 @@ fun TerminalScreen(termId: String) {
                         remote.view?.let { v -> v.requestFocus(); ctx.getSystemService(InputMethodManager::class.java)?.showSoftInput(v, 0) }
                     }) { Icon(Icons.Outlined.Keyboard, "Keyboard") }
                     IconButton(onClick = { remote.paste() }) { Icon(Icons.Outlined.ContentPaste, "Paste") }
+                    IconButton(onClick = { hideKeyboard(); linksOpen = true }) { Icon(Icons.Outlined.Link, "Links") }
                     Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, null) }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text("Select text") }, leadingIcon = { Icon(Icons.Outlined.SelectAll, null) }, onClick = { menu = false; selectText() })
                             DropdownMenuItem(text = { Text("Larger text") }, leadingIcon = { Icon(Icons.Outlined.TextIncrease, null) }, onClick = {
                                 fontSp = (fontSp + 1).coerceAtMost(28); remote.view?.setTextSize(px(fontSp))
                             })
@@ -488,6 +505,8 @@ fun TerminalScreen(termId: String) {
             }
         }
     }
+    // The sheet hands on the capture it already has.
+    if (linksOpen) TerminalLinksSheet(conn, termId, onDismiss = { linksOpen = false }, onSelectText = { selectText(capture = false) }, knownWidth = remote.columns)
     if (killing) {
         ConfirmDialog("Kill terminal?", "Ends ${term?.name ?: "it"} and everything running in it.", "Kill", destructive = true, onDismiss = { killing = false }) {
             scope.launch {

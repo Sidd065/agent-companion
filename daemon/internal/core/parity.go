@@ -403,7 +403,10 @@ func (s *Session) ExecInline(ctx context.Context, command string) (map[string]an
 // The summary itself is built in handoff.go.
 
 // Handoff creates a new session on targetAgent (or targetModel) carrying portable context from sourceID.
-func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetModel, targetMode, cwd, userPrompt string) (*Session, string, error) {
+//
+// flags, when given, are the launch settings for the new thread; targetModel and
+// targetMode override the model and mode in them.
+func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetModel, targetMode, cwd, userPrompt string, flags *Flags) (*Session, string, error) {
 	src := m.Get(sourceID)
 	if src == nil {
 		var err error
@@ -445,6 +448,7 @@ func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetMode
 		ProjectID:    srcProj,
 		GroupedUnder: sourceID,
 		Title:        srcTitle + " (" + targetAgent + ")",
+		FlagsNested:  flags,
 		Flags:        Flags{Model: targetModel, Mode: targetMode},
 	}
 	ns, err := m.Create(ctx, cp)

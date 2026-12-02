@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Difference
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
@@ -160,6 +162,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
     var menu by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var compacting by remember { mutableStateOf(false) }
     var editingAutoResumePrompt by remember { mutableStateOf(false) }
     var userAction by remember { mutableStateOf<Item?>(null) }
     var agentAction by remember { mutableStateOf<Item?>(null) }
@@ -330,6 +333,14 @@ fun ChatScreen(sessionId: String, prefill: String) {
         }
     }
 
+    /** Asks the agent to summarise the conversation so far. Codex has its own call; the others take the command. */
+    fun compactNow() {
+        if (isCodex) {
+            follow = true
+            rpc("Compact") { conn.rpc.call("session.compact", params { put("id", sessionId) }, timeoutMs = 600_000) }
+        } else send("/compact", emptyList(), null)
+    }
+
     val actions = remember(conn, sessionId, s?.agent, extras.modes) {
         TranscriptActions(
             conn = conn, sessionId = sessionId,
@@ -412,6 +423,8 @@ fun ChatScreen(sessionId: String, prefill: String) {
     val canFork = conn.agentHasFeature(s?.agent, "fork")
     val canRewind = conn.agentHasFeature(s?.agent, "rewind")
     val canTerminal = conn.agentHasFeature(s?.agent, "terminal")
+    val canHandoff = conn.hasCapability("handoff")
+    val compactable = canCompact(s, extras.commands.map { it.name })
     val defaultSteer = isClaude || isCodex || conn.agentHasFeature(s?.agent, "steer")
     val cmds = remember(extras.commands, isClaude) {
         val claudeCmds = if (isClaude) listOf(
@@ -472,6 +485,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     Box {
                         IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
+                            // What belongs to this conversation
                             MenuRow(Icons.AutoMirrored.Outlined.StickyNote2, "Session notes") { menu = false; sheet = "notes" }
                             MenuRow(Icons.Outlined.Inventory2, "Artifacts") { menu = false; activityTab = "artifacts" }
                             MenuRow(Icons.Outlined.Terminal, "Background shells & agents") { menu = false; activityTab = if (live?.subagents?.isNotEmpty() == true && live?.tasks.isNullOrEmpty()) "agents" else "tasks" }
@@ -479,7 +493,11 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             if (sideQuestions) MenuRow(Icons.Outlined.QuestionAnswer, "Side questions" + (asideCount.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
                                 menu = false; nav.navigate(Routes.asides(sessionId, host = conn.config.id))
                             }
+                            // The agent's context and limits
+                            if (isClaude || compactable) HorizontalDivider()
                             if (isClaude) MenuRow(Icons.Outlined.DataUsage, "Context usage") { menu = false; sheet = "context" }
+                            // Between turns only: sent while the agent works, the command would arrive as part of that turn.
+                            if (compactable) MenuRow(Icons.Outlined.Compress, if (busy) "Compact conversation (when the agent is done)" else "Compact conversation", enabled = !busy) { menu = false; compacting = true }
                             if (isClaude) MenuRow(Icons.Outlined.Extension, "MCP servers") { menu = false; sheet = "mcp" }
                             if (isClaude) MenuRow(
                                 Icons.Outlined.Schedule,
@@ -492,6 +510,8 @@ fun ChatScreen(sessionId: String, prefill: String) {
                                     snack.showSnackbar(if (next) "Auto-resume armed for 5h Claude limit" else "Auto-resume disabled")
                                 }
                             }
+                            // Carrying the work on somewhere else
+                            if (isClaude || canTerminal || canFork || canHandoff || canRewind) HorizontalDivider()
                             if (isClaude) MenuRow(Icons.Outlined.Terminal, "Continue at /low-priority") {
                                 menu = false
                                 openClaudeLowPriority(
@@ -507,7 +527,10 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             }
                             if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.agent, s?.skipPermissions ?: settings.skipPermissions(s?.agent), nav = { nav.navigate(it) }, rpc = ::rpc) }
                             if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null) }
+                            if (canHandoff) MenuRow(Icons.Outlined.SwapHoriz, "Hand off to another agent…") { menu = false; sheet = "handoff" }
                             if (canRewind) MenuRow(Icons.AutoMirrored.Outlined.Undo, "Rewind…") { menu = false; sheet = "rewind" }
+                            // The thread itself
+                            HorizontalDivider()
                             MenuRow(Icons.Outlined.DriveFileRenameOutline, "Rename") { menu = false; renaming = true }
                             MenuRow(Icons.Outlined.Share, "Export as Markdown") { menu = false; export(ctx, conn, sessionId, s?.displayTitle ?: "conversation", ::rpc) }
                             MenuRow(Icons.Outlined.Refresh, if (s?.agent == "agy" || s?.agent.isNullOrBlank()) "Reload from agy" else "Reload from disk") { menu = false; rpc("Reload") { conn.rpc.call("session.reload", params { put("id", sessionId) }, timeoutMs = 300_000) } }
@@ -682,8 +705,13 @@ fun ChatScreen(sessionId: String, prefill: String) {
                 agentName = label,
             ) { v -> rpc("Mode") { conn.rpc.call("session.setMode", params { put("id", sessionId); put("mode", v) }) } }
         }
-        "usage" -> UsageSheet(s, onDismiss = { sheet = null }, onCompact = { send("/compact", emptyList(), null) }, onContext = if (isClaude) ({ sheet = "context" }) else null)
-        "context" -> ContextUsageSheet(conn, sessionId, onDismiss = { sheet = null }, onCompact = { send("/compact", emptyList(), null) })
+        "usage" -> UsageSheet(s, onDismiss = { sheet = null }, onCompact = { compactNow() }, onContext = if (isClaude) ({ sheet = "context" }) else null)
+        "context" -> ContextUsageSheet(conn, sessionId, onDismiss = { sheet = null }, onCompact = { compactNow() })
+        "handoff" -> HandoffSheet(conn, sessionId, s, settings, onDismiss = { sheet = null }) { newId, warning ->
+            sheet = null
+            warning?.takeIf { it.isNotBlank() }?.let { w -> scope.launch { snack.showSnackbar(w) } }
+            nav.navigate(Routes.chat(newId, host = conn.config.id))
+        }
         "mcp" -> McpStatusSheet(conn, sessionId, onDismiss = { sheet = null })
         "notes" -> SessionNotesSheet(
             note = settings.noteFor(conn.config.id, sessionId),
@@ -758,6 +786,13 @@ fun ChatScreen(sessionId: String, prefill: String) {
             },
         )
     }
+    if (compacting) {
+        ConfirmDialog(
+            "Compact this conversation?",
+            "$label replaces the conversation so far with its own summary to free up context. What the summary leaves out cannot be brought back.",
+            "Compact", onDismiss = { compacting = false },
+        ) { compactNow() }
+    }
     if (deleting) {
         ConfirmDialog("Delete session?", "This permanently deletes the conversation from ${io.github.sidd065.agentcompanion.core.agentProduct(s?.agent)}.", "Delete", destructive = true, onDismiss = { deleting = false }) {
             rpc("Delete") {
@@ -817,8 +852,8 @@ private fun ContextRing(s: SessionSummary?, onClick: () -> Unit) {
 }
 
 @Composable
-private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, onClick = onClick)
+private fun MenuRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    DropdownMenuItem(text = { Text(label) }, leadingIcon = { Icon(icon, null) }, enabled = enabled, onClick = onClick)
 }
 
 private fun runLocal(
@@ -857,6 +892,7 @@ private fun runLocal(
         "rename" -> setRenaming()
         "new", "clear" -> nav(Routes.newSession(summary?.cwd ?: "", host = conn.config.id))
         "fork" -> if (conn.agentHasFeature(summary?.agent, "fork")) fork(conn, sessionId, null, nav, rpc, null) else snack("Fork isn't supported by $agentName")
+        "handoff" -> if (conn.hasCapability("handoff")) setSheet("handoff") else snack("Handing off needs a newer agentc on this computer")
         "diff" -> nav(Routes.diff(sessionId, host = conn.config.id))
         "files" -> summary?.cwd?.let { nav(Routes.files(it, host = conn.config.id)) }
         "terminal" -> if (conn.agentHasFeature(summary?.agent, "terminal")) openInTerminal(conn, settings, sessionId, summary?.agent, summary?.skipPermissions ?: settings.skipPermissions(summary?.agent), nav, rpc) else snack("Terminal resume isn't supported by $agentName")

@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.6_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.6-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.7_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.7-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install)
 
@@ -92,10 +92,15 @@ and terminals of all your computers together.
 - **Files**: browse, edit, upload, download, create, rename, move and delete files on any computer.
 - **Terminals**: a full terminal emulator for shells and the agents' own TUIs, with "needs you" status.
   Terminals keep running when you leave, and the laptop can attach to the same session (`claudr`, `agyr`).
+  **Links** lists every link in the terminal whole, even when it wraps over several rows of a phone-sized
+  screen, to open or copy. **Select text** shows the terminal's output as an ordinary page of text: select
+  across as many lines as you like, copy or share, without new output cancelling the selection.
+- **Hand off and compact** from the chat menu: hand a thread to another agent (or to a fresh thread of the
+  same one) with the launch flags you use for that agent, or have the agent compact its conversation.
 - **Launch flags** per agent (skip permissions, model, effort, permission mode, extra folders, …), saved on
   the phone and reused for new sessions and terminals.
 - **Commands**: the agent's own slash commands, plus `/status`, `/tasks`, `/btw`, `/model`, `/effort`,
-  `/mode`, `/rewind`, `/fork`, `/diff`, `/export` and more; for Claude Code also `/permissions` and
+  `/mode`, `/rewind`, `/fork`, `/handoff`, `/diff`, `/export` and more; for Claude Code also `/permissions` and
   `/memory`.
 
 **Claude Code**

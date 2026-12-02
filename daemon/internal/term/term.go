@@ -498,27 +498,81 @@ func (m *Manager) SendKeys(ctx context.Context, id, text string, enter bool) err
 
 // Capture returns the visible screen (plain text) of a terminal.
 func (m *Manager) Capture(ctx context.Context, id string, lines int) (string, error) {
-	if !idRe.MatchString(id) {
-		return "", errors.New("bad id")
-	}
-	args := []string{"capture-pane", "-p", "-t", id}
-	if lines > 0 {
-		args = append(args, "-S", strconv.Itoa(-lines))
-	}
-	return m.tmux(ctx, args...)
+	return m.capture(ctx, id, CaptureOpts{Lines: lines})
 }
 
 // CaptureJoined returns the pane text with soft-wrapped lines joined (-J),
 // which preserves long tokens printed across terminal width boundaries.
 func (m *Manager) CaptureJoined(ctx context.Context, id string, lines int) (string, error) {
+	return m.capture(ctx, id, CaptureOpts{Lines: lines, Joined: true})
+}
+
+// MaxCaptureLines bounds how much history one capture may ask for.
+const MaxCaptureLines = 20000
+
+// CaptureOpts selects what a capture contains.
+type CaptureOpts struct {
+	// Lines of history above the screen to include; 0 means the screen only.
+	Lines int
+	// Joined rejoins lines that tmux itself wrapped at the pane edge, so a long
+	// link or command printed by a program comes back as one line.
+	Joined bool
+	// Escapes keeps colour and hyperlink (OSC 8) sequences. Programs that draw
+	// their own screen wrap long links themselves; the hyperlink sequence is
+	// then the only place the whole address survives.
+	Escapes bool
+}
+
+// Screen is a terminal's text together with what a viewer needs to read it.
+type Screen struct {
+	Text   string `json:"text"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+	// Alt reports that the program draws on the alternate screen: there is no
+	// history behind it, only what is visible now.
+	Alt     bool `json:"alt"`
+	History int  `json:"history"`
+	Joined  bool `json:"joined"`
+	Escapes bool `json:"escapes"`
+}
+
+func (m *Manager) capture(ctx context.Context, id string, o CaptureOpts) (string, error) {
 	if !idRe.MatchString(id) {
 		return "", errors.New("bad id")
 	}
-	args := []string{"capture-pane", "-p", "-J", "-t", id}
-	if lines > 0 {
-		args = append(args, "-S", strconv.Itoa(-lines))
+	args := []string{"capture-pane", "-p"}
+	if o.Joined {
+		args = append(args, "-J")
+	}
+	if o.Escapes {
+		args = append(args, "-e")
+	}
+	args = append(args, "-t", id)
+	if o.Lines > 0 {
+		args = append(args, "-S", strconv.Itoa(-min(o.Lines, MaxCaptureLines)))
 	}
 	return m.tmux(ctx, args...)
+}
+
+// CaptureScreen returns the terminal's text with its size and screen mode.
+func (m *Manager) CaptureScreen(ctx context.Context, id string, o CaptureOpts) (*Screen, error) {
+	text, err := m.capture(ctx, id, o)
+	if err != nil {
+		return nil, err
+	}
+	sc := &Screen{Text: text, Joined: o.Joined, Escapes: o.Escapes}
+	// The text is what was asked for; the size is a help to the viewer, so a
+	// failure to read it does not fail the capture.
+	if out, err := m.tmux(ctx, "display-message", "-p", "-t", id, "#{pane_width} #{pane_height} #{alternate_on} #{history_size}"); err == nil {
+		f := strings.Fields(out)
+		if len(f) == 4 {
+			sc.Width, _ = strconv.Atoi(f[0])
+			sc.Height, _ = strconv.Atoi(f[1])
+			sc.Alt = f[2] == "1"
+			sc.History, _ = strconv.Atoi(f[3])
+		}
+	}
+	return sc, nil
 }
 
 // Attachment is a tmux client running in a PTY for one viewer.

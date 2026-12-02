@@ -93,6 +93,7 @@ val localCommands = listOf(
     CmdEntry("new", "Start a new session in this folder", true),
     CmdEntry("clear", "Start a new session in this folder", true),
     CmdEntry("fork", "Branch this conversation into a new session", true),
+    CmdEntry("handoff", "Continue this work in a new thread, with another agent or a fresh context", true),
     CmdEntry("rewind", "Roll the conversation (and files) back to an earlier message", true),
     CmdEntry("rename", "Rename this session", true),
     CmdEntry("diff", "Show uncommitted changes and agent edits", true),
