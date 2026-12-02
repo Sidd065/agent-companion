@@ -10,6 +10,8 @@ import {
   FolderPlus,
   GitBranch,
   Loader2,
+  Pencil,
+  PencilLine,
   Pin,
   Plus,
   RefreshCw,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-react';
 import type { SearchHit, SessionSummary } from '@agentc/protocol';
 import { threadKey, useApp } from '../../state/appStore.js';
+import { draftStore, threadDraftKey, useDraftMarkers } from '../../state/draftStore.js';
 import { matchesClientSearch, nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
 
 type RowSession = SessionSummary & { hostId: string; hostName: string };
@@ -76,7 +79,37 @@ export const Sidebar: React.FC = () => {
     reconnectHost,
     openSettingsTab,
     openRightTab,
+    renameSession,
   } = useApp();
+
+  // Re-render when a thread gains or loses an unsent message, to show its marker.
+  useDraftMarkers();
+  // The row being renamed in place, if any.
+  const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
+  // Enter commits and the field then loses focus, which would commit again: the ref
+  // lets the first commit claim the edit.
+  const renamingRef = useRef(renaming);
+  renamingRef.current = renaming;
+  const renameInputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    if (renaming) {
+      renameInputRef.current?.focus();
+      renameInputRef.current?.select();
+    }
+  }, [renaming?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const cancelRename = () => {
+    renamingRef.current = null;
+    setRenaming(null);
+  };
+  const commitRename = async (s: RowSession) => {
+    const cur = renamingRef.current;
+    cancelRename();
+    if (!cur || cur.key !== threadKey(s.hostId, s.id)) return;
+    const next = cur.value.trim();
+    if (!next || next === plainInlineTitle(s.title)) return;
+    await renameSession(s.hostId, s.id, next);
+  };
 
   const [query, setQuery] = useState('');
   const [selectedHostFilter, setSelectedHostFilter] = useState<string>('all');
@@ -303,11 +336,16 @@ export const Sidebar: React.FC = () => {
     const isActive = s.hostId === activeHostId && s.id === activeSessionId;
     const badge = statusBadge(s);
     const proj = allProjects.find((p) => p.hostId === s.hostId && p.id === s.projectId);
+    const rowKey = threadKey(s.hostId, s.id);
+    const isRenaming = renaming?.key === rowKey;
+    const hasDraft = !isActive && draftStore.hasContent(threadDraftKey(s.hostId, s.id));
     return (
       <div
         key={`${s.hostId}:${s.id}`}
         data-testid={`thread-row-${s.id}`}
-        onClick={() => selectSession(s.hostId, s.id)}
+        onClick={() => {
+          if (!isRenaming) selectSession(s.hostId, s.id);
+        }}
         className={`group relative mx-2 mb-1 px-2.5 py-2 rounded-lg cursor-pointer border transition-colors ${
           isActive
             ? 'bg-[var(--bg-elevated)] border-[var(--border-strong)]'
@@ -336,9 +374,45 @@ export const Sidebar: React.FC = () => {
           )}
         </div>
 
-        <div className="text-[13px] font-medium text-[var(--text-primary)] truncate pr-10">
-          {plainInlineTitle(s.title) || 'Untitled session'}
-        </div>
+        {isRenaming ? (
+          <input
+            ref={renameInputRef}
+            data-testid={`thread-rename-input-${s.id}`}
+            value={renaming.value}
+            onChange={(e) => setRenaming({ key: rowKey, value: e.target.value })}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') void commitRename(s);
+              else if (e.key === 'Escape') cancelRename();
+            }}
+            onBlur={() => void commitRename(s)}
+            maxLength={200}
+            className="w-full rounded border border-[var(--accent)] bg-[var(--bg-base)] px-1.5 py-0.5 text-[13px] font-medium text-[var(--text-primary)] outline-none"
+          />
+        ) : (
+          <div
+            className="text-[13px] font-medium text-[var(--text-primary)] truncate pr-10"
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              setRenaming({ key: rowKey, value: plainInlineTitle(s.title) });
+            }}
+            title="Double-click to rename"
+          >
+            {plainInlineTitle(s.title) || 'Untitled session'}
+          </div>
+        )}
+
+        {hasDraft && (
+          <div
+            data-testid={`thread-draft-marker-${s.id}`}
+            className="flex items-center gap-1 mt-0.5 text-[10.5px] text-[var(--warning)]"
+            title="This thread has a message you have not sent yet"
+          >
+            <PencilLine className="w-2.5 h-2.5 shrink-0" />
+            <span>Unsent message</span>
+          </div>
+        )}
 
         {query.trim().length >= 2 && remoteSearchHits[threadKey(s.hostId, s.id)]?.snippet && (
           <div
@@ -385,6 +459,15 @@ export const Sidebar: React.FC = () => {
           className="hidden group-hover:flex group-focus-within:flex items-center gap-0.5 absolute right-2 top-1.5 bg-[var(--bg-elevated)] border border-[var(--border)] rounded-md p-0.5 shadow"
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            title="Rename"
+            data-testid={`thread-rename-btn-${s.id}`}
+            onClick={() => setRenaming({ key: rowKey, value: plainInlineTitle(s.title) })}
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+          </button>
           <button
             type="button"
             title={s.settled ? 'Move to Active' : 'Settle'}

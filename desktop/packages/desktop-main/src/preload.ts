@@ -8,6 +8,12 @@ export interface DetectedEditor {
   command: string;
 }
 
+export interface SaveTextFileResult {
+  saved: boolean;
+  path?: string;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
@@ -19,6 +25,24 @@ export interface DesktopBridge {
   saveSettings(settings: Record<string, unknown>): Promise<void>;
   loadNotes(): Promise<Record<string, unknown>>;
   saveNotes(notes: Record<string, unknown>): Promise<void>;
+  /** Unsent message text per thread. */
+  loadDrafts(): Promise<Record<string, unknown>>;
+  saveDrafts(drafts: Record<string, unknown>): Promise<void>;
+  /** Blocking save for the moment the window closes. */
+  saveDraftsSync(drafts: Record<string, unknown>): void;
+  putDraftAttachment(id: string, base64: string): Promise<boolean>;
+  getDraftAttachment(id: string): Promise<string | null>;
+  deleteDraftAttachment(id: string): Promise<void>;
+  pruneDraftAttachments(keepIds: string[]): Promise<number>;
+  /** Where the user was: open thread, panels, sizes. */
+  loadUiState(): Promise<Record<string, unknown>>;
+  saveUiState(state: Record<string, unknown>): Promise<void>;
+  saveUiStateSync(state: Record<string, unknown>): void;
+  /** `selection` reads or writes the X11 primary selection (middle-click paste). */
+  readClipboardText(selection?: boolean): Promise<string>;
+  writeClipboardText(text: string, selection?: boolean): Promise<void>;
+  /** Asks where to save, then writes the text there. */
+  saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
   detectLocalDaemon(): Promise<LocalDaemonStatus>;
   requestLocalPairLink(customUrl?: string): Promise<{ url: string; host: string; fingerprint: string }>;
   listEditors(): Promise<DetectedEditor[]>;
@@ -31,13 +55,12 @@ export interface DesktopBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onNotificationClick(cb: (target: { hostId?: string; sessionId?: string }) => void): () => void;
   onWindowFocus(cb: () => void): () => void;
-  onCloseActiveTab(cb: () => void): () => void;
 }
 
 const bridge: DesktopBridge = {
   isDesktop: true,
   platform: process.platform,
-  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.5',
+  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.6',
   hostname: process.env.HOSTNAME || 'linux-desktop',
   loadHosts: () => ipcRenderer.invoke('store:hosts:load'),
   saveHosts: (hosts) => ipcRenderer.invoke('store:hosts:save', hosts),
@@ -45,6 +68,23 @@ const bridge: DesktopBridge = {
   saveSettings: (settings) => ipcRenderer.invoke('store:settings:save', settings),
   loadNotes: () => ipcRenderer.invoke('store:notes:load'),
   saveNotes: (notes) => ipcRenderer.invoke('store:notes:save', notes),
+  loadDrafts: () => ipcRenderer.invoke('store:drafts:load'),
+  saveDrafts: (drafts) => ipcRenderer.invoke('store:drafts:save', drafts),
+  saveDraftsSync: (drafts) => {
+    ipcRenderer.sendSync('store:drafts:saveSync', drafts);
+  },
+  putDraftAttachment: (id, base64) => ipcRenderer.invoke('drafts:blob:put', id, base64),
+  getDraftAttachment: (id) => ipcRenderer.invoke('drafts:blob:get', id),
+  deleteDraftAttachment: (id) => ipcRenderer.invoke('drafts:blob:delete', id),
+  pruneDraftAttachments: (keepIds) => ipcRenderer.invoke('drafts:blob:prune', keepIds),
+  loadUiState: () => ipcRenderer.invoke('store:ui:load'),
+  saveUiState: (state) => ipcRenderer.invoke('store:ui:save', state),
+  saveUiStateSync: (state) => {
+    ipcRenderer.sendSync('store:ui:saveSync', state);
+  },
+  readClipboardText: (selection) => ipcRenderer.invoke('clipboard:readText', selection),
+  writeClipboardText: (text, selection) => ipcRenderer.invoke('clipboard:writeText', text, selection),
+  saveTextFile: (opts) => ipcRenderer.invoke('file:saveText', opts),
   detectLocalDaemon: () => ipcRenderer.invoke('local:detect'),
   requestLocalPairLink: (customUrl) => ipcRenderer.invoke('local:pair', customUrl),
   listEditors: () => ipcRenderer.invoke('editors:list'),
@@ -68,11 +108,6 @@ const bridge: DesktopBridge = {
     const listener = () => cb();
     ipcRenderer.on('window:focus', listener);
     return () => ipcRenderer.removeListener('window:focus', listener);
-  },
-  onCloseActiveTab: (cb) => {
-    const listener = () => cb();
-    ipcRenderer.on('window:closeTab', listener);
-    return () => ipcRenderer.removeListener('window:closeTab', listener);
   },
 };
 

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -364,6 +364,11 @@ const CheckpointCard: React.FC<{
   );
 });
 
+/** Where the user was in each thread during this run of the app. */
+const scrollMemory = new Map<string, { top: number; atBottom: boolean }>();
+/** Which work logs the user opened or closed in each thread during this run. */
+const expandedMemory = new Map<string, Record<string, boolean>>();
+
 interface TurnGroup {
   id: string;
   userItem?: TranscriptItem;
@@ -403,9 +408,28 @@ export const Timeline: React.FC<Props> = ({
     pushToast,
   } = useApp();
 
+  // This component is mounted once per thread (ThreadView keys it), so a thread
+  // never inherits the previous thread's scroll offset. Within a run, coming back
+  // to a thread returns to where the user was; a thread opened fresh starts at
+  // its latest message.
+  const memoryKey = `${hostId}:${session.id}`;
+  const remembered = scrollMemory.get(memoryKey);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [atBottom, setAtBottom] = useState(true);
-  const [expandedWorkGroups, setExpandedWorkGroups] = useState<Record<string, boolean>>({});
+  const [atBottom, setAtBottom] = useState(remembered ? remembered.atBottom : true);
+  const placedRef = useRef(false);
+  const [expandedWorkGroups, setExpandedWorkGroupsState] = useState<Record<string, boolean>>(
+    () => expandedMemory.get(memoryKey) ?? {},
+  );
+  const setExpandedWorkGroups = useCallback(
+    (update: (prev: Record<string, boolean>) => Record<string, boolean>) => {
+      setExpandedWorkGroupsState((prev) => {
+        const next = update(prev);
+        expandedMemory.set(memoryKey, next);
+        return next;
+      });
+    },
+    [memoryKey],
+  );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revertConfirmTurn, setRevertConfirmTurn] = useState<number | null>(null);
   const [reverting, setReverting] = useState(false);
@@ -478,6 +502,18 @@ export const Timeline: React.FC<Props> = ({
     el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
   }, []);
 
+  // First paint with content: go back to the remembered place, or to the latest message.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || placedRef.current || items.length === 0) return;
+    placedRef.current = true;
+    if (remembered && !remembered.atBottom) {
+      el.scrollTop = remembered.top;
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [items.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     if (atBottom) scrollToBottom(false);
   }, [items, atBottom, scrollToBottom]);
@@ -486,7 +522,9 @@ export const Timeline: React.FC<Props> = ({
     const el = scrollRef.current;
     if (!el) return;
     const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-    setAtBottom(dist < 64);
+    const nowAtBottom = dist < 64;
+    setAtBottom(nowAtBottom);
+    if (placedRef.current) scrollMemory.set(memoryKey, { top: el.scrollTop, atBottom: nowAtBottom });
   };
 
   // Detect stalled turn (> 10 minutes with no updates while running), updating every 30s
@@ -843,7 +881,14 @@ export const Timeline: React.FC<Props> = ({
                         matchedIds.includes(a.id) ? 'ring-2 ring-[var(--warning)] bg-[var(--warning)]/5 px-2' : ''
                       }`}
                     >
-                      {a.text && <MarkdownRenderer text={a.text} citable />}
+                      {a.text && (
+                        <MarkdownRenderer
+                          text={a.text}
+                          citable
+                          hostId={hostId}
+                          baseDir={session.worktreePath || session.cwd || undefined}
+                        />
+                      )}
                       {a.text && (
                         <div className="mt-1 flex items-center justify-end gap-1 opacity-0 group-hover/agent:opacity-100 group-focus-within/agent:opacity-100 transition-opacity">
                           <button

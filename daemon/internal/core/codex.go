@@ -1452,7 +1452,7 @@ func (m *Manager) asideCodex(ctx context.Context, s *Session, question string) (
 		}
 	}
 
-	ctxSummary := BuildPortableHandoff(title, items, cps)
+	ctxSummary := BuildConversationContext(title, items, cps)
 	fullPrompt := agyAsideGuard + ctxSummary + "\n\nQuestion: " + question
 
 	br, err := m.CodexBridge()

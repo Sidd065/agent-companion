@@ -103,7 +103,12 @@ export const SideChatPanel: React.FC = () => {
               <div className="text-[var(--danger)]">{a.error}</div>
             ) : a.answer ? (
               <div className="border-t border-[var(--border)] pt-2 text-[var(--text-secondary)]">
-                <MarkdownRenderer text={a.answer} citable />
+                <MarkdownRenderer
+                  text={a.answer}
+                  citable
+                  hostId={activeHost?.creds.id}
+                  baseDir={activeSession?.worktreePath || activeSession?.cwd || undefined}
+                />
               </div>
             ) : null}
           </div>

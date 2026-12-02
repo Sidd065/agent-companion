@@ -399,59 +399,8 @@ func (s *Session) ExecInline(ctx context.Context, command string) (map[string]an
 	return map[string]any{"ok": exitCode == 0, "exitCode": exitCode, "output": outStr, "itemId": it.ID}, nil
 }
 
-// ---- Portable Provider Handoff (T3 context-handoffs algorithm) ----
-
-// BuildPortableHandoff compiles a deterministic, compacted context summary from a session's transcript.
-func BuildPortableHandoff(title string, items []*Item, cps []checkpoints.TurnCheckpoint) string {
-	var sb strings.Builder
-	sb.WriteString("# Handoff context from previous thread")
-	if title != "" {
-		sb.WriteString(": " + title)
-	}
-	sb.WriteString("\n\n")
-	compact := func(s string) string {
-		s = strings.Join(strings.Fields(s), " ")
-		runes := []rune(s)
-		if len(runes) > 240 {
-			return string(runes[:237]) + "..."
-		}
-		return s
-	}
-	count := 0
-	for _, it := range items {
-		if count >= 80 {
-			break
-		}
-		switch it.Kind {
-		case "user":
-			if t := compact(it.Text); t != "" {
-				sb.WriteString("- **User**: " + t + "\n")
-				count++
-			}
-		case "agent":
-			if t := compact(it.Text); t != "" {
-				sb.WriteString("- **Assistant**: " + t + "\n")
-				count++
-			}
-		case "tool":
-			if it.Tool != nil {
-				if it.Tool.Kind == "execute" {
-					sb.WriteString("- **Command**: " + compact(it.Tool.Title) + " (" + it.Tool.Status + ")\n")
-					count++
-				} else if it.Tool.Kind == "edit" {
-					sb.WriteString("- **File change**: " + compact(it.Tool.Title) + "\n")
-					count++
-				}
-			}
-		}
-	}
-	if len(cps) > 0 {
-		last := cps[len(cps)-1]
-		sb.WriteString(fmt.Sprintf("\nLatest checkpoint (turn %d): %d files changed (+%d -%d).\n", last.TurnIndex, len(last.Files), last.TotalAdd, last.TotalDel))
-	}
-	sb.WriteString("\nContinue seamlessly from this state without repeating completed work.\n")
-	return sb.String()
-}
+// ---- Portable Provider Handoff ----
+// The summary itself is built in handoff.go.
 
 // Handoff creates a new session on targetAgent (or targetModel) carrying portable context from sourceID.
 func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetModel, targetMode, cwd, userPrompt string) (*Session, string, error) {
@@ -465,10 +414,13 @@ func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetMode
 	}
 	src.mu.Lock()
 	srcTitle := src.meta.Title
+	srcAgent := src.meta.Agent
+	srcThread := src.meta.CodexThreadID
 	srcCwd := src.meta.Cwd
 	srcProj := src.meta.ProjectID
 	srcWt := src.meta.WorktreePath
 	srcBranch := src.meta.Branch
+	srcTurns := src.meta.Turns
 	items := append([]*Item(nil), src.tr.Items...)
 	cps := append([]checkpoints.TurnCheckpoint(nil), src.meta.Checkpoints...)
 	src.mu.Unlock()
@@ -476,7 +428,17 @@ func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetMode
 	if cwd == "" {
 		cwd = srcCwd
 	}
-	handoffText := BuildPortableHandoff(srcTitle, items, cps)
+	workDir := firstNonEmpty(srcWt, srcCwd)
+	handoffText := BuildHandoff(HandoffSource{
+		Title:      srcTitle,
+		Agent:      firstNonEmpty(srcAgent, "agy"),
+		SessionID:  sourceID,
+		Cwd:        workDir,
+		Branch:     srcBranch,
+		RecordPath: m.agentRecordPath(srcAgent, sourceID, srcThread, srcCwd),
+		GitState:   m.handoffGitState(ctx, workDir),
+		TotalTurns: srcTurns,
+	}, items, cps)
 	cp := CreateParams{
 		Agent:        targetAgent,
 		Cwd:          cwd,
@@ -524,7 +486,7 @@ func (m *Manager) answerGenericAside(ctx context.Context, s *Session, question s
 	if !ok || pc.Command == "" {
 		return "Side questions are not available for provider " + agent, nil
 	}
-	ctxSummary := BuildPortableHandoff(title, items, cps)
+	ctxSummary := BuildConversationContext(title, items, cps)
 	prompt := "Answer this side question concisely based ONLY on the conversation context below. Do NOT modify any files or run commands.\n\n" +
 		ctxSummary + "\nQuestion: " + question
 

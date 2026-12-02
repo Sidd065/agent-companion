@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Loader2, Search, X } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
 import { ClaudeLimitBanner } from './ClaudeLimitBanner.js';
 import { Composer } from './Composer.js';
@@ -12,7 +12,8 @@ interface Props {
 }
 
 export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSignal = 0 }) => {
-  const { activeHost, activeSession, activeDetail, activeTranscript, infoCardOpen } = useApp();
+  const { activeHost, activeSession, activeDetail, activeTranscript, infoCardOpen, reconnectHost, openDraft } =
+    useApp();
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
@@ -30,13 +31,59 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
     setActiveMatchIdx(0);
   }, [findQuery, activeSession?.id]);
 
-  if (!activeHost || !activeSession) {
+  if (!activeHost) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm text-[var(--text-muted)]">
         Select a thread or start a new one.
       </div>
     );
   }
+
+  if (!activeSession) {
+    // A thread is selected but its host has not delivered it yet: the app was just
+    // started and is reopening the last thread, or the connection is being re-established.
+    const connected = activeHost.state === 'connected';
+    const failing = activeHost.state === 'error' || activeHost.state === 'reconnecting';
+    return (
+      <div
+        data-testid="thread-loading"
+        className="flex-1 flex flex-col items-center justify-center gap-3 p-8 text-center text-sm text-[var(--text-secondary)]"
+      >
+        <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
+        <div className="font-medium text-[var(--text-primary)]">
+          {connected ? 'Opening thread…' : `Connecting to ${activeHost.creds.name}…`}
+        </div>
+        {!connected && (
+          <p className="max-w-sm text-xs text-[var(--text-muted)]">
+            The thread you had open will appear as soon as the connection is up.
+            {failing && activeHost.error ? ` Last attempt: ${activeHost.error}` : ''}
+          </p>
+        )}
+        <div className="flex items-center gap-2">
+          {!connected && (
+            <button
+              type="button"
+              onClick={() => reconnectHost(activeHost.creds.id)}
+              className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+            >
+              Retry now
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => openDraft()}
+            className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+          >
+            New thread instead
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Each thread gets its own timeline instance, so scroll position and
+  // expanded sections belong to the thread and are not inherited by the next one.
+  const timelineKey = `${activeHost.creds.id}:${activeSession.id}`;
 
   return (
     <div data-testid="thread-view" className="flex-1 flex flex-col min-h-0 min-w-0">
@@ -99,6 +146,7 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
       <ClaudeLimitBanner hostId={activeHost.creds.id} session={activeSession} />
 
       <Timeline
+        key={timelineKey}
         hostId={activeHost.creds.id}
         session={activeSession}
         detail={activeDetail}

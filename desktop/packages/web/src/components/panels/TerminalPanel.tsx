@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { useApp, type RightTab } from '../../state/appStore.js';
 import { confirmAction } from '../shell/ConfirmDialog.js';
+import {
+  parseOsc52,
+  readClipboardText,
+  terminalClipboardAction,
+  writeClipboardText,
+} from '../../utils/clipboard.js';
 import { resolveHostScopedCwd } from '../../utils/multiHost.js';
 
 interface Props {
@@ -81,6 +87,9 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
   const xtermRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const streamRef = useRef<TerminalStream | null>(null);
+  const lastCopyRef = useRef<{ text: string; at: number } | null>(null);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [copiedFlash, setCopiedFlash] = useState(false);
 
   // Reset selected terminal when switching target host or explicit initialTermId
   const prevTargetRef = useRef(`${hostId}:${effectiveInitialTermId || ''}`);
@@ -218,7 +227,13 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon());
+    term.loadAddon(
+      new WebLinksAddon((_event, uri) => {
+        // The user's browser, not a second window of this app.
+        if (window.agentcDesktop) void window.agentcDesktop.openExternal(uri);
+        else window.open(uri, '_blank', 'noopener,noreferrer');
+      }),
+    );
     term.open(el);
     try {
       fit.fit();
@@ -227,6 +242,83 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     }
     xtermRef.current = term;
     fitRef.current = fit;
+
+    const noteCopied = (text: string) => {
+      lastCopyRef.current = { text, at: Date.now() };
+      setCopiedFlash(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopiedFlash(false), 1400);
+    };
+
+    // Copy and paste from the keyboard, the way Linux terminals do it.
+    term.attachCustomKeyEventHandler((ev) => {
+      const action = terminalClipboardAction(ev);
+      if (!action) return true;
+      ev.preventDefault();
+      if (action === 'copy') {
+        const sel = term.getSelection();
+        if (sel) {
+          void writeClipboardText(sel);
+          noteCopied(sel);
+        }
+      } else {
+        void readClipboardText().then((text) => {
+          if (text) term.paste(text);
+        });
+      }
+      return false;
+    });
+
+    // The host terminal runs inside tmux, which owns mouse selection (it can scroll
+    // while selecting and joins wrapped lines). When the selection is released tmux
+    // hands the text over with an OSC 52 message; put it on this computer's clipboard.
+    const oscDisp = term.parser.registerOscHandler(52, (data) => {
+      const parsed = parseOsc52(data);
+      if (parsed && parsed.text) {
+        void writeClipboardText(parsed.text);
+        void writeClipboardText(parsed.text, true);
+        noteCopied(parsed.text);
+      }
+      return true;
+    });
+
+    // Shift+drag selects in the terminal itself; mirror that to the primary selection.
+    let selTimer: ReturnType<typeof setTimeout> | null = null;
+    const selDisp = term.onSelectionChange(() => {
+      if (selTimer) clearTimeout(selTimer);
+      selTimer = setTimeout(() => {
+        const sel = term.getSelection();
+        if (sel) void writeClipboardText(sel, true);
+      }, 200);
+    });
+
+    // Middle click pastes the primary selection (or the clipboard when there is none).
+    const onMiddleDown = (ev: MouseEvent) => {
+      if (ev.button !== 1) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      void readClipboardText(true)
+        .then((text) => text || readClipboardText())
+        .then((text) => {
+          if (text) term.paste(text);
+        });
+    };
+    const swallowMiddle = (ev: MouseEvent) => {
+      if (ev.button !== 1) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+    };
+    el.addEventListener('mousedown', onMiddleDown, true);
+    el.addEventListener('mouseup', swallowMiddle, true);
+    el.addEventListener('auxclick', swallowMiddle, true);
+    const disposeClipboard = () => {
+      oscDisp.dispose();
+      selDisp.dispose();
+      if (selTimer) clearTimeout(selTimer);
+      el.removeEventListener('mousedown', onMiddleDown, true);
+      el.removeEventListener('mouseup', swallowMiddle, true);
+      el.removeEventListener('auxclick', swallowMiddle, true);
+    };
 
     const decoder = new TextDecoder();
 
@@ -284,6 +376,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
       return () => {
         ro.disconnect();
         dataDisp.dispose();
+        disposeClipboard();
         stream.close();
         streamRef.current = null;
         term.dispose();
@@ -303,6 +396,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
 
     return () => {
       ro.disconnect();
+      disposeClipboard();
       term.dispose();
       xtermRef.current = null;
       fitRef.current = null;
@@ -310,7 +404,10 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
   }, [targetHost?.creds.id, activeTerm?.id, activeTerm?.dead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const citeSelection = () => {
-    const sel = xtermRef.current?.getSelection()?.trim();
+    // A selection made with the mouse belongs to tmux and arrives as "copied text",
+    // so fall back to what was copied from this terminal in the last two minutes.
+    const recent = lastCopyRef.current && Date.now() - lastCopyRef.current.at < 120_000 ? lastCopyRef.current.text : '';
+    const sel = (xtermRef.current?.getSelection() || recent).trim();
     if (!sel) {
       pushToast({ text: 'Select text in the terminal first to cite it', level: 'info' });
       return;
@@ -421,6 +518,11 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          {copiedFlash && (
+            <span data-testid="terminal-copied" className="text-[10.5px] text-[var(--success)]">
+              Copied
+            </span>
+          )}
           {statusMsg && <span className="text-[10.5px] text-[var(--warning)]">{statusMsg}</span>}
           <button
             type="button"

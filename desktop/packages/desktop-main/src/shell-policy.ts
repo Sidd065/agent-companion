@@ -1,0 +1,172 @@
+/**
+ * Decisions the desktop shell makes about links, navigation, the right-click
+ * menu and spelling languages. Kept free of Electron imports so the rules can
+ * be unit tested; shell.ts turns them into real menus and handlers.
+ */
+
+const EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
+
+/** True for URLs that belong in the user's browser or mail client. */
+export function isExternalUrl(raw: string | undefined | null): boolean {
+  if (!raw) return false;
+  try {
+    return EXTERNAL_PROTOCOLS.has(new URL(raw).protocol);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when `target` is the app's own page (a reload, or a change of hash or
+ * query). Every other navigation of the main window would replace the app.
+ */
+export function isAppDocument(appEntryUrl: string, target: string): boolean {
+  try {
+    const a = new URL(appEntryUrl);
+    const b = new URL(target);
+    return a.protocol === b.protocol && a.host === b.host && a.pathname === b.pathname;
+  } catch {
+    return false;
+  }
+}
+
+export interface ContextParamsLike {
+  misspelledWord?: string;
+  dictionarySuggestions?: string[];
+  linkURL?: string;
+  selectionText?: string;
+  isEditable?: boolean;
+  spellcheckEnabled?: boolean;
+  mediaType?: string;
+  hasImageContents?: boolean;
+  editFlags?: {
+    canUndo?: boolean;
+    canRedo?: boolean;
+    canCut?: boolean;
+    canCopy?: boolean;
+    canPaste?: boolean;
+    canSelectAll?: boolean;
+  };
+}
+
+export type EditRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll';
+
+export type ContextMenuEntry =
+  | { kind: 'separator' }
+  | { kind: 'suggestion'; word: string }
+  | { kind: 'noSuggestions' }
+  | { kind: 'addToDictionary'; word: string }
+  | { kind: 'openLink'; url: string }
+  | { kind: 'copyLink'; url: string }
+  | { kind: 'copyImage' }
+  | { kind: 'role'; role: EditRole; enabled: boolean }
+  | { kind: 'spellingOptions' };
+
+const MAX_SUGGESTIONS = 6;
+
+/** What the right-click menu contains for a given click, top to bottom. */
+export function buildContextMenuModel(p: ContextParamsLike): ContextMenuEntry[] {
+  const out: ContextMenuEntry[] = [];
+  const sep = () => out.push({ kind: 'separator' });
+  const flags = p.editFlags ?? {};
+  const selection = (p.selectionText ?? '').trim();
+
+  if (p.isEditable && p.misspelledWord) {
+    const suggestions = (p.dictionarySuggestions ?? []).slice(0, MAX_SUGGESTIONS);
+    if (suggestions.length === 0) out.push({ kind: 'noSuggestions' });
+    for (const word of suggestions) out.push({ kind: 'suggestion', word });
+    out.push({ kind: 'addToDictionary', word: p.misspelledWord });
+    sep();
+  }
+
+  if (isExternalUrl(p.linkURL)) {
+    out.push({ kind: 'openLink', url: p.linkURL! });
+    out.push({ kind: 'copyLink', url: p.linkURL! });
+    sep();
+  }
+
+  if (p.mediaType === 'image' && p.hasImageContents !== false) {
+    out.push({ kind: 'copyImage' });
+    sep();
+  }
+
+  if (p.isEditable) {
+    out.push({ kind: 'role', role: 'undo', enabled: Boolean(flags.canUndo) });
+    out.push({ kind: 'role', role: 'redo', enabled: Boolean(flags.canRedo) });
+    sep();
+    out.push({ kind: 'role', role: 'cut', enabled: Boolean(flags.canCut) });
+    out.push({ kind: 'role', role: 'copy', enabled: Boolean(flags.canCopy) });
+    out.push({ kind: 'role', role: 'paste', enabled: flags.canPaste !== false });
+    out.push({ kind: 'role', role: 'selectAll', enabled: flags.canSelectAll !== false });
+    if (p.spellcheckEnabled) {
+      sep();
+      out.push({ kind: 'spellingOptions' });
+    }
+  } else if (selection) {
+    out.push({ kind: 'role', role: 'copy', enabled: true });
+  }
+
+  // No leading, trailing or doubled separators.
+  const tidy: ContextMenuEntry[] = [];
+  for (const e of out) {
+    if (e.kind === 'separator' && (tidy.length === 0 || tidy[tidy.length - 1]!.kind === 'separator')) continue;
+    tidy.push(e);
+  }
+  while (tidy.length > 0 && tidy[tidy.length - 1]!.kind === 'separator') tidy.pop();
+  return tidy;
+}
+
+/**
+ * The spelling language to switch on when none is active. Chromium ships no
+ * dictionary for some locales (en-IN, for one), and then checks nothing at all.
+ */
+export function pickDefaultSpellLanguage(available: string[], locale: string): string | null {
+  if (available.length === 0) return null;
+  const has = (code: string) => available.includes(code);
+  const loc = (locale || 'en-US').replace('_', '-');
+  if (has(loc)) return loc;
+  const [lang, region] = loc.split('-');
+  if (lang === 'en') {
+    const american = !region || ['US', 'CA', 'PH'].includes(region.toUpperCase());
+    if (american && has('en-US')) return 'en-US';
+    if (has('en-GB')) return 'en-GB';
+    if (has('en-US')) return 'en-US';
+  }
+  if (lang && has(lang)) return lang;
+  const sameLanguage = available.find((a) => a.split('-')[0] === lang);
+  if (sameLanguage) return sameLanguage;
+  return has('en-US') ? 'en-US' : available[0]!;
+}
+
+/** Languages offered in the spelling submenu: the active ones, the locale's, then common English. */
+export function spellLanguageChoices(available: string[], active: string[], locale: string): string[] {
+  const out: string[] = [];
+  const add = (code: string | null | undefined) => {
+    if (code && available.includes(code) && !out.includes(code)) out.push(code);
+  };
+  for (const a of active) add(a);
+  add(pickDefaultSpellLanguage(available, locale));
+  const lang = (locale || '').replace('_', '-').split('-')[0];
+  for (const a of available) if (lang && a.split('-')[0] === lang) add(a);
+  for (const a of ['en-US', 'en-GB', 'en-AU', 'en-CA']) add(a);
+  return out.slice(0, 8);
+}
+
+const BLOB_ID_RE = /^[A-Za-z0-9_-]{1,96}$/;
+
+/** Attachment ids become file names, so only a strict alphabet is accepted. */
+export function isSafeBlobId(id: unknown): id is string {
+  return typeof id === 'string' && BLOB_ID_RE.test(id);
+}
+
+/** A file name the user can keep: no path separators or control characters. */
+export function sanitizeFileName(raw: string, fallback = 'export.md'): string {
+  const cleaned = (raw || '')
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    // No leading dots: the file must not be hidden, and "../" must not survive in any form.
+    .replace(/^[.\s]+/, '');
+  if (!cleaned) return fallback;
+  return cleaned.length > 120 ? cleaned.slice(0, 120).trim() : cleaned;
+}

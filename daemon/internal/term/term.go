@@ -90,9 +90,19 @@ set -g allow-passthrough on
 set -g remain-on-exit off
 set -g set-titles on
 set -g set-titles-string "#{@agentc_name}"
+# Right click and middle click belong to the app showing the terminal: it has its
+# own menu (copy, paste) and pastes from the viewer's clipboard, which tmux cannot
+# see. tmux's defaults would draw a pane menu and paste tmux's own buffer instead.
+# Programs that asked for the mouse (vim, htop) still receive both clicks.
+unbind -n MouseDown3Pane
+unbind -n M-MouseDown3Pane
+unbind -n MouseDown2Pane
+bind -n MouseDown3Pane if-shell -F '#{mouse_any_flag}' 'select-pane -t= ; send-keys -M'
+bind -n MouseDown2Pane if-shell -F '#{mouse_any_flag}' 'select-pane -t= ; send-keys -M'
 `
 
-// Init writes the tmux config.
+// Init writes the tmux config. Terminals outlive the daemon, so when the config
+// changed and a tmux server is already running, the new settings are loaded into it.
 func (m *Manager) Init() error {
 	if err := os.MkdirAll(filepath.Dir(m.Sock), 0o700); err != nil {
 		return err
@@ -104,6 +114,14 @@ func (m *Manager) Init() error {
 	if string(cur) != tmuxConf {
 		if err := os.WriteFile(m.Conf, []byte(tmuxConf), 0o600); err != nil {
 			return err
+		}
+		if _, err := os.Stat(m.Sock); err == nil {
+			// Fails harmlessly when no server is listening on the socket.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, "tmux", "-S", m.Sock, "source-file", m.Conf)
+			cmd.Env = m.env()
+			_ = cmd.Run()
 		}
 	}
 	return nil

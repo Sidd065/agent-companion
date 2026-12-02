@@ -43,18 +43,46 @@ const Shell: React.FC = () => {
     toasts,
     dismissToast,
     triggerUndo,
+    rightWidth,
+    setRightWidth,
+    termHeight,
+    setTermHeight,
+    closeActiveTabOrDrawer,
+    activeSessionId,
   } = useApp();
 
   const [findSignal, setFindSignal] = useState(0);
   const [modelPickerSignal, setModelPickerSignal] = useState(0);
-  const [rightWidth, setRightWidth] = useState(500);
-  const [termHeight, setTermHeight] = useState(250);
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window !== 'undefined' ? window.innerWidth : 1440));
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // A file dropped outside a drop target would otherwise make the browser engine
+  // open it, replacing the app. Treat a drop anywhere as "attach to my message".
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files');
+    const onDragOver = (e: DragEvent) => {
+      if (hasFiles(e)) e.preventDefault();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      const alreadyHandled = e.defaultPrevented;
+      e.preventDefault();
+      const files = e.dataTransfer?.files;
+      if (!alreadyHandled && files && files.length > 0) {
+        window.dispatchEvent(new CustomEvent('agentc:attach-files', { detail: Array.from(files) }));
+      }
+    };
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('drop', onDrop);
+    };
   }, []);
 
   const showRightPanel = rightPanelOpen && (viewMode === 'thread' || viewMode === 'draft');
@@ -94,7 +122,7 @@ const Shell: React.FC = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [setSidebarOpen, updateSettings]);
+  }, [setSidebarOpen, updateSettings, setRightWidth, setTermHeight]);
 
   // Global keyboard shortcut dispatcher
   useEffect(() => {
@@ -109,6 +137,18 @@ const Shell: React.FC = () => {
       if (matchChord(e, chordOf('commandPalette'))) {
         e.preventDefault();
         setCommandPaletteOpen((v) => !v);
+        return;
+      }
+      // Ctrl+W never arrives here from inside a terminal: there it deletes a word, and
+      // the terminal keeps the key to itself. Everywhere else it closes the active tab.
+      if (matchChord(e, chordOf('closeTab'))) {
+        e.preventDefault();
+        if (!e.repeat) closeActiveTabOrDrawer();
+        return;
+      }
+      if (matchChord(e, chordOf('renameThread')) && activeSession) {
+        e.preventDefault();
+        window.dispatchEvent(new CustomEvent('agentc:rename-thread'));
         return;
       }
       if (matchChord(e, chordOf('globalSearch'))) {
@@ -244,6 +284,7 @@ const Shell: React.FC = () => {
     jumpToLastNotifiedThread,
     callHost,
     triggerUndo,
+    closeActiveTabOrDrawer,
   ]);
 
   return (
@@ -276,7 +317,9 @@ const Shell: React.FC = () => {
                 <UsageView />
               ) : viewMode === 'schedules' ? (
                 <SchedulesView />
-              ) : viewMode === 'thread' && activeSession ? (
+              ) : viewMode === 'thread' && (activeSession || activeSessionId) ? (
+                // Also while the thread is still loading (right after start, or a reconnect):
+                // ThreadView shows what it is waiting for instead of the new-thread screen.
                 <ThreadView findSignal={findSignal} openModelPickerSignal={modelPickerSignal} />
               ) : (
                 <DraftView openModelPickerSignal={modelPickerSignal} />

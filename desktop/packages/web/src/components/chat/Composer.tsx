@@ -38,6 +38,7 @@ import type {
   TranscriptItem,
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
+import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
 import {
   agentSupportsCustomModels,
   coerceSupportedMode,
@@ -53,16 +54,8 @@ import { extractToolInlineDiffs } from '../../utils/diffParser.js';
 import { parseAutoResumeSlashArgs } from './ClaudeLimitBanner.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 
-export interface PendingAttachment {
-  id: string;
-  type: 'image' | 'file' | 'path';
-  name: string;
-  mime: string;
-  data?: string;
-  path?: string;
-  previewUrl?: string;
-  sizeBytes?: number;
-}
+/** A file or image attached to a message that has not been sent yet. */
+export type PendingAttachment = DraftAttachment;
 
 interface BuiltinSlash {
   name: string;
@@ -71,6 +64,8 @@ interface BuiltinSlash {
 }
 
 const BUILTIN_SLASH: BuiltinSlash[] = [
+  { name: 'rename', description: 'Rename this thread: /rename New title', builtin: true },
+  { name: 'export', description: 'Save this conversation as a Markdown file', builtin: true },
   { name: 'notes', description: 'Open private client-side Session Notes', builtin: true },
   { name: 'artifacts', description: 'Open session Artifacts & Plans panel', builtin: true },
   { name: 'btw', description: 'Ask a side question without polluting main context', builtin: true },
@@ -85,6 +80,9 @@ const BUILTIN_SLASH: BuiltinSlash[] = [
 ];
 
 const LARGE_PASTE_BYTES = 32 * 1024;
+
+/** Threads whose host-side draft (from older versions) was already brought over in this run. */
+const importedLegacyDrafts = new Set<string>();
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -194,9 +192,6 @@ export const Composer: React.FC<ComposerProps> = ({
     loadProviderModels,
     saveCustomModelSlug,
     removeCustomModelSlug,
-    composerChips,
-    removeComposerChip,
-    clearComposerChips,
     composerPrefill,
     setComposerPrefill,
     callHost,
@@ -207,13 +202,38 @@ export const Composer: React.FC<ComposerProps> = ({
     refreshHostTerminals,
     selectSession,
     openSettingsTab,
+    renameSession,
+    exportSession,
   } = useApp();
 
   const host = hosts[hostId] ?? null;
   const agents: AgentProfile[] = host?.agents ?? [];
 
-  const [text, setText] = useState('');
-  const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+  // The unsent message lives in the draft store, keyed by thread. It survives
+  // switching threads, opening other views and restarting the app, and what a
+  // slow send clears is always the thread the message was sent from.
+  const draftKey = draftKeyFor(mode, hostId, session?.id);
+  const draft = useThreadDraft(draftKey);
+  const text = draft.text;
+  const attachments = draft.attachments;
+  const composerChips = draft.chips;
+  const setText = useCallback(
+    (next: string | ((prev: string) => string)) => {
+      draftStore.setText(draftKey, typeof next === 'function' ? next(draftStore.get(draftKey).text) : next);
+    },
+    [draftKey],
+  );
+  const setAttachments = useCallback(
+    (next: PendingAttachment[] | ((prev: PendingAttachment[]) => PendingAttachment[])) => {
+      draftStore.setAttachments(
+        draftKey,
+        typeof next === 'function' ? next(draftStore.get(draftKey).attachments) : next,
+      );
+    },
+    [draftKey],
+  );
+  const removeComposerChip = useCallback((id: string) => draftStore.removeChip(draftKey, id), [draftKey]);
+
   const [sending, setSending] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [ctrlHeld, setCtrlHeld] = useState(false);
@@ -241,52 +261,45 @@ export const Composer: React.FC<ComposerProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const modelPickerRef = useRef<HTMLDivElement | null>(null);
-  const draftSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Clear pending debounced draft timer on unmount
-  useEffect(() => {
-    return () => {
-      if (draftSaveTimer.current) {
-        clearTimeout(draftSaveTimer.current);
-        draftSaveTimer.current = null;
-      }
-    };
-  }, []);
 
   const currentAgentId =
     mode === 'thread'
       ? session?.agent || ''
       : draftConfig?.agent || agents.find((a) => a.available)?.id || '';
 
-  // Restore saved draft and reset unsent attachments / transient popovers across session & host switches
-  const prevContextKeyRef = useRef(`${mode}:${hostId}:${session?.id ?? ''}`);
+  // Moving to another thread closes transient popovers and puts the cursor in the box,
+  // at the end of whatever was left unsent there. The message itself is not touched.
+  const contextKey = `${mode}:${hostId}:${session?.id ?? ''}`;
+  const prevContextKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    const nextKey = `${mode}:${hostId}:${session?.id ?? ''}`;
-    const changed = prevContextKeyRef.current !== nextKey;
-    prevContextKeyRef.current = nextKey;
-
-    if (changed && draftSaveTimer.current) {
-      clearTimeout(draftSaveTimer.current);
-      draftSaveTimer.current = null;
-    }
-    if (mode === 'thread' && session) {
-      setText(session.draft ?? '');
-    }
-    if (changed) {
-      setAttachments((prev) => {
-        for (const a of prev) {
-          if (a.previewUrl?.startsWith('blob:')) {
-            URL.revokeObjectURL(a.previewUrl);
-          }
-        }
-        return [];
-      });
+    const first = prevContextKeyRef.current === null;
+    if (prevContextKeyRef.current === contextKey) return;
+    prevContextKeyRef.current = contextKey;
+    if (!first) {
       setAcKind(null);
       setModelSearch('');
       setModelPickerOpen(false);
       setPickerAgent(currentAgentId || '');
     }
-  }, [mode, hostId, session?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Take the keyboard only when nothing else has it: after clicking a thread in the
+    // sidebar, or at startup. Never from a dialog, a search box or another panel.
+    const active = document.activeElement as HTMLElement | null;
+    const free = !active || active === document.body || Boolean(active.closest('[data-testid="sidebar"]'));
+    const typing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA');
+    const el = textareaRef.current;
+    if (el && free && !typing) {
+      el.focus();
+      el.setSelectionRange(el.value.length, el.value.length);
+    }
+  }, [contextKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Older versions kept the unsent text on the host. Bring it over once, then clear it there.
+  useEffect(() => {
+    if (mode !== 'thread' || !session?.draft || !hostId || importedLegacyDrafts.has(draftKey)) return;
+    importedLegacyDrafts.add(draftKey);
+    if (!draftStore.hasContent(draftKey)) draftStore.setText(draftKey, session.draft);
+    void callHost(hostId, 'session.draft.set', { id: session.id, draft: '' }).catch(() => {});
+  }, [draftKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Keep pickerAgent synced whenever the active thread/draft agent changes
   useEffect(() => {
@@ -300,7 +313,7 @@ export const Composer: React.FC<ComposerProps> = ({
       setComposerPrefill('');
       setTimeout(() => textareaRef.current?.focus(), 20);
     }
-  }, [composerPrefill, setComposerPrefill]);
+  }, [composerPrefill, setComposerPrefill, setText]);
 
   // Open model picker via keyboard shortcut (Ctrl+Shift+M), syncing pickerAgent first
   const lastPickerSignalRef = useRef(openModelPickerSignal);
@@ -352,28 +365,14 @@ export const Composer: React.FC<ComposerProps> = ({
     };
   }, []);
 
-  // Auto-resize textarea
+  // Grow with the text, up to about 40% of the window, so a long prompt can be read while writing it.
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
+    const maxHeight = Math.max(220, Math.round(window.innerHeight * 0.4));
     el.style.height = 'auto';
-    el.style.height = `${Math.min(220, Math.max(44, el.scrollHeight))}px`;
+    el.style.height = `${Math.min(maxHeight, Math.max(44, el.scrollHeight))}px`;
   }, [text]);
-
-  // Persist thread draft debounced
-  const scheduleDraftSave = useCallback(
-    (nextText: string) => {
-      if (mode !== 'thread' || !session || !hostId) return;
-      const targetHostId = hostId;
-      const targetSessionId = session.id;
-      if (draftSaveTimer.current) clearTimeout(draftSaveTimer.current);
-      draftSaveTimer.current = setTimeout(() => {
-        draftSaveTimer.current = null;
-        void callHost(targetHostId, 'session.draft.set', { id: targetSessionId, draft: nextText }).catch(() => {});
-      }, 650);
-    },
-    [mode, session, hostId, callHost],
-  );
 
   // Pending approvals/questions/plans from transcript
   const pendingPerms = useMemo(() => {
@@ -516,7 +515,7 @@ export const Composer: React.FC<ComposerProps> = ({
         setTimeout(() => textareaRef.current?.focus(), 0);
       }
     },
-    [acKind, fileMatches, slashMatches, skillMatches, text],
+    [acKind, fileMatches, slashMatches, skillMatches, text, setText],
   );
 
   // Add files from input, paste, or drop (preserves PNG transparency by reading raw DataURL)
@@ -541,7 +540,17 @@ export const Composer: React.FC<ComposerProps> = ({
       }
     }
     if (added.length > 0) setAttachments((prev) => [...prev, ...added]);
-  }, []);
+  }, [setAttachments]);
+
+  // Files dropped anywhere in the window are attached to the message being written.
+  useEffect(() => {
+    const onAttach = (ev: Event) => {
+      const files = (ev as CustomEvent<File[]>).detail;
+      if (Array.isArray(files) && files.length > 0) void addFiles(files);
+    };
+    window.addEventListener('agentc:attach-files', onAttach);
+    return () => window.removeEventListener('agentc:attach-files', onAttach);
+  }, [addFiles]);
 
   const onPaste = useCallback(
     (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -558,7 +567,7 @@ export const Composer: React.FC<ComposerProps> = ({
         setAttachments((prev) => [
           ...prev,
           {
-            id: `paste-${Date.now()}`,
+            id: `paste-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
             type: 'file',
             name: `pasted-${Math.round(bytes / 1024)}kb.txt`,
             mime: 'text/plain',
@@ -569,7 +578,7 @@ export const Composer: React.FC<ComposerProps> = ({
         pushToast({ text: `Large paste (${Math.round(bytes / 1024)} KiB) attached as file`, level: 'info' });
       }
     },
-    [addFiles, pushToast],
+    [addFiles, pushToast, setAttachments],
   );
 
   // Permission / Question / Plan actions
@@ -594,7 +603,6 @@ export const Composer: React.FC<ComposerProps> = ({
         });
         if (message) {
           setText('');
-          scheduleDraftSave('');
         }
       } catch (e) {
         pushToast({ text: `Permission response failed: ${(e as Error).message}`, level: 'error' });
@@ -602,8 +610,19 @@ export const Composer: React.FC<ComposerProps> = ({
         setPermBusy(null);
       }
     },
-    [session, hostId, callHost, pushToast, scheduleDraftSave],
+    [session, hostId, callHost, pushToast, setText],
   );
+
+  // Approving from the keyboard is a deliberate three-key chord. It used to be a bare
+  // Enter in an empty box, which is also what a stray keypress looks like.
+  const approveFirstPending = useCallback(() => {
+    const first = pendingPerms[0];
+    if (!first || isQuestionPerm(first) || isPlanPerm(first)) return false;
+    const allowOpt = first.options.find((o) => o.kind === 'allow_once' || o.kind === 'allow');
+    if (!allowOpt) return false;
+    void respondPermission(first, allowOpt.optionId);
+    return true;
+  }, [pendingPerms, respondPermission]);
 
   // Queue actions (daemon expects 'remove' | 'edit' | 'send')
   const handleQueueAction = useCallback(
@@ -619,7 +638,7 @@ export const Composer: React.FC<ComposerProps> = ({
         pushToast({ text: `Queue action failed: ${(e as Error).message}`, level: 'error' });
       }
     },
-    [session, hostId, callHost, pushToast],
+    [session, hostId, callHost, pushToast, setText],
   );
 
   // Stop / cancel running turn with 500ms post-stop click guard
@@ -638,18 +657,7 @@ export const Composer: React.FC<ComposerProps> = ({
     if (Date.now() < stopCooldownUntil) return;
     const rawText = text.trim();
 
-    // Quick-approve first pending simple permission if user presses Enter with empty composer
-    if (!rawText && attachments.length === 0 && composerChips.length === 0 && pendingPerms.length > 0) {
-      const first = pendingPerms[0];
-      if (!isQuestionPerm(first) && !isPlanPerm(first)) {
-        const allowOpt = first.options.find((o) => o.kind === 'allow_once' || o.kind === 'allow') ?? first.options[0];
-        if (allowOpt) {
-          await respondPermission(first, allowOpt.optionId);
-          return;
-        }
-      }
-    }
-
+    // An empty box sends nothing. In particular it never approves a pending request.
     if (!rawText && attachments.length === 0 && composerChips.length === 0) return;
 
     // Handle built-in slash commands in thread mode
@@ -657,9 +665,21 @@ export const Composer: React.FC<ComposerProps> = ({
       const [cmdRaw, ...restParts] = rawText.slice(1).split(/\s+/);
       const cmd = cmdRaw.toLowerCase();
       const arg = restParts.join(' ').trim();
+      if (cmd === 'rename') {
+        if (!arg) {
+          pushToast({ text: 'Type the new title after /rename', level: 'info' });
+          return;
+        }
+        if (await renameSession(hostId, session.id, arg)) setText('');
+        return;
+      }
+      if (cmd === 'export') {
+        setText('');
+        await exportSession(hostId, session.id, session.title || '');
+        return;
+      }
       if (cmd === 'btw') {
         setText('');
-        scheduleDraftSave('');
         openRightTab({ id: 'side', kind: 'side', title: 'Side Chat' });
         if (arg) {
           try {
@@ -717,7 +737,6 @@ export const Composer: React.FC<ComposerProps> = ({
       }
       if (cmd === 'auto-resume' && session.agent === 'claude') {
         setText('');
-        scheduleDraftSave('');
         const { payload, toast } = parseAutoResumeSlashArgs(arg, Boolean(session.autoResumeEnabled));
         try {
           await callHost(hostId, 'session.autoResume', { id: session.id, ...payload });
@@ -729,7 +748,6 @@ export const Composer: React.FC<ComposerProps> = ({
       }
       if (cmd === 'low-priority' && session.agent === 'claude') {
         setText('');
-        scheduleDraftSave('');
         try {
           const res = await callHost<{ term?: TerminalInfo; message?: string }>(hostId, 'session.claudeLowPriority', {
             id: session.id,
@@ -775,7 +793,6 @@ export const Composer: React.FC<ComposerProps> = ({
       const command = rawText.slice(1).trim();
       setSending(true);
       setText('');
-      scheduleDraftSave('');
       try {
         await callHost(hostId, 'session.exec', { id: session.id, command });
       } catch (e) {
@@ -793,14 +810,20 @@ export const Composer: React.FC<ComposerProps> = ({
         : '';
     const finalPrompt = `${chipBlock}${rawText}`.trim();
 
+    // What goes out now. Only this is removed from the draft afterwards, so text
+    // typed while the send is in flight stays, and a failed send loses nothing.
+    const sent = {
+      text,
+      attachmentIds: attachments.map((a) => a.id),
+      chipIds: composerChips.map((c) => c.id),
+    };
+
     setSending(true);
     try {
       if (mode === 'draft') {
         if (!onCreateDraft) return;
         await onCreateDraft(finalPrompt, attachments);
-        setText('');
-        setAttachments([]);
-        clearComposerChips();
+        draftStore.consume(draftKey, sent);
       } else if (session) {
         await callHost(hostId, 'session.prompt', {
           id: session.id,
@@ -814,10 +837,7 @@ export const Composer: React.FC<ComposerProps> = ({
           })),
           ...(effectiveDelivery ? { delivery: effectiveDelivery } : {}),
         });
-        setText('');
-        setAttachments([]);
-        clearComposerChips();
-        scheduleDraftSave('');
+        draftStore.consume(draftKey, sent);
       }
     } catch (e) {
       pushToast({ text: `Send failed: ${(e as Error).message}`, level: 'error' });
@@ -829,24 +849,30 @@ export const Composer: React.FC<ComposerProps> = ({
     text,
     attachments,
     composerChips,
-    pendingPerms,
-    respondPermission,
+    draftKey,
+    setText,
     mode,
     session,
     hostId,
     callHost,
     openRightTab,
     setTerminalDrawerOpen,
+    upsertHostTerminal,
+    refreshHostTerminals,
     selectSession,
     pushToast,
     onCreateDraft,
-    clearComposerChips,
     effectiveDelivery,
-    scheduleDraftSave,
+    renameSession,
+    exportSession,
   ]);
 
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      // While an input method is composing (Hindi, Japanese, ...), Enter confirms the
+      // composition. It must not send the message or pick an autocomplete entry.
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
       // Autocomplete navigation
       if (acKind && acCount > 0) {
         if (e.key === 'ArrowDown') {
@@ -879,6 +905,12 @@ export const Composer: React.FC<ComposerProps> = ({
         return;
       }
 
+      // Ctrl+Shift+Enter allows the pending request, whatever is in the box.
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key === 'Enter' && approveFirstPending()) {
+        e.preventDefault();
+        return;
+      }
+
       // Send shortcut
       const isModEnter = (e.ctrlKey || e.metaKey) && e.key === 'Enter';
       const isPlainEnter = e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey;
@@ -892,7 +924,18 @@ export const Composer: React.FC<ComposerProps> = ({
         void handleSend();
       }
     },
-    [acKind, acCount, acIndex, acceptAutocomplete, queuedItems, text, handleQueueAction, settings.sendShortcut, handleSend],
+    [
+      acKind,
+      acCount,
+      acIndex,
+      acceptAutocomplete,
+      queuedItems,
+      text,
+      handleQueueAction,
+      settings.sendShortcut,
+      handleSend,
+      approveFirstPending,
+    ],
   );
 
   // Model & agent info for picker button (locked to currentAgentId in active thread mode)
@@ -1311,7 +1354,7 @@ export const Composer: React.FC<ComposerProps> = ({
               </div>
               {planText && (
                 <div className="max-h-52 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--bg-base)] p-2.5 text-xs mb-2.5">
-                  <MarkdownRenderer text={planText} citable={false} />
+                  <MarkdownRenderer text={planText} citable={false} hostId={hostId} baseDir={cwd || undefined} />
                 </div>
               )}
               <div className="flex items-center justify-end gap-2">
@@ -1344,14 +1387,21 @@ export const Composer: React.FC<ComposerProps> = ({
           : undefined;
         const linkedCmd = extractLinkedToolCommand(linkedTool);
         const linkedDiffs = extractToolInlineDiffs(linkedTool);
+        // Show the whole request, scrollable: a command must be readable to the end before it is allowed.
+        const inputCommand =
+          perm.input && typeof perm.input === 'object' && typeof (perm.input as { command?: unknown }).command === 'string'
+            ? (perm.input as { command: string }).command
+            : null;
         const inpPreview =
           typeof perm.input === 'string'
             ? perm.input
-            : perm.input
-              ? JSON.stringify(perm.input, null, 2).slice(0, 400)
-              : linkedCmd
-                ? `$ ${linkedCmd}`
-                : '';
+            : inputCommand
+              ? `$ ${inputCommand}`
+              : perm.input
+                ? JSON.stringify(perm.input, null, 2)
+                : linkedCmd
+                  ? `$ ${linkedCmd}`
+                  : '';
 
         return (
           <div
@@ -1369,9 +1419,9 @@ export const Composer: React.FC<ComposerProps> = ({
                   </span>
                 )}
               </div>
-              {!text.trim() && (
-                <span className="text-[10px] text-[var(--text-muted)]">Press Enter to allow · type to deny with feedback</span>
-              )}
+              <span className="text-[10px] text-[var(--text-muted)]">
+                Ctrl+Shift+Enter allows · to deny with a reason, type it below and press Decline
+              </span>
             </div>
             {perm.title && <div className="text-xs text-[var(--text-primary)] mb-1">{perm.title}</div>}
             {perm.reason && perm.reason !== perm.title && (
@@ -1381,7 +1431,10 @@ export const Composer: React.FC<ComposerProps> = ({
               <div className="text-[11px] font-mono text-[var(--text-muted)] mb-1">Path: {perm.blockedPath}</div>
             )}
             {inpPreview && (
-              <pre className="max-h-28 overflow-auto rounded-lg bg-[var(--bg-base)] border border-[var(--border)] p-2 text-[11px] font-mono text-[var(--text-secondary)] mb-2">
+              <pre
+                data-testid="perm-input-preview"
+                className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--bg-base)] border border-[var(--border)] p-2 text-[11px] font-mono text-[var(--text-secondary)] mb-2"
+              >
                 {inpPreview}
               </pre>
             )}
@@ -1642,10 +1695,10 @@ export const Composer: React.FC<ComposerProps> = ({
             const v = e.target.value;
             setText(v);
             updateAutocomplete(v, e.target.selectionStart ?? v.length);
-            scheduleDraftSave(v);
           }}
           onKeyDown={onKeyDown}
           onPaste={onPaste}
+          spellCheck
           rows={1}
           placeholder={
             mode === 'draft'

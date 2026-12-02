@@ -40,7 +40,15 @@ import {
 
 export type { RightTab, RightTabKind };
 import { allowsDesktopNotification, type SessionNoteRecord } from '../utils/sessionHelpers.js';
+import { draftKeyFor, draftStore, threadDraftKey, type DraftChip } from './draftStore.js';
 import { applyTheme } from './themes.js';
+import {
+  DEFAULT_RIGHT_WIDTH,
+  DEFAULT_TERM_HEIGHT,
+  loadUiState,
+  saveUiState,
+  type PersistedUiState,
+} from './uiState.js';
 
 export interface ClientSettings {
   themeId: string;
@@ -119,12 +127,8 @@ export interface HostRuntime {
   schedules: { tasks: ScheduledTask[]; runs: ScheduleRunRecord[] };
 }
 
-export interface ComposerContextChip {
-  id: string;
-  kind: 'citation' | 'diff-comment' | 'file-comment' | 'terminal' | 'side-chat';
-  label: string;
-  content: string;
-}
+/** Quoted context attached to an unsent message. Stored per thread in the draft store. */
+export type ComposerContextChip = DraftChip;
 
 export interface ToastNotice {
   id: string;
@@ -251,12 +255,22 @@ interface AppContextValue {
   cycleTerminal: (delta: number) => void;
 
   // Composer bridge
-  composerChips: ComposerContextChip[];
+  /** Adds quoted context to the unsent message of whatever is on screen: a thread, or the new-thread screen. */
   addComposerChip: (chip: Omit<ComposerContextChip, 'id'>) => void;
-  removeComposerChip: (id: string) => void;
-  clearComposerChips: () => void;
   composerPrefill: string;
   setComposerPrefill: (s: string) => void;
+
+  // Panel sizes, remembered between runs
+  rightWidth: number;
+  setRightWidth: React.Dispatch<React.SetStateAction<number>>;
+  termHeight: number;
+  setTermHeight: React.Dispatch<React.SetStateAction<number>>;
+  /** Ctrl+W: closes the active right-panel tab, or hides the terminal drawer when there is none. */
+  closeActiveTabOrDrawer: () => void;
+
+  // Thread actions shared by the sidebar, title bar, thread header and slash commands
+  renameSession: (hostId: string, sessionId: string, title: string) => Promise<boolean>;
+  exportSession: (hostId: string, sessionId: string, title: string) => Promise<void>;
 
   // Toast & Undo
   toasts: ToastNotice[];
@@ -404,6 +418,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [terminalDrawerOpen, setTerminalDrawerOpen] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelMaximized, setRightPanelMaximized] = useState(false);
+  const [rightWidth, setRightWidth] = useState(DEFAULT_RIGHT_WIDTH);
+  const [termHeight, setTermHeight] = useState(DEFAULT_TERM_HEIGHT);
+  // False until saved state has been read, so the defaults above never overwrite it on disk.
+  const [uiRestored, setUiRestored] = useState(false);
+  // A thread reopened from the previous run: dropped again if its host says it no longer exists.
+  const pendingRestoreRef = useRef<{ hostId: string; sessionId: string } | null>(null);
   const [rightTabs, setRightTabs] = useState<RightTab[]>([]);
   const rightTabsRef = useRef(rightTabs);
   rightTabsRef.current = rightTabs;
@@ -419,7 +439,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [settingsInitialTab, setSettingsInitialTab] = useState('general');
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
 
-  const [composerChips, setComposerChips] = useState<ComposerContextChip[]>([]);
   const [composerPrefill, setComposerPrefill] = useState('');
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
   const lastUndoRef = useRef<{ fn: () => void; expiresAt: number } | null>(null);
@@ -674,15 +693,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const key = threadKey(hostId, sessionId);
     const cur = transcriptsRef.current[key];
     const since = cur?.seq ?? 0;
+    const restoring =
+      pendingRestoreRef.current?.hostId === hostId && pendingRestoreRef.current?.sessionId === sessionId;
     try {
       await sup.call('session.subscribe', { id: sessionId, since });
+      if (restoring) pendingRestoreRef.current = null;
       // Also fetch asides lazily
       const asides = await sup.call<AsideItem[]>('session.asides', { id: sessionId }).catch(() => []);
       setAsidesMap((prev) => ({ ...prev, [key]: Array.isArray(asides) ? asides : [] }));
     } catch {
-      // Ignore subscribe error while reconnecting
+      // A dropped connection is retried on reconnect. But a thread the host refuses
+      // while connected, and does not list, is gone (deleted from the phone, say):
+      // show the new-thread screen instead of waiting for it forever.
+      if (restoring) pendingRestoreRef.current = null;
+      const stillSelected = activeHostRef.current === hostId && activeSessionRef.current === sessionId;
+      const listed = hostsRef.current[hostId]?.sessions.some((x) => x.id === sessionId);
+      if (sup.connectionState === 'connected' && stillSelected && !listed) {
+        setActiveSessionId(null);
+        activeSessionRef.current = null;
+        setViewMode((m) => (m === 'thread' ? 'draft' : m));
+        if (!restoring) pushToast({ text: 'That thread is no longer available on its host', level: 'info' });
+      }
     }
-  }, []);
+  }, [pushToast]);
 
   const saveAllCreds = useCallback(() => {
     const list = Array.from(supervisorsRef.current.values()).map((s) => s.creds);
@@ -713,6 +746,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (!h) return prev;
             return { ...prev, [hostId]: { ...h, sessions: h.sessions.filter((s) => s.id !== id) } };
           });
+          draftStore.clear(threadDraftKey(hostId, id));
           if (activeHostRef.current === hostId && activeSessionRef.current === id) {
             setActiveSessionId(null);
             activeSessionRef.current = null;
@@ -955,7 +989,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-          appVersion: window.agentcDesktop?.version ?? '0.6.5',
+          appVersion: window.agentcDesktop?.version ?? '0.6.6',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1108,7 +1142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-        appVersion: window.agentcDesktop?.version ?? '0.6.5',
+        appVersion: window.agentcDesktop?.version ?? '0.6.6',
         isLocal,
       });
       mountSupervisor(credentials);
@@ -1155,6 +1189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hostsRef.current = copy;
         return copy;
       });
+      draftStore.dropHost(hostId);
       setDetails((prev) => pruneHostPrefixMap(prev, hostId));
       setTranscripts((prev) => pruneHostPrefixMap(prev, hostId));
       setAsidesMap((prev) => pruneHostPrefixMap(prev, hostId));
@@ -1293,10 +1328,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     let mounted = true;
     (async () => {
-      const [savedHosts, savedSettings, savedNotes] = await Promise.all([
+      const [savedHosts, savedSettings, savedNotes, savedUi] = await Promise.all([
         loadSavedHosts(),
         loadSavedSettings(),
         loadSavedNotes(),
+        loadUiState(),
+        draftStore.load(),
       ]);
       if (!mounted) return;
       setSessionNotes(savedNotes);
@@ -1321,10 +1358,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mountSupervisor(h);
       }
       if (savedHosts.length > 0) {
-        setActiveHostIdState(savedHosts[0].id);
-        activeHostRef.current = savedHosts[0].id;
-        setDraft((prev) => ({ ...prev, hostId: savedHosts[0].id }));
+        // Reopen where the user left off: same host, same thread, same panels.
+        const known = (id?: string | null) => Boolean(id) && savedHosts.some((h) => h.id === id);
+        const hostId = savedUi && known(savedUi.activeHostId) ? savedUi.activeHostId : savedHosts[0].id;
+        setActiveHostIdState(hostId);
+        activeHostRef.current = hostId;
+        const savedDraft = savedUi?.draft && known(savedUi.draft.hostId) ? savedUi.draft : null;
+        setDraft((prev) => (savedDraft ? { ...prev, ...savedDraft } : { ...prev, hostId }));
+        if (savedUi) {
+          setSidebarOpen(savedUi.sidebarOpen);
+          setInfoCardOpen(savedUi.infoCardOpen);
+          setTerminalDrawerOpen(savedUi.terminalDrawerOpen);
+          setRightWidth(savedUi.rightWidth);
+          setTermHeight(savedUi.termHeight);
+          const tabs = savedUi.rightTabs.filter((t) => !t.hostId || known(t.hostId));
+          const activeTab = tabs.some((t) => t.id === savedUi.activeRightTabId)
+            ? savedUi.activeRightTabId
+            : (tabs[tabs.length - 1]?.id ?? null);
+          rightTabsRef.current = tabs;
+          setRightTabs(tabs);
+          activeRightTabIdRef.current = activeTab;
+          setActiveRightTabId(activeTab);
+          setRightPanelOpen(savedUi.rightPanelOpen && tabs.length > 0);
+          setRightPanelMaximized(savedUi.rightPanelMaximized && tabs.length > 0);
+          if (savedUi.viewMode === 'thread' && savedUi.activeSessionId && hostId === savedUi.activeHostId) {
+            // The host subscribes to this thread as soon as it connects (see onDaemonInfo).
+            pendingRestoreRef.current = { hostId, sessionId: savedUi.activeSessionId };
+            setActiveSessionId(savedUi.activeSessionId);
+            activeSessionRef.current = savedUi.activeSessionId;
+            recentThreadsRef.current = [{ hostId, sessionId: savedUi.activeSessionId }];
+            setViewMode('thread');
+          } else if (savedUi.viewMode === 'usage' || savedUi.viewMode === 'schedules') {
+            setViewMode(savedUi.viewMode);
+          }
+        }
       }
+      setUiRestored(true);
       if (window.agentcDesktop) {
         const [ld, eds] = await Promise.all([
           window.agentcDesktop.detectLocalDaemon(),
@@ -1360,16 +1429,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }),
       );
-      cleanups.push(
-        window.agentcDesktop.onCloseActiveTab(() => {
-          const cur = activeRightTabIdRef.current;
-          if (cur) {
-            closeRightTab(cur);
-          } else {
-            setTerminalDrawerOpen(false);
-          }
-        }),
-      );
     }
 
     const onOnline = () => {
@@ -1385,7 +1444,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       for (const sup of supervisorsRef.current.values()) sup.dispose();
       supervisorsRef.current.clear();
     };
-  }, [closeRightTab, mountSupervisor, pairHostByLink, pushToast, selectSession]);
+  }, [mountSupervisor, pairHostByLink, pushToast, selectSession]);
+
+  const closeActiveTabOrDrawer = useCallback(() => {
+    const cur = activeRightTabIdRef.current;
+    if (cur) {
+      closeRightTab(cur);
+    } else {
+      setTerminalDrawerOpen(false);
+    }
+  }, [closeRightTab]);
+
+  // Remember where the user is, shortly after it changes and once more as the window closes.
+  const uiSnapshot = useMemo<PersistedUiState>(
+    () => ({
+      v: 1,
+      activeHostId,
+      activeSessionId,
+      viewMode,
+      sidebarOpen,
+      infoCardOpen,
+      terminalDrawerOpen,
+      rightPanelOpen,
+      rightPanelMaximized,
+      rightTabs,
+      activeRightTabId,
+      rightWidth,
+      termHeight,
+      draft: draft.hostId ? draft : null,
+    }),
+    [
+      activeHostId,
+      activeSessionId,
+      viewMode,
+      sidebarOpen,
+      infoCardOpen,
+      terminalDrawerOpen,
+      rightPanelOpen,
+      rightPanelMaximized,
+      rightTabs,
+      activeRightTabId,
+      rightWidth,
+      termHeight,
+      draft,
+    ],
+  );
+  const uiSnapshotRef = useRef(uiSnapshot);
+  uiSnapshotRef.current = uiSnapshot;
+  const uiRestoredRef = useRef(uiRestored);
+  uiRestoredRef.current = uiRestored;
+
+  useEffect(() => {
+    if (!uiRestored) return;
+    const t = setTimeout(() => saveUiState(uiSnapshot), 400);
+    return () => clearTimeout(t);
+  }, [uiRestored, uiSnapshot]);
+
+  useEffect(() => {
+    const flush = () => {
+      if (uiRestoredRef.current) saveUiState(uiSnapshotRef.current, true);
+      draftStore.flushSync();
+    };
+    window.addEventListener('beforeunload', flush);
+    return () => window.removeEventListener('beforeunload', flush);
+  }, []);
+
+  const renameSession = useCallback(
+    async (hostId: string, sessionId: string, title: string): Promise<boolean> => {
+      const next = title.trim();
+      if (!hostId || !sessionId || !next) return false;
+      try {
+        await callHost(hostId, 'session.rename', { id: sessionId, title: next });
+        return true;
+      } catch (e) {
+        pushToast({ text: `Rename failed: ${(e as Error).message}`, level: 'error' });
+        return false;
+      }
+    },
+    [callHost, pushToast],
+  );
+
+  const exportSession = useCallback(
+    async (hostId: string, sessionId: string, title: string): Promise<void> => {
+      if (!hostId || !sessionId) return;
+      try {
+        const res = await callHost<{ markdown?: string }>(hostId, 'session.export', { id: sessionId }, 120_000);
+        const md = res?.markdown ?? '';
+        if (!md.trim()) {
+          pushToast({ text: 'This thread has nothing to export yet', level: 'info' });
+          return;
+        }
+        const base =
+          (title || '')
+            .replace(/[^\p{L}\p{N} ._-]+/gu, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 80) || 'conversation';
+        const name = `${base}.md`;
+        if (window.agentcDesktop) {
+          const out = await window.agentcDesktop.saveTextFile({ defaultName: name, text: md });
+          if (out.saved) pushToast({ text: `Exported to ${out.path}`, level: 'success' });
+          else if (out.error) pushToast({ text: `Export failed: ${out.error}`, level: 'error' });
+        } else {
+          const url = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = name;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5_000);
+        }
+      } catch (e) {
+        pushToast({ text: `Export failed: ${(e as Error).message}`, level: 'error' });
+      }
+    },
+    [callHost, pushToast],
+  );
 
   // Update desktop dock badge count with pending approvals across all hosts
   useEffect(() => {
@@ -1434,13 +1607,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return out;
   }, [hostList]);
 
+  // Quoted context goes to the unsent message of what is on screen, and stays with that thread.
+  const composerDraftKey = draftKeyFor(
+    viewMode === 'thread' && activeSession ? 'thread' : 'draft',
+    activeHost?.creds.id ?? '',
+    activeSession?.id,
+  );
+  const composerDraftKeyRef = useRef(composerDraftKey);
+  composerDraftKeyRef.current = composerDraftKey;
   const addComposerChip = useCallback((chip: Omit<ComposerContextChip, 'id'>) => {
-    setComposerChips((prev) => [...prev, { ...chip, id: `chip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}` }]);
+    draftStore.addChip(composerDraftKeyRef.current, chip);
   }, []);
-  const removeComposerChip = useCallback((id: string) => {
-    setComposerChips((prev) => prev.filter((c) => c.id !== id));
-  }, []);
-  const clearComposerChips = useCallback(() => setComposerChips([]), []);
 
   const value: AppContextValue = {
     hosts,
@@ -1504,12 +1681,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     jumpToLastNotifiedThread,
     terminalCycleSignal,
     cycleTerminal,
-    composerChips,
     addComposerChip,
-    removeComposerChip,
-    clearComposerChips,
     composerPrefill,
     setComposerPrefill,
+    rightWidth,
+    setRightWidth,
+    termHeight,
+    setTermHeight,
+    closeActiveTabOrDrawer,
+    renameSession,
+    exportSession,
     toasts,
     pushToast,
     dismissToast,

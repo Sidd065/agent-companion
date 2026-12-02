@@ -10,9 +10,9 @@ import {
   isFenceClose,
   parseFenceOpen,
   parseGitHubAlertBlockquote,
-  parseLocalFileLinkTarget,
   splitCarouselSlides,
 } from '../../utils/sessionHelpers.js';
+import { routeLink } from '../../utils/linkRouting.js';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)(?:[?#].*)?$/i;
 
@@ -537,32 +537,29 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
         }
 
         const anchor = target.closest<HTMLAnchorElement>('a');
-        const rawHref = anchor?.getAttribute('href') || '';
-        if (anchor && rawHref) {
-          const resolvedRel =
-            !rawHref.startsWith('file://') && !rawHref.startsWith('/') && baseDir
-              ? (() => {
-                  const p = resolveLocalMediaOrLink(rawHref, baseDir);
-                  const frag = rawHref.includes('#') ? `#${rawHref.split('#')[1]}` : '';
-                  return p ? `file://${p}${frag}` : rawHref;
-                })()
-              : rawHref;
-
-          const localTarget = parseLocalFileLinkTarget(resolvedRel);
-          if (localTarget) {
-            e.preventDefault();
+        if (anchor) {
+          // Never let the window itself follow a link: that would replace the app.
+          e.preventDefault();
+          const action = routeLink(anchor.getAttribute('href'), baseDir);
+          if (action.kind === 'external') {
+            if (window.agentcDesktop) {
+              void window.agentcDesktop.openExternal(action.url);
+            } else {
+              window.open(action.url, '_blank', 'noopener,noreferrer');
+            }
+          } else if (action.kind === 'file') {
             const isArtifact =
-              localTarget.line === 0 &&
+              action.line === 0 &&
               activeSessionId &&
-              (localTarget.path.includes(`/.gemini/antigravity-cli/brain/${activeSessionId}/`) ||
-                localTarget.path.includes('/.claude/plans/'));
+              (action.path.includes(`/.gemini/antigravity-cli/brain/${activeSessionId}/`) ||
+                action.path.includes('/.claude/plans/'));
             if (isArtifact) {
               openRightTab({
                 id: 'artifacts',
                 kind: 'artifacts',
                 title: 'Artifacts',
                 hostId: effectiveHostId,
-                openFilePath: localTarget.path,
+                openFilePath: action.path,
               });
             } else {
               openRightTab({
@@ -570,25 +567,20 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
                 kind: 'files',
                 title: 'Files',
                 hostId: effectiveHostId,
-                filePath: localTarget.dirPath,
-                openFilePath: localTarget.path,
-                line: localTarget.line,
+                filePath: action.dirPath,
+                openFilePath: action.path,
+                line: action.line,
               });
             }
-            return;
-          }
-
-          if (rawHref.startsWith('http://') || rawHref.startsWith('https://')) {
-            e.preventDefault();
-            if (window.agentcDesktop) {
-              void window.agentcDesktop.openExternal(rawHref);
-            } else {
-              window.open(rawHref, '_blank', 'noopener,noreferrer');
-            }
+          } else if (action.kind === 'anchor') {
+            const el = action.id ? containerRef.current?.querySelector(`#${CSS.escape(action.id)}`) : null;
+            el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          } else if (action.href) {
+            pushToast({ text: `Can't open “${action.href}” from here`, level: 'info' });
           }
         }
       },
-      [effectiveHostId, activeSessionId, baseDir, openRightTab],
+      [effectiveHostId, activeSessionId, baseDir, openRightTab, pushToast],
     );
 
     const onMouseUp = useCallback(() => {

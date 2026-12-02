@@ -1,10 +1,31 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  Notification,
+  screen,
+  Tray,
+} from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import type { PairedHostCredentials } from '@agentc/protocol';
 import { detectLocalDaemon, requestLocalPairLink } from './local-daemon.js';
+import {
+  ensureSpellcheckLanguage,
+  installApplicationMenu,
+  installContextMenu,
+  installNavigationGuards,
+  installWebviewDefaults,
+  openExternalSafe,
+} from './shell.js';
+import { sanitizeFileName } from './shell-policy.js';
 import { openDesktopStores, type DesktopStores, type WindowBounds } from './storage.js';
 
 // Pre-ready Linux desktop identity (before app.whenReady!).
@@ -139,16 +160,13 @@ function createMainWindow(): BrowserWindow {
   win.on('maximize', saveBounds);
   win.on('unmaximize', saveBounds);
 
-  // Ctrl+W single-tab close guard (prevents closing whole window on tab close / auto-repeat).
-  win.webContents.on('before-input-event', (event, input) => {
-    const isCtrlW = (input.control || input.meta) && !input.alt && !input.shift && input.key.toLowerCase() === 'w';
-    if (isCtrlW && input.type === 'keyDown') {
-      event.preventDefault();
-      if (!input.isAutoRepeat) {
-        win.webContents.send('window:closeTab');
-      }
-    }
-  });
+  // Ctrl+W is no longer intercepted here: in a terminal it deletes the previous
+  // word and must reach the shell. The application menu (shell.ts) drops the
+  // default "close window" shortcut, and the page closes its own tabs.
+  const devUrl = process.env.AGENTC_DEV_URL;
+  const entryUrl = devUrl || pathToFileURL(getWebDistIndex()).toString();
+  installNavigationGuards(win.webContents, () => entryUrl);
+  installContextMenu(win.webContents);
 
   win.on('focus', () => {
     try {
@@ -171,7 +189,6 @@ function createMainWindow(): BrowserWindow {
     win.show();
   });
 
-  const devUrl = process.env.AGENTC_DEV_URL;
   if (devUrl) {
     void win.loadURL(devUrl);
   } else {
@@ -267,14 +284,77 @@ function registerIpc(): void {
       return false;
     }
   });
-  ipcMain.handle('shell:openExternal', async (_ev, rawUrl: string) => {
+  ipcMain.handle('shell:openExternal', (_ev, rawUrl: string) => {
+    openExternalSafe(typeof rawUrl === 'string' ? rawUrl : '');
+  });
+
+  // Unsent messages: text per thread in one small file, attachments as separate files.
+  const asRecord = (v: unknown): Record<string, unknown> =>
+    v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+  ipcMain.handle('store:drafts:load', () => stores.drafts.read());
+  ipcMain.handle('store:drafts:save', (_ev, drafts: unknown) => {
+    stores.drafts.write(asRecord(drafts));
+  });
+  // Synchronous variants for the moment the window closes, when an async call may never run.
+  ipcMain.on('store:drafts:saveSync', (ev, drafts: unknown) => {
     try {
-      const u = new URL(rawUrl);
-      if (u.protocol === 'http:' || u.protocol === 'https:') {
-        await shell.openExternal(u.toString());
-      }
+      stores.drafts.write(asRecord(drafts));
     } catch {
-      // ignore invalid URLs
+      // nothing more can be done while closing
+    }
+    ev.returnValue = true;
+  });
+  ipcMain.handle('drafts:blob:put', (_ev, id: string, base64: string) => stores.draftBlobs.put(id, base64));
+  ipcMain.handle('drafts:blob:get', (_ev, id: string) => stores.draftBlobs.get(id));
+  ipcMain.handle('drafts:blob:delete', (_ev, id: string) => stores.draftBlobs.delete(id));
+  ipcMain.handle('drafts:blob:prune', (_ev, keepIds: unknown) =>
+    stores.draftBlobs.prune(Array.isArray(keepIds) ? (keepIds as string[]) : []),
+  );
+
+  // Where the user was (open thread, panels, sizes), restored on the next start.
+  ipcMain.handle('store:ui:load', () => stores.ui.read());
+  ipcMain.handle('store:ui:save', (_ev, state: unknown) => {
+    stores.ui.write(asRecord(state));
+  });
+  ipcMain.on('store:ui:saveSync', (ev, state: unknown) => {
+    try {
+      stores.ui.write(asRecord(state));
+    } catch {
+      // nothing more can be done while closing
+    }
+    ev.returnValue = true;
+  });
+
+  // The terminal needs the clipboard without relying on browser paste shortcuts.
+  ipcMain.handle('clipboard:readText', (_ev, selection?: boolean) =>
+    clipboard.readText(selection ? 'selection' : 'clipboard'),
+  );
+  ipcMain.handle('clipboard:writeText', (_ev, text: string, selection?: boolean) => {
+    if (typeof text === 'string') clipboard.writeText(text, selection ? 'selection' : 'clipboard');
+  });
+
+  ipcMain.handle('file:saveText', async (_ev, opts: { defaultName?: string; text?: string }) => {
+    const text = typeof opts?.text === 'string' ? opts.text : '';
+    const name = sanitizeFileName(opts?.defaultName ?? '', 'conversation.md');
+    try {
+      // Automated tests cannot click through a native dialog: they name a folder instead.
+      const testDir = isTestMode ? process.env.AGENTC_DESKTOP_SAVE_DIR : undefined;
+      if (testDir) {
+        const filePath = path.join(testDir, name);
+        await fs.promises.mkdir(testDir, { recursive: true });
+        await fs.promises.writeFile(filePath, text, 'utf8');
+        return { saved: true, path: filePath };
+      }
+      const target = { defaultPath: path.join(app.getPath('downloads'), name) };
+      const res =
+        mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showSaveDialog(mainWindow, target)
+          : await dialog.showSaveDialog(target);
+      if (res.canceled || !res.filePath) return { saved: false };
+      await fs.promises.writeFile(res.filePath, text, 'utf8');
+      return { saved: true, path: res.filePath };
+    } catch (err) {
+      return { saved: false, error: (err as Error).message };
     }
   });
   ipcMain.handle('notify:show', (_ev, opts: { title: string; body: string; hostId?: string; sessionId?: string }) => {
@@ -328,8 +408,16 @@ app.whenReady().then(() => {
   const configDir = process.env.AGENTC_DESKTOP_CONFIG_DIR || path.join(app.getPath('userData'), 'agentc-desktop');
   stores = openDesktopStores(configDir);
   registerIpc();
+  installApplicationMenu({
+    onQuit: () => {
+      quitting = true;
+      app.quit();
+    },
+  });
+  installWebviewDefaults();
   setupTray();
   mainWindow = createMainWindow();
+  ensureSpellcheckLanguage(mainWindow.webContents.session);
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {

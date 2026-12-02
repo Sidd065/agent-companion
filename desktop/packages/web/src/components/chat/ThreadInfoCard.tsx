@@ -8,6 +8,7 @@ import {
   GitBranch,
   GitCommit,
   GitPullRequest,
+  MoreHorizontal,
   Play,
   RefreshCw,
   Server,
@@ -46,10 +47,27 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     setTerminalDrawerOpen,
     selectSession,
     pushToast,
+    exportSession,
   } = useApp();
 
   const host = hosts[hostId] ?? null;
   const cwd = session.worktreePath || session.cwd;
+
+  // "More" menu: the everyday thread actions the phone app has always had.
+  const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => {
+    if (!moreOpen) return;
+    const close = () => setMoreOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreOpen(false);
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreOpen]);
 
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
@@ -496,7 +514,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               setHandoffAgent(other);
               setHandoffOpen(true);
             }}
-            title="Portable handoff to another provider"
+            title="Continue this work with another agent"
             className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             <ArrowRightLeft className="w-3 h-3 text-[var(--accent)]" />
@@ -504,7 +522,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           </button>
 
           {/* Open in Editor */}
-          {editors.length > 0 && (
+          {editors.length > 0 && host?.creds.isLocal && (
             <div className="relative">
               <button
                 type="button"
@@ -533,6 +551,62 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               )}
             </div>
           )}
+
+          {/* More: rename, export, copy id */}
+          <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              data-testid="info-more-btn"
+              onClick={() => setMoreOpen((v) => !v)}
+              title="More thread actions"
+              className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+            </button>
+            {moreOpen && (
+              <div
+                data-testid="info-more-menu"
+                className="absolute right-0 top-full mt-1 z-30 w-52 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-xl"
+              >
+                <button
+                  type="button"
+                  data-testid="info-rename-btn"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    window.dispatchEvent(new CustomEvent('agentc:rename-thread'));
+                  }}
+                  className="flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <span>Rename</span>
+                  <kbd className="text-[10px] text-[var(--text-muted)]">F2</kbd>
+                </button>
+                <button
+                  type="button"
+                  data-testid="info-export-btn"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void exportSession(hostId, session.id, session.title || '');
+                  }}
+                  className="flex w-full items-center rounded-md px-2 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Export as Markdown…
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void navigator.clipboard
+                      .writeText(session.id)
+                      .then(() => pushToast({ text: 'Thread ID copied', level: 'info' }))
+                      .catch(() => {});
+                  }}
+                  className="flex w-full items-center rounded-md px-2 py-1 text-left text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  Copy thread ID
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Context Meter + Cost */}
           {(ctxSize > 0 || totalCost > 0) && (
@@ -663,7 +737,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-4 shadow-2xl">
             <div className="flex items-center justify-between mb-2">
-              <div className="text-sm font-semibold">Portable Provider Handoff</div>
+              <div className="text-sm font-semibold">Hand off to another agent</div>
               <button
                 type="button"
                 onClick={() => setHandoffOpen(false)}
@@ -673,9 +747,10 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               </button>
             </div>
             <p className="text-xs text-[var(--text-secondary)] mb-3">
-              Generate a compact transcript &amp; git state summary and continue this task in another agent provider.
+              Starts a new thread in which another agent picks up this work. It is given the latest turns in
+              detail, your messages in full, the state of the folder, and where to find the complete record.
             </p>
-            <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">Target Provider</label>
+            <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">Continue with</label>
             <select
               value={handoffAgent}
               onChange={(e) => setHandoffAgent(e.target.value)}
@@ -688,7 +763,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               ))}
             </select>
             <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-              Additional instruction (optional)
+              What should it do first? (optional)
             </label>
             <textarea
               value={handoffPrompt}
@@ -711,7 +786,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
                 onClick={() => void handleHandoff()}
                 className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] disabled:opacity-40 cursor-pointer"
               >
-                {handoffBusy ? 'Handing off...' : 'Create Handoff Thread'}
+                {handoffBusy ? 'Handing off...' : 'Hand off'}
               </button>
             </div>
           </div>

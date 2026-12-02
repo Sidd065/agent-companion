@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.5_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.5-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.6_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.6-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install)
 
@@ -42,12 +42,26 @@ and terminals of all your computers together.
 - **Full Source Control & GitHub PRs / Issues**: stage, unstage, discard, commit (with AI commit message
   suggestions), amend, fetch/pull/push (with default-branch push guard), manage branches/worktrees/stashes,
   browse GitHub PRs & CI checks, check out PRs into fresh worktrees, and start threads from GitHub Issues.
-- **Any Coding Agent + Portable Handoff**: first-class drivers for Claude Code, Antigravity (`agy`), OpenAI
-  Codex CLI, and any custom ACP CLI configured in Settings. Switch providers mid-project via **Portable
-  Handoff** (`session.handoff`).
+- **Any Coding Agent + Handoff**: first-class drivers for Claude Code, Antigravity (`agy`), OpenAI
+  Codex CLI, and any custom ACP CLI configured in Settings. **Hand off** a thread to another agent when one
+  gets stuck or hits a limit: the new agent is given the latest turns in detail, your messages in full, the
+  state of the folder (git branch, uncommitted files, recent commits), and the path of the previous
+  agent's complete record so it can read more if it needs to.
+- **Nothing you typed is lost**: every thread keeps its own unsent message (text, attachments and quoted
+  context) on your computer. It survives switching threads, opening other views and restarting the app,
+  and the sidebar marks threads that hold one. The app reopens on the thread, panels and sizes you left.
+- **Behaves like a desktop app**: right-click gives spelling suggestions (with a language choice), Copy and
+  Paste. Links to web pages open in your browser; links to files (`docs/guide.md`, `src/app.ts:42`) open
+  in the Files panel. Nothing can navigate the app window away. Rename a thread with `F2`, a double-click
+  on its title, the pencil in the sidebar or `/rename`; export it as Markdown from the thread's `⋯` menu
+  or `/export`.
+- **Approvals are deliberate**: a request shows the whole command. Allow it with its button or
+  `Ctrl+Shift+Enter`; a bare `Enter` never approves anything.
 - **Power Workbench**: inline `!command` shell execution right in the composer, `/btw` Side Chat tab, `@file`
   fuzzy mentions, `$skill` triggers, collapsible bottom `xterm.js` Terminal Drawer (`Ctrl+J`) over encrypted
-  Noise streams, Command Palette (`Ctrl+K`), 6 built-in light/dark themes + color-blind diff palette +
+  Noise streams (copy with `Ctrl+Shift+C` or just by selecting with the mouse, paste with `Ctrl+Shift+V`,
+  `Shift+Insert` or a middle click; every other key, `Ctrl+W` included, goes to the shell), Command Palette
+  (`Ctrl+K`), 6 built-in light/dark themes + color-blind diff palette +
   sanitized Custom CSS, customizable keybindings, 92-day Usage & Cost Dashboard (`Ctrl+U`), Cron/Interval
   Scheduled Tasks, and Linux Host Health / Memory PSI monitoring with stuck-process kill.
 

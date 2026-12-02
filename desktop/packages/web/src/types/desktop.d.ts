@@ -19,6 +19,12 @@ export interface DetectedEditor {
   command: string;
 }
 
+export interface SaveTextFileResult {
+  saved: boolean;
+  path?: string;
+  error?: string;
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
@@ -30,6 +36,24 @@ export interface DesktopBridge {
   saveSettings(settings: Record<string, unknown>): Promise<void>;
   loadNotes(): Promise<Record<string, unknown>>;
   saveNotes(notes: Record<string, unknown>): Promise<void>;
+  /** Unsent message text per thread. */
+  loadDrafts(): Promise<Record<string, unknown>>;
+  saveDrafts(drafts: Record<string, unknown>): Promise<void>;
+  /** Blocking save for the moment the window closes. */
+  saveDraftsSync(drafts: Record<string, unknown>): void;
+  putDraftAttachment(id: string, base64: string): Promise<boolean>;
+  getDraftAttachment(id: string): Promise<string | null>;
+  deleteDraftAttachment(id: string): Promise<void>;
+  pruneDraftAttachments(keepIds: string[]): Promise<number>;
+  /** Where the user was: open thread, panels, sizes. */
+  loadUiState(): Promise<Record<string, unknown>>;
+  saveUiState(state: Record<string, unknown>): Promise<void>;
+  saveUiStateSync(state: Record<string, unknown>): void;
+  /** `selection` reads or writes the X11 primary selection (middle-click paste). */
+  readClipboardText(selection?: boolean): Promise<string>;
+  writeClipboardText(text: string, selection?: boolean): Promise<void>;
+  /** Asks where to save, then writes the text there. */
+  saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
   detectLocalDaemon(): Promise<LocalDaemonStatus>;
   requestLocalPairLink(customUrl?: string): Promise<{ url: string; host: string; fingerprint: string }>;
   listEditors(): Promise<DetectedEditor[]>;
@@ -42,7 +66,6 @@ export interface DesktopBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onNotificationClick(cb: (target: { hostId?: string; sessionId?: string }) => void): () => void;
   onWindowFocus(cb: () => void): () => void;
-  onCloseActiveTab(cb: () => void): () => void;
 }
 
 declare global {
