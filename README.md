@@ -127,6 +127,21 @@ Direct downloads: [agentc-linux-amd64](https://github.com/Sidd065/agent-companio
 · [agentc-linux-arm64](https://github.com/Sidd065/agent-companion/releases/latest/download/agentc-linux-arm64)
 · [SHA256SUMS](https://github.com/Sidd065/agent-companion/releases/latest/download/SHA256SUMS)
 
+### macOS
+
+From a checkout of this repository (needs [Homebrew](https://brew.sh) and the Xcode Command Line Tools):
+
+```sh
+./install-mac.sh             # build agentc, install it to ~/.local/bin, run it as a launchd user agent
+./install-mac.sh --desktop   # also build "Agent Companion.app" into /Applications (+ a .dmg in desktop/release/)
+./install-mac.sh --uninstall # remove the service, binaries and app (keeps config, keys and paired devices)
+```
+
+The script installs any missing `go`, `cloudflared` and `tmux` (and `node` for `--desktop`) with Homebrew.
+The service is `~/Library/LaunchAgents/dev.agentc.agentc.plist`, and it logs to `~/Library/Logs/agentc/agentc.log`.
+To restart it, run `launchctl kickstart -k gui/$(id -u)/dev.agentc.agentc`. Run the script again to upgrade.
+The tunnel URL and paired devices are kept.
+
 ### 2. On the phone
 
 You need Android 9 or newer. On the phone, open

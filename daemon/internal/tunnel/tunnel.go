@@ -354,11 +354,10 @@ func (m *Manager) adopt() (int, string, string, string, string) {
 // tunnel or our token-file named tunnel), so we NEVER touch unrelated system
 // cloudflared processes on the machine.
 func (m *Manager) ours(pid int, recordedTokenFile string) bool {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	args, err := procArgs(pid)
 	if err != nil {
 		return false
 	}
-	args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
 	if len(args) == 0 || !strings.Contains(filepath.Base(args[0]), "cloudflared") {
 		return false
 	}
