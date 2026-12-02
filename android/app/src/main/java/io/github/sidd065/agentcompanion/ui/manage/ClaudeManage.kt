@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -85,12 +86,23 @@ fun ClaudeManageBlocks(conn: HostConnection, reload: Int, onReload: () -> Unit) 
     var showMcp by remember(conn.config.id) { mutableStateOf(false) }
     var confirmUpdate by remember(conn.config.id) { mutableStateOf(false) }
     var busy by remember(conn.config.id) { mutableStateOf<String?>(null) }
+    var claudeAuth by remember(conn.config.id) { mutableStateOf(ClaudeAuthStatusUi()) }
+    var activeSetupTermId by remember(conn.config.id) { mutableStateOf("") }
+    var showSetupTokenDialog by remember(conn.config.id) { mutableStateOf(false) }
+    var launchingSetupToken by remember(conn.config.id) { mutableStateOf(false) }
+    var savingSetupToken by remember(conn.config.id) { mutableStateOf(false) }
     LaunchedEffect(conn.config.id, reload) {
         info = null
         usage = null
         catalog = null
         settings = null
         runCatching { info = conn.rpc.call("claude.info").jsonObject }
+        info.co("auth")?.let { claudeAuth = parseClaudeAuthStatus(it) }
+        runCatching {
+            val st = conn.rpc.call("claude.setupToken", params { put("action", "status") }).jsonObject
+            st.co("auth")?.let { claudeAuth = parseClaudeAuthStatus(it) }
+            activeSetupTermId = st.cs("activeTermId").orEmpty()
+        }
         if (info?.get("available")?.let { (it as? JsonPrimitive)?.booleanOrNull } != true) return@LaunchedEffect
         runCatching { settings = conn.rpc.call("claude.settings.get").jsonObject }
         runCatching { catalog = conn.rpc.call("claude.catalog", timeoutMs = 120_000).jsonObject }
@@ -150,6 +162,38 @@ fun ClaudeManageBlocks(conn: HostConnection, reload: Int, onReload: () -> Unit) 
             }
         }
         usage.cs("error")?.let { Text("Usage: $it", style = MaterialTheme.typography.labelSmall, color = ex.muted) }
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
+        ClaudeSetupTokenSection(
+            auth = claudeAuth,
+            activeTermId = activeSetupTermId,
+            launching = launchingSetupToken,
+            onRunSetupToken = {
+                if (!launchingSetupToken) {
+                    launchingSetupToken = true
+                    scope.launch {
+                        runCatching {
+                            conn.rpc.call("claude.setupToken", params {
+                                put("action", "start")
+                                put("cols", 100)
+                                put("rows", 30)
+                            }).jsonObject
+                        }.onSuccess { res ->
+                            val tid = res.co("term").cs("id").orEmpty()
+                            if (tid.isNotBlank()) {
+                                activeSetupTermId = tid
+                                nav.navigate(Routes.term(tid, host = conn.config.id))
+                            }
+                            res.cs("message")?.let { snack.showSnackbar(it) }
+                        }.onFailure {
+                            snack.showSnackbar("Failed to start claude setup-token: ${it.message}")
+                        }
+                        launchingSetupToken = false
+                    }
+                }
+            },
+            onOpenPasteDialog = { showSetupTokenDialog = true },
+        )
+        HorizontalDivider(Modifier.padding(vertical = 6.dp))
         Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { confirmUpdate = true }, enabled = busy == null) { Text("Update Claude Code") }
             i.cs("settingsPath")?.let { p -> OutlinedButton(onClick = { nav.navigate(Routes.file(p, edit = true, host = conn.config.id)) }) { Text("Edit settings.json") } }
@@ -222,6 +266,49 @@ fun ClaudeManageBlocks(conn: HostConnection, reload: Int, onReload: () -> Unit) 
                 }
             }
         }
+    }
+
+    if (showSetupTokenDialog) {
+        ClaudeSetupTokenDialog(
+            hasStoredToken = claudeAuth.oauthTokenConfigured,
+            saving = savingSetupToken,
+            onDismiss = { showSetupTokenDialog = false },
+            onSave = { tok ->
+                savingSetupToken = true
+                scope.launch {
+                    runCatching {
+                        conn.rpc.call("claude.setupToken", params {
+                            put("action", "save")
+                            put("token", tok)
+                        }).jsonObject
+                    }.onSuccess { res ->
+                        res.co("auth")?.let { claudeAuth = parseClaudeAuthStatus(it) }
+                        showSetupTokenDialog = false
+                        snack.showSnackbar(res.cs("message") ?: "Claude OAuth setup token saved")
+                        onReload()
+                    }.onFailure {
+                        snack.showSnackbar("Save token failed: ${it.message}")
+                    }
+                    savingSetupToken = false
+                }
+            },
+            onClear = {
+                savingSetupToken = true
+                scope.launch {
+                    runCatching {
+                        conn.rpc.call("claude.setupToken", params { put("action", "clear") }).jsonObject
+                    }.onSuccess { res ->
+                        res.co("auth")?.let { claudeAuth = parseClaudeAuthStatus(it) }
+                        showSetupTokenDialog = false
+                        snack.showSnackbar(res.cs("message") ?: "Cleared Claude OAuth setup token")
+                        onReload()
+                    }.onFailure {
+                        snack.showSnackbar("Clear token failed: ${it.message}")
+                    }
+                    savingSetupToken = false
+                }
+            },
+        )
     }
 
     if (confirmUpdate) {

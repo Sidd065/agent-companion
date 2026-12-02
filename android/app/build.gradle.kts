@@ -4,8 +4,8 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-val appVersionCode = 17
-val appVersionName = "0.6.4"
+val appVersionCode = 18
+val appVersionName = "0.6.5"
 
 android {
     namespace = "io.github.sidd065.agentcompanion"

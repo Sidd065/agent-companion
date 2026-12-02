@@ -65,6 +65,8 @@ import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
 import kotlinx.serialization.json.JsonObject
+import io.github.sidd065.agentcompanion.ui.LocalNav
+import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
 import io.github.sidd065.agentcompanion.ui.components.Pill
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
@@ -200,6 +202,7 @@ fun WorkbenchV2Section(
     val ctx = LocalContext.current
     val g = ctx.graph
     val snack = LocalSnack.current
+    val nav = LocalNav.current
     val scope = rememberCoroutineScope()
     val ex = LocalExtra.current
     val settings by g.prefs.flow.collectAsState()
@@ -225,6 +228,11 @@ fun WorkbenchV2Section(
     var agyModelProvider by remember(conn.config.id) { mutableStateOf("") }
     var agyGeminiKeyConfigured by remember(conn.config.id) { mutableStateOf(false) }
     var agyGeminiBaseUrl by remember(conn.config.id) { mutableStateOf("") }
+    var claudeAuth by remember(conn.config.id) { mutableStateOf(ClaudeAuthStatusUi()) }
+    var claudeSetupTermId by remember(conn.config.id) { mutableStateOf("") }
+    var showClaudeSetupToken by remember(conn.config.id) { mutableStateOf(false) }
+    var launchingClaudeSetup by remember(conn.config.id) { mutableStateOf(false) }
+    var savingClaudeSetup by remember(conn.config.id) { mutableStateOf(false) }
 
     LaunchedEffect(conn.config.id, reloadKey, localRefresh, rangeKey) {
         usage = runCatching {
@@ -268,6 +276,11 @@ fun WorkbenchV2Section(
             agyModelProvider = info["modelProvider"]?.jsonPrimitive?.contentOrNull.orEmpty()
             agyGeminiKeyConfigured = info["geminiApiKeyConfigured"]?.jsonPrimitive?.booleanOrNull == true
             agyGeminiBaseUrl = info["geminiBaseUrl"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        }
+        runCatching {
+            val st = conn.rpc.call("claude.setupToken", params { put("action", "status") }).jsonObject
+            (st["auth"] as? JsonObject)?.let { claudeAuth = parseClaudeAuthStatus(it) }
+            claudeSetupTermId = st["activeTermId"]?.jsonPrimitive?.contentOrNull.orEmpty()
         }
     }
 
@@ -468,6 +481,34 @@ fun WorkbenchV2Section(
                 agyGeminiKeyConfigured = agyGeminiKeyConfigured || agyConfig?.env?.get("GEMINI_API_KEY")?.isNotBlank() == true || agyModels?.geminiApiKeyConfigured == true,
                 agyModelsCount = agyModels?.models?.size,
                 onConfigureAgy = { showConfigureAgy = true },
+                claudeAuth = claudeAuth,
+                claudeActiveTermId = claudeSetupTermId,
+                launchingClaudeSetup = launchingClaudeSetup,
+                onRunClaudeSetupToken = {
+                    if (!launchingClaudeSetup) {
+                        launchingClaudeSetup = true
+                        scope.launch {
+                            runCatching {
+                                conn.rpc.call("claude.setupToken", params {
+                                    put("action", "start")
+                                    put("cols", 100)
+                                    put("rows", 30)
+                                }).jsonObject
+                            }.onSuccess { res ->
+                                val tid = (res["term"] as? JsonObject)?.get("id")?.jsonPrimitive?.contentOrNull.orEmpty()
+                                if (tid.isNotBlank()) {
+                                    claudeSetupTermId = tid
+                                    nav.navigate(Routes.term(tid, host = conn.config.id))
+                                }
+                                res["message"]?.jsonPrimitive?.contentOrNull?.let { snack.showSnackbar(it) }
+                            }.onFailure {
+                                snack.showSnackbar("Failed to start claude setup-token: ${it.message}")
+                            }
+                            launchingClaudeSetup = false
+                        }
+                    }
+                },
+                onConfigureClaudeToken = { showClaudeSetupToken = true },
             )
         }
     }
@@ -767,6 +808,49 @@ fun WorkbenchV2Section(
             dismissButton = { TextButton(onClick = { showConfigureAgy = false }) { Text("Cancel") } },
         )
     }
+
+    if (showClaudeSetupToken) {
+        ClaudeSetupTokenDialog(
+            hasStoredToken = claudeAuth.oauthTokenConfigured,
+            saving = savingClaudeSetup,
+            onDismiss = { showClaudeSetupToken = false },
+            onSave = { tok ->
+                savingClaudeSetup = true
+                scope.launch {
+                    runCatching {
+                        conn.rpc.call("claude.setupToken", params {
+                            put("action", "save")
+                            put("token", tok)
+                        }).jsonObject
+                    }.onSuccess { res ->
+                        (res["auth"] as? JsonObject)?.let { claudeAuth = parseClaudeAuthStatus(it) }
+                        showClaudeSetupToken = false
+                        snack.showSnackbar(res["message"]?.jsonPrimitive?.contentOrNull ?: "Claude OAuth setup token saved")
+                        localRefresh++
+                    }.onFailure {
+                        snack.showSnackbar("Save token failed: ${it.message}")
+                    }
+                    savingClaudeSetup = false
+                }
+            },
+            onClear = {
+                savingClaudeSetup = true
+                scope.launch {
+                    runCatching {
+                        conn.rpc.call("claude.setupToken", params { put("action", "clear") }).jsonObject
+                    }.onSuccess { res ->
+                        (res["auth"] as? JsonObject)?.let { claudeAuth = parseClaudeAuthStatus(it) }
+                        showClaudeSetupToken = false
+                        snack.showSnackbar(res["message"]?.jsonPrimitive?.contentOrNull ?: "Cleared Claude OAuth setup token")
+                        localRefresh++
+                    }.onFailure {
+                        snack.showSnackbar("Clear token failed: ${it.message}")
+                    }
+                    savingClaudeSetup = false
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -792,6 +876,11 @@ private fun ProvidersCard(
     agyGeminiKeyConfigured: Boolean = false,
     agyModelsCount: Int? = null,
     onConfigureAgy: () -> Unit = {},
+    claudeAuth: ClaudeAuthStatusUi = ClaudeAuthStatusUi(),
+    claudeActiveTermId: String = "",
+    launchingClaudeSetup: Boolean = false,
+    onRunClaudeSetupToken: () -> Unit = {},
+    onConfigureClaudeToken: () -> Unit = {},
 ) {
     val ex = LocalExtra.current
     val healthById = remember(providerHealth) { providerHealth.associateBy { it.id } }
@@ -950,6 +1039,15 @@ private fun ProvidersCard(
                     )
                 }
             }
+
+            HorizontalDivider()
+            ClaudeSetupTokenSection(
+                auth = claudeAuth,
+                activeTermId = claudeActiveTermId,
+                launching = launchingClaudeSetup,
+                onRunSetupToken = onRunClaudeSetupToken,
+                onOpenPasteDialog = onConfigureClaudeToken,
+            )
         }
     }
 }

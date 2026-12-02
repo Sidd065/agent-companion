@@ -82,6 +82,8 @@ type Config struct {
 	GeminiAPIKey         string            `json:"geminiApiKey,omitempty"`
 	GeminiAPIKeyFile     string            `json:"geminiApiKeyFile,omitempty"`
 	GeminiBaseURL        string            `json:"geminiBaseUrl,omitempty"`
+	ClaudeOAuthToken     string            `json:"claudeOAuthToken,omitempty"`
+	ClaudeOAuthTokenFile string            `json:"claudeOAuthTokenFile,omitempty"`
 	Env                  map[string]string `json:"env,omitempty"`
 	// ClaudrArgs are the default claude flags `claudr` adds.
 	ClaudrArgs *[]string `json:"claudrArgs,omitempty"`
@@ -341,6 +343,37 @@ func resolveGeminiKey(flagKey, flagKeyFile string, cfg Config, home string) (str
 	return "", nil
 }
 
+func resolveClaudeOAuthToken(flagVal, flagFile string, cfg Config, home string) (string, error) {
+	if v := strings.TrimSpace(flagVal); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if strings.TrimSpace(flagFile) != "" {
+		return readKeyFileStrict(home, flagFile)
+	}
+	if v := strings.TrimSpace(os.Getenv("CLAUDE_CODE_OAUTH_TOKEN")); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if envFile := strings.TrimSpace(os.Getenv("CLAUDE_CODE_OAUTH_TOKEN_FILE")); envFile != "" {
+		if v, err := readKeyFileStrict(home, envFile); err == nil && v != "" {
+			return v, nil
+		}
+	}
+	if v := strings.TrimSpace(cfg.ClaudeOAuthToken); v != "" && v != providers.RedactedSecret {
+		return v, nil
+	}
+	if cfg.Env != nil {
+		if v := strings.TrimSpace(cfg.Env["CLAUDE_CODE_OAUTH_TOKEN"]); v != "" && v != providers.RedactedSecret {
+			return v, nil
+		}
+	}
+	if strings.TrimSpace(cfg.ClaudeOAuthTokenFile) != "" {
+		if v, err := readKeyFileStrict(home, cfg.ClaudeOAuthTokenFile); err == nil && v != "" {
+			return v, nil
+		}
+	}
+	return "", nil
+}
+
 func selfExe() string {
 	exe, err := os.Executable()
 	if err != nil {
@@ -450,9 +483,11 @@ type serveOptions struct {
 	apk               string
 	openRouterKey     string
 	openRouterKeyFile string
-	geminiKey         string
-	geminiKeyFile     string
-	codexPath         string
+	geminiKey           string
+	geminiKeyFile       string
+	claudeOAuthToken    string
+	claudeOAuthTokenFile string
+	codexPath           string
 }
 
 func parseServeArgs(cfg Config, defaultAPK string, args []string) (serveOptions, error) {
@@ -464,6 +499,8 @@ func parseServeArgs(cfg Config, defaultAPK string, args []string) (serveOptions,
 	fs.StringVar(&opts.openRouterKeyFile, "openrouter-api-key-file", "", "path to file containing OpenRouter API key")
 	fs.StringVar(&opts.geminiKey, "gemini-api-key", "", "Gemini API key for agy modelProvider=gemini (held in daemon memory)")
 	fs.StringVar(&opts.geminiKeyFile, "gemini-api-key-file", "", "path to file containing Gemini API key")
+	fs.StringVar(&opts.claudeOAuthToken, "claude-oauth-token", "", "Claude Code OAuth setup-token (CLAUDE_CODE_OAUTH_TOKEN, held in daemon memory)")
+	fs.StringVar(&opts.claudeOAuthTokenFile, "claude-oauth-token-file", "", "path to file containing CLAUDE_CODE_OAUTH_TOKEN")
 	fs.StringVar(&opts.codexPath, "codex-path", "", "path to codex executable")
 	if err := fs.Parse(args); err != nil {
 		return opts, err
@@ -491,6 +528,11 @@ func serve(args []string) int {
 	resolvedGeminiKey, err := resolveGeminiKey(opts.geminiKey, opts.geminiKeyFile, cfg, p.home)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "serve: gemini key file: %v\n", err)
+		return 1
+	}
+	resolvedClaudeToken, err := resolveClaudeOAuthToken(opts.claudeOAuthToken, opts.claudeOAuthTokenFile, cfg, p.home)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "serve: claude oauth token file: %v\n", err)
 		return 1
 	}
 	codexBin := findCodex(p.home, firstNonEmpty(opts.codexPath, cfg.CodexPath))
@@ -527,12 +569,14 @@ func serve(args []string) int {
 		OpenRouterMaxOutputTokens: cfg.OpenRouterMaxOutputTokens,
 		GeminiAPIKey: resolvedGeminiKey, GeminiAPIKeyFile: firstNonEmpty(opts.geminiKeyFile, cfg.GeminiAPIKeyFile),
 		GeminiBaseURL: cfg.GeminiBaseURL,
+		ClaudeOAuthToken: resolvedClaudeToken, ClaudeOAuthTokenFile: firstNonEmpty(opts.claudeOAuthTokenFile, cfg.ClaudeOAuthTokenFile),
 		Env:      cfg.Env,
 		StateDir: p.state, ConfigDir: p.config, WorktreeDir: filepath.Join(p.share, "worktrees"), HomeDir: p.home,
 		AgyDataDir: filepath.Join(p.home, ".gemini", "antigravity-cli"), IdleHibernate: time.Duration(cfg.IdleHibernateMinutes) * time.Minute,
 		MaxLive: cfg.MaxLive, DefaultSkip: skip, AgyAutoAllowReads: cfg.AgyAutoAllowReads, ClaudeAutoResume: cfg.ClaudeAutoResume, NotifyEvents: cfg.NotifyEvents,
 	}, hub)
 	terms := termManager(p, cfg, mgr.AgyProcessEnv)
+	terms.ClaudeEnv = mgr.ClaudeTermEnv
 	terms.CodexPath = codexBin
 	terms.CodexLaunch = mgr.CodexTermLaunch
 	if err := terms.Init(); err != nil {
@@ -630,7 +674,8 @@ func serve(args []string) int {
 			"agyPath":                cfg.AgyPath,
 			"claudePath":             findClaude(p.home, cfg.ClaudePath),
 			"codexPath":              codexBin,
-			"openRouterConfigured":   mgr.OpenRouterConfigured(),
+			"openRouterConfigured":       mgr.OpenRouterConfigured(),
+			"claudeOAuthTokenConfigured": mgr.ClaudeOAuthTokenConfigured(),
 			"pushContent":            pusher.Content,
 			"firebaseServiceAccount": saPath,
 			"notifyEvents":           mgr.NotifyEvents(),
@@ -1802,6 +1847,10 @@ func setConfigField(cfg *Config, rawKey, val string) error {
 		cfg.GeminiAPIKeyFile = strings.TrimSpace(val)
 	case "gemini_base_url", "geminibaseurl", "google_gemini_base_url":
 		cfg.GeminiBaseURL = strings.TrimSpace(val)
+	case "claude_oauth_token", "claudeoauthtoken", "claude_code_oauth_token":
+		cfg.ClaudeOAuthToken = strings.TrimSpace(val)
+	case "claude_oauth_token_file", "claudeoauthtokenfile", "claude_code_oauth_token_file":
+		cfg.ClaudeOAuthTokenFile = strings.TrimSpace(val)
 	case "codex_path", "codexpath":
 		cfg.CodexPath = strings.TrimSpace(val)
 	case "claude_path", "claudepath":
@@ -1900,6 +1949,13 @@ func getConfigField(cfg Config, rawKey string) (string, bool) {
 		return cfg.GeminiAPIKeyFile, true
 	case "gemini_base_url", "geminibaseurl", "google_gemini_base_url":
 		return cfg.GeminiBaseURL, true
+	case "claude_oauth_token", "claudeoauthtoken", "claude_code_oauth_token":
+		if strings.TrimSpace(cfg.ClaudeOAuthToken) != "" {
+			return providers.RedactedSecret, true
+		}
+		return "", true
+	case "claude_oauth_token_file", "claudeoauthtokenfile", "claude_code_oauth_token_file":
+		return cfg.ClaudeOAuthTokenFile, true
 	case "codex_path", "codexpath":
 		return cfg.CodexPath, true
 	case "claude_path", "claudepath":
@@ -1992,6 +2048,12 @@ func redactedConfigMap(cfg Config) map[string]any {
 	}
 	if cfg.GeminiBaseURL != "" {
 		m["geminiBaseUrl"] = cfg.GeminiBaseURL
+	}
+	if cfg.ClaudeOAuthTokenFile != "" {
+		m["claudeOAuthTokenFile"] = cfg.ClaudeOAuthTokenFile
+	}
+	if strings.TrimSpace(cfg.ClaudeOAuthToken) != "" {
+		m["claudeOAuthToken"] = providers.RedactedSecret
 	}
 	if cfg.CloudflareCredsFile != "" {
 		m["cloudflareCredsFile"] = cfg.CloudflareCredsFile

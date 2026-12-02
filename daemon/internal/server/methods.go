@@ -895,7 +895,14 @@ func (s *Server) registerMethods() {
 
 	// ---- Claude Code management ----
 	m["claude.info"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
-		out := map[string]any{"path": s.Mgr.ClaudeBin(), "settingsPath": s.Mgr.ClaudeSettingsPath(), "live": s.Mgr.ClaudeLiveSessions()}
+		auth := s.Mgr.ClaudeAuthStatus(ctx)
+		out := map[string]any{
+			"path":                 s.Mgr.ClaudeBin(),
+			"settingsPath":         s.Mgr.ClaudeSettingsPath(),
+			"live":                 s.Mgr.ClaudeLiveSessions(),
+			"oauthTokenConfigured": auth.OAuthTokenConfigured,
+			"auth":                 auth,
+		}
 		if a := s.Mgr.Agent("claude"); a != nil {
 			out["available"], out["version"], out["reason"] = a.Available, a.Version, a.Reason
 		}
@@ -903,6 +910,13 @@ func (s *Server) registerMethods() {
 			out["rateLimit"], out["rateLimitAt"] = rl, at
 		}
 		return out, nil
+	}
+	m["claude.setupToken"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, err := bind[claudeSetupTokenReq](p)
+		if err != nil {
+			return nil, err
+		}
+		return s.handleClaudeSetupToken(ctx, in)
 	}
 	m["claude.usage"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		raw, err := s.Mgr.ClaudeQuery(ctx, "get_usage", nil)

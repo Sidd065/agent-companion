@@ -37,6 +37,9 @@ type Manager struct {
 	AgyPath   string
 	// ClaudePath is the claude executable for Claude Code terminals.
 	ClaudePath string
+	// ClaudeEnv returns optional extra environment variables (such as CLAUDE_CODE_OAUTH_TOKEN)
+	// injected into managed interactive Claude Code terminals.
+	ClaudeEnv func() map[string]string
 	// CodexPath is the codex executable for Codex terminals.
 	CodexPath string
 	// CodexLaunch builds the command and extra tmux env vars for `codex` terminals
@@ -268,6 +271,9 @@ func (m *Manager) Create(ctx context.Context, o CreateOpts) (*Term, error) {
 		if bin == "" {
 			bin = "claude"
 		}
+		if m.ClaudeEnv != nil {
+			extraEnv = m.ClaudeEnv()
+		}
 		parts := []string{shq(bin)}
 		skip := m.DefaultSkip
 		if o.Skip != nil {
@@ -478,6 +484,19 @@ func (m *Manager) Capture(ctx context.Context, id string, lines int) (string, er
 		return "", errors.New("bad id")
 	}
 	args := []string{"capture-pane", "-p", "-t", id}
+	if lines > 0 {
+		args = append(args, "-S", strconv.Itoa(-lines))
+	}
+	return m.tmux(ctx, args...)
+}
+
+// CaptureJoined returns the pane text with soft-wrapped lines joined (-J),
+// which preserves long tokens printed across terminal width boundaries.
+func (m *Manager) CaptureJoined(ctx context.Context, id string, lines int) (string, error) {
+	if !idRe.MatchString(id) {
+		return "", errors.New("bad id")
+	}
+	args := []string{"capture-pane", "-p", "-J", "-t", id}
 	if lines > 0 {
 		args = append(args, "-S", strconv.Itoa(-lines))
 	}

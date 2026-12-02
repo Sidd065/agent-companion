@@ -17,13 +17,19 @@ import (
 
 	"agentc/internal/acp"
 	"agentc/internal/claude"
+	"agentc/internal/providers"
 )
 
 // ---- environment ----
 
 func (m *Manager) claudeBin() string {
+	if m.Providers != nil {
+		if ov, ok := m.Providers.Get("claude"); ok && strings.TrimSpace(ov.Command) != "" {
+			return expandHome(ov.Command, m.cfg.HomeDir)
+		}
+	}
 	if m.cfg.ClaudePath != "" {
-		return m.cfg.ClaudePath
+		return expandHome(m.cfg.ClaudePath, m.cfg.HomeDir)
 	}
 	local := filepath.Join(m.cfg.HomeDir, ".local", "bin", "claude")
 	if st, err := os.Stat(local); err == nil && !st.IsDir() {
@@ -48,7 +54,22 @@ func (m *Manager) claudeEnv() []string {
 	if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" {
 		env = append(env, "CLAUDE_CONFIG_DIR="+v)
 	}
-	return append(env, "CLAUDE_CODE_ENTRYPOINT=agentc", "CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING=1")
+	if m.Providers != nil {
+		if pc, ok := m.Providers.Get("claude"); ok && len(pc.Env) > 0 {
+			env = providers.MergeEnv(env, pc.Env)
+		}
+	}
+	extra := map[string]string{
+		"CLAUDE_CODE_ENTRYPOINT":                    "agentc",
+		"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1",
+	}
+	if strings.TrimSpace(m.cfg.HomeDir) != "" {
+		extra["HOME"] = m.cfg.HomeDir
+	}
+	if tok := m.ClaudeOAuthToken(); tok != "" {
+		extra["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+	}
+	return providers.MergeEnv(env, extra)
 }
 
 // ClaudeEnv exposes the environment for other subsystems (terminals).

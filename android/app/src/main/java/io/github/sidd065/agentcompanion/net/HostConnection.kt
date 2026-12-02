@@ -38,6 +38,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
@@ -79,6 +80,8 @@ class HostConnection(
     val providerModels: StateFlow<Map<String, ProviderModelsResult>> = _providerModels
     private val _notifications = MutableSharedFlow<AgentNotification>(extraBufferCapacity = 64)
     val notifications: SharedFlow<AgentNotification> = _notifications
+    private val _claudeSetupTokenNotices = MutableSharedFlow<String>(extraBufferCapacity = 16)
+    val claudeSetupTokenNotices: SharedFlow<String> = _claudeSetupTokenNotices
 
     private val stores = ConcurrentHashMap<String, SessionStore>()
 
@@ -189,6 +192,11 @@ class HostConnection(
                 if (_agents.value.any { it.id == "codex" && it.available }) {
                     scope.launch { runCatching { fetchProviderModels("codex", refresh = false) } }
                 }
+            }
+            "claude.setupToken" -> {
+                val obj = runCatching { ev.data.jsonObject }.getOrNull()
+                val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                if (msg != null) _claudeSetupTokenNotices.emit(msg)
             }
         }
     }

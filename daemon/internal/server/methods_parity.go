@@ -40,6 +40,7 @@ var Capabilities = []string{
 	"providers.codex",
 	"providers.openrouter",
 	"providers.agy.gemini",
+	"providers.claude.setupToken",
 	"search.fulltext",
 	"customModels",
 	"tunnel.cloudflare",

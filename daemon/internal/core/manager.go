@@ -43,6 +43,8 @@ type Config struct {
 	GeminiAPIKey         string
 	GeminiAPIKeyFile     string
 	GeminiBaseURL        string
+	ClaudeOAuthToken     string
+	ClaudeOAuthTokenFile string
 	Env                  map[string]string
 	StateDir             string
 	ConfigDir            string

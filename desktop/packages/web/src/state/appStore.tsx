@@ -10,6 +10,7 @@ import {
 import type {
   AgentProfile,
   AsideItem,
+  ClaudeSetupTokenEvent,
   CustomModel,
   DaemonInfo,
   Device,
@@ -841,9 +842,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           break;
         }
+        case 'claude.setupToken': {
+          const ev = data as ClaudeSetupTokenEvent;
+          if (ev?.status === 'saved') {
+            pushToast({
+              text: ev.message || 'Claude OAuth setup token captured and saved securely',
+              level: 'success',
+            });
+          } else if (ev?.status === 'error') {
+            pushToast({
+              text: ev.message || 'Failed to save Claude OAuth setup token',
+              level: 'error',
+            });
+          } else if (ev?.status === 'exited') {
+            pushToast({
+              text: ev.message || '`claude setup-token` exited without emitting a token',
+              level: 'info',
+            });
+          }
+          window.dispatchEvent(
+            new CustomEvent('agentc:claude-setup-token', { detail: { hostId, event: ev } }),
+          );
+          break;
+        }
       }
     },
-    [],
+    [pushToast],
   );
 
   const mountSupervisor = useCallback(
@@ -931,7 +955,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-          appVersion: window.agentcDesktop?.version ?? '0.6.4',
+          appVersion: window.agentcDesktop?.version ?? '0.6.5',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1084,7 +1108,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-        appVersion: window.agentcDesktop?.version ?? '0.6.4',
+        appVersion: window.agentcDesktop?.version ?? '0.6.5',
         isLocal,
       });
       mountSupervisor(credentials);

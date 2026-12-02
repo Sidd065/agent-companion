@@ -272,3 +272,17 @@ func TestConfigSetGetClaudeAutoResume(t *testing.T) {
 		t.Fatalf("expected claudeAutoResume=true in redactedConfigMap, got %v", rm["claudeAutoResume"])
 	}
 }
+
+func TestConfigSetGetClaudeOAuthTokenRedaction(t *testing.T) {
+	var cfg Config
+	if err := setConfigField(&cfg, "claude_oauth_token", "sk-ant-oat01-SecretToken1234567890"); err != nil {
+		t.Fatalf("set claude_oauth_token: %v", err)
+	}
+	if got, ok := getConfigField(cfg, "claude_oauth_token"); !ok || got != "***" {
+		t.Fatalf("expected redacted claude_oauth_token, got %q ok=%v", got, ok)
+	}
+	rm := redactedConfigMap(cfg)
+	if rm["claudeOAuthToken"] != "***" {
+		t.Fatalf("expected redacted claudeOAuthToken in redactedConfigMap, got %v", rm["claudeOAuthToken"])
+	}
+}

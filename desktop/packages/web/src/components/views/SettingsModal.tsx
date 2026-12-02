@@ -18,11 +18,14 @@ import {
   Search,
   Server,
   Sliders,
+  TerminalSquare,
   Trash2,
   X,
   XCircle,
 } from 'lucide-react';
 import type {
+  ClaudeAuthInfo,
+  ClaudeSetupTokenResponse,
   CustomModel,
   HostHealth,
   Project,
@@ -34,6 +37,12 @@ import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/ap
 import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
 import { buildAgyProviderUpsertPayload, buildProviderUpsertPayload } from '../../utils/codexModels.js';
+import {
+  extractClaudeTokenFromPaste,
+  formatClaudeAuthBadge,
+  formatClaudeAuthSubtitle,
+  looksLikeRedactedClaudeToken,
+} from '../../utils/claudeSetupToken.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
 
 const TABS = [
@@ -116,6 +125,9 @@ export const SettingsModal: React.FC = () => {
     removeHost,
     renameHost,
     selectSession,
+    upsertHostTerminal,
+    refreshHostTerminals,
+    openRightTab,
     pushToast,
   } = useApp();
 
@@ -158,6 +170,15 @@ export const SettingsModal: React.FC = () => {
   const [agyDefaultModelInput, setAgyDefaultModelInput] = useState('');
   const [agySaving, setAgySaving] = useState(false);
   const [agyRefreshing, setAgyRefreshing] = useState(false);
+
+  // Claude Code & `claude setup-token` OAuth state
+  const [claudeAuth, setClaudeAuth] = useState<ClaudeAuthInfo | null>(null);
+  const [claudeActiveTermId, setClaudeActiveTermId] = useState('');
+  const [claudeTokenInput, setClaudeTokenInput] = useState('');
+  const [claudeTokenExtractedHint, setClaudeTokenExtractedHint] = useState(false);
+  const [claudeSaving, setClaudeSaving] = useState(false);
+  const [claudeStarting, setClaudeStarting] = useState(false);
+  const [claudeRefreshing, setClaudeRefreshing] = useState(false);
   const [newCustomSlug, setNewCustomSlug] = useState('');
   const [newCustomName, setNewCustomName] = useState('');
 
@@ -189,6 +210,8 @@ export const SettingsModal: React.FC = () => {
       setSelectedHostId(initialHost);
       setRenamingHostId(null);
       setCodexApiKeyInput('');
+      setClaudeTokenInput('');
+      setClaudeTokenExtractedHint(false);
     } else {
       hydratedProvidersHostRef.current = '';
     }
@@ -211,6 +234,7 @@ export const SettingsModal: React.FC = () => {
   const codexCfg = useMemo(() => providerConfigs.find((c) => c.id === 'codex'), [providerConfigs]);
   const agyCatalog = hostId ? providerCatalogs[providerCatalogKey(hostId, 'agy')] : undefined;
   const agyCfg = useMemo(() => providerConfigs.find((c) => c.id === 'agy'), [providerConfigs]);
+  const claudeCfg = useMemo(() => providerConfigs.find((c) => c.id === 'claude'), [providerConfigs]);
 
   const prevSettingsHostRef = useRef(hostId);
   useEffect(() => {
@@ -220,6 +244,10 @@ export const SettingsModal: React.FC = () => {
       setProvidersFetching(false);
       setCodexApiKeyInput('');
       setAgyGeminiApiKeyInput('');
+      setClaudeTokenInput('');
+      setClaudeTokenExtractedHint(false);
+      setClaudeAuth(null);
+      setClaudeActiveTermId('');
       setProviderHealth({});
       setHealth(null);
     }
@@ -286,6 +314,21 @@ export const SettingsModal: React.FC = () => {
     [hostId, callHost],
   );
 
+  const loadClaudeAuthStatus = useCallback(
+    async (targetHostId?: string) => {
+      const hId = targetHostId ?? hostId;
+      if (!hId) return;
+      try {
+        const res = await callHost<ClaudeSetupTokenResponse>(hId, 'claude.setupToken', { action: 'status' });
+        setClaudeAuth(res?.auth ?? null);
+        setClaudeActiveTermId(res?.activeTermId ?? '');
+      } catch {
+        // older daemon without claude.setupToken RPC: keep null gracefully
+      }
+    },
+    [hostId, callHost],
+  );
+
   const checkHealthAll = useCallback(async () => {
     if (!hostId) return;
     try {
@@ -322,6 +365,7 @@ export const SettingsModal: React.FC = () => {
       void checkHealthAll();
       void loadProviderModels(hostId, 'codex', false);
       void loadProviderModels(hostId, 'agy', false);
+      void loadClaudeAuthStatus(hostId);
     }
     if (tab === 'health') {
       void loadHostHealth();
@@ -334,8 +378,26 @@ export const SettingsModal: React.FC = () => {
     refreshProviderConfigsOnly,
     checkHealthAll,
     loadProviderModels,
+    loadClaudeAuthStatus,
     loadHostHealth,
   ]);
+
+  // Live sync when `claude setup-token` auto-captures a token in the background
+  useEffect(() => {
+    if (!settingsModalOpen || !hostId) return;
+    const onSetupToken = (e: Event) => {
+      const detail = (e as CustomEvent<{ hostId?: string; event?: { status?: string; auth?: ClaudeAuthInfo } }>).detail;
+      if (!detail || detail.hostId !== hostId) return;
+      if (detail.event?.auth) setClaudeAuth(detail.event.auth);
+      if (detail.event?.status === 'saved' || detail.event?.status === 'exited') {
+        setClaudeActiveTermId('');
+        void refreshProviderConfigsOnly(hostId);
+        void checkHealthAll();
+      }
+    };
+    window.addEventListener('agentc:claude-setup-token', onSetupToken);
+    return () => window.removeEventListener('agentc:claude-setup-token', onSetupToken);
+  }, [settingsModalOpen, hostId, refreshProviderConfigsOnly, checkHealthAll]);
 
   // Keybinding chord capture listener
   useEffect(() => {
@@ -384,7 +446,7 @@ export const SettingsModal: React.FC = () => {
     general: 'notification notifications desktop tray working shelf group threads shortcut enter follow-up steer queue action required completed halted auto-allow antigravity read requests',
     appearance: 'theme light dark font size obsidian paper tokyo catppuccin solarized custom css chat width math katex',
     hosts: 'pair host remote daemon devices unpair cloudflare static quick tunnel url',
-    providers: 'providers acp claude codex antigravity agy gemini modelprovider openrouter api key custom model slug',
+    providers: 'providers acp claude setup-token oauth token claude_code_oauth_token codex antigravity agy gemini modelprovider openrouter api key custom model slug',
     chat: 'chat diffs wrap word split unified',
     keybindings: 'keyboard shortcuts keybindings hotkeys ctrl',
     projects: 'projects scripts worktree git init clone',
@@ -515,6 +577,141 @@ export const SettingsModal: React.FC = () => {
       pushToast({ text: 'Refreshed Antigravity model catalog', level: 'info' });
     } finally {
       setAgyRefreshing(false);
+    }
+  };
+
+  const claudeAgentProfile = (targetHost?.agents ?? []).find((a) => a.id === 'claude');
+  const claudeHealth = providerHealth.claude;
+  const claudeHasStoredToken = Boolean(
+    claudeAuth?.oauthTokenConfigured || claudeCfg?.env?.CLAUDE_CODE_OAUTH_TOKEN === '***',
+  );
+  const claudeBadge = formatClaudeAuthBadge(claudeAuth, claudeHasStoredToken);
+  const claudeSubtitle = formatClaudeAuthSubtitle(claudeAuth);
+
+  const handleRefreshClaudeAuth = async () => {
+    if (!hostId || claudeRefreshing) return;
+    setClaudeRefreshing(true);
+    try {
+      await Promise.all([
+        loadClaudeAuthStatus(hostId),
+        refreshProviderConfigsOnly(hostId),
+        checkHealthAll(),
+      ]);
+      pushToast({ text: 'Refreshed Claude Code auth status', level: 'info' });
+    } finally {
+      setClaudeRefreshing(false);
+    }
+  };
+
+  const handleStartClaudeSetupToken = async () => {
+    if (!hostId || claudeStarting) return;
+    setClaudeStarting(true);
+    try {
+      const res = await callHost<ClaudeSetupTokenResponse>(hostId, 'claude.setupToken', {
+        action: 'start',
+        cols: 120,
+        rows: 32,
+      });
+      if (res?.term?.id) {
+        setClaudeActiveTermId(res.term.id);
+        upsertHostTerminal(hostId, res.term);
+        void refreshHostTerminals(hostId);
+        openRightTab({
+          id: `term-${res.term.id}`,
+          kind: 'terminal',
+          title: res.term.name || 'claude setup-token',
+          termId: res.term.id,
+          hostId,
+        });
+        setSettingsModalOpen(false);
+      }
+      pushToast({
+        text:
+          res?.message ||
+          'Started `claude setup-token` — complete login in the terminal and agentc will save the token automatically',
+        level: 'info',
+      });
+    } catch (e) {
+      pushToast({ text: `Failed to launch claude setup-token: ${(e as Error).message}`, level: 'error' });
+    } finally {
+      setClaudeStarting(false);
+    }
+  };
+
+  const handleClaudeTokenPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const raw = e.clipboardData?.getData('text') ?? '';
+    if (!raw) return;
+    const extracted = extractClaudeTokenFromPaste(raw);
+    if (extracted && extracted !== raw.trim()) {
+      e.preventDefault();
+      setClaudeTokenInput(extracted);
+      setClaudeTokenExtractedHint(true);
+    } else {
+      setClaudeTokenExtractedHint(false);
+    }
+  };
+
+  const handleSaveClaudeSetupToken = async () => {
+    if (!hostId || claudeSaving) return;
+    const raw = claudeTokenInput.trim();
+    if (!raw) {
+      pushToast({ text: 'Paste a token from `claude setup-token` first', level: 'error' });
+      return;
+    }
+    if (looksLikeRedactedClaudeToken(raw)) {
+      pushToast({ text: 'Paste a new setup token rather than the redacted *** placeholder', level: 'error' });
+      return;
+    }
+    setClaudeSaving(true);
+    try {
+      const res = await callHost<ClaudeSetupTokenResponse>(hostId, 'claude.setupToken', {
+        action: 'save',
+        token: raw,
+      });
+      setClaudeTokenInput('');
+      setClaudeTokenExtractedHint(false);
+      if (res?.auth) setClaudeAuth(res.auth);
+      await Promise.all([
+        refreshHostInfo(hostId),
+        refreshProviderConfigsOnly(hostId),
+        checkHealthAll(),
+        loadClaudeAuthStatus(hostId),
+      ]);
+      pushToast({
+        text: res?.message || 'Claude OAuth setup token saved securely',
+        level: 'success',
+      });
+    } catch (e) {
+      pushToast({ text: `Save token failed: ${(e as Error).message}`, level: 'error' });
+    } finally {
+      setClaudeSaving(false);
+    }
+  };
+
+  const handleClearClaudeSetupToken = async () => {
+    if (!hostId || claudeSaving) return;
+    setClaudeSaving(true);
+    try {
+      const res = await callHost<ClaudeSetupTokenResponse>(hostId, 'claude.setupToken', {
+        action: 'clear',
+      });
+      setClaudeTokenInput('');
+      setClaudeTokenExtractedHint(false);
+      if (res?.auth) setClaudeAuth(res.auth);
+      await Promise.all([
+        refreshHostInfo(hostId),
+        refreshProviderConfigsOnly(hostId),
+        checkHealthAll(),
+        loadClaudeAuthStatus(hostId),
+      ]);
+      pushToast({
+        text: res?.message || 'Cleared stored Claude OAuth setup token',
+        level: 'success',
+      });
+    } catch (e) {
+      pushToast({ text: `Clear token failed: ${(e as Error).message}`, level: 'error' });
+    } finally {
+      setClaudeSaving(false);
     }
   };
 
@@ -1554,10 +1751,161 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Dedicated Claude Code & `claude setup-token` OAuth Card */}
+                <div
+                  data-testid="claude-provider-card"
+                  className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-base)] p-4 space-y-3.5"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1 min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {claudeAgentProfile?.available || claudeHealth?.available ? (
+                          <CheckCircle2 className="w-4 h-4 text-[var(--success)] shrink-0" />
+                        ) : (
+                          <XCircle className="w-4 h-4 text-[var(--warning)] shrink-0" />
+                        )}
+                        <span className="text-xs font-semibold text-[var(--text-primary)]">
+                          Claude Code &amp; Setup Token
+                        </span>
+                        <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--accent)]">
+                          CLAUDE · setup-token
+                        </span>
+                        {(claudeHealth?.version || claudeAgentProfile?.version) && (
+                          <span className="font-mono text-[10.5px] text-[var(--text-muted)]">
+                            {claudeHealth?.version || claudeAgentProfile?.version}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                        <span
+                          data-testid="claude-auth-mode-badge"
+                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium ${
+                            claudeBadge.tone === 'success'
+                              ? 'border-[var(--success)]/40 bg-[var(--success)]/10 text-[var(--success)]'
+                              : claudeBadge.tone === 'accent'
+                                ? 'border-[var(--accent)]/40 bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'border-[var(--warning)]/40 bg-[var(--warning)]/10 text-[var(--warning)]'
+                          }`}
+                        >
+                          <KeyRound className="w-3 h-3" />
+                          {claudeBadge.label}
+                        </span>
+                        {claudeHasStoredToken && (
+                          <span
+                            data-testid="claude-stored-token-pill"
+                            className="inline-flex items-center rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--text-secondary)] shrink-0 whitespace-nowrap"
+                          >
+                            Stored: ***
+                          </span>
+                        )}
+                      </div>
+                      {(claudeSubtitle || claudeHealth?.message || claudeAgentProfile?.reason) && (
+                        <div className="text-[10.5px] text-[var(--text-secondary)] break-words">
+                          {claudeSubtitle || claudeHealth?.message || claudeAgentProfile?.reason}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        data-testid="claude-refresh-auth-btn"
+                        disabled={claudeRefreshing || !hostId}
+                        onClick={() => void handleRefreshClaudeAuth()}
+                        className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] hover:bg-[var(--bg-hover)] cursor-pointer disabled:opacity-50 shrink-0 whitespace-nowrap"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${claudeRefreshing ? 'animate-spin' : ''}`} />
+                        Refresh
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="text-[11px] font-medium text-[var(--text-primary)]">
+                        Interactive 1-year login via <code className="font-mono text-[10.5px]">claude setup-token</code>
+                      </div>
+                      <div className="text-[10.5px] text-[var(--text-muted)]">
+                        Launches <code className="font-mono text-[10px]">claude setup-token</code> in a managed terminal and automatically captures &amp; stores{' '}
+                        <code className="font-mono text-[10px]">CLAUDE_CODE_OAUTH_TOKEN</code> for headless sessions, usage checks, and interactive Claude terminals.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="claude-run-setup-token-btn"
+                      disabled={claudeStarting || !hostId}
+                      onClick={() => void handleStartClaudeSetupToken()}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <TerminalSquare className="w-3.5 h-3.5" />
+                      {claudeStarting
+                        ? 'Launching…'
+                        : claudeActiveTermId
+                          ? 'Open setup-token terminal'
+                          : 'Run claude setup-token'}
+                    </button>
+                  </div>
+
+                  <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="text-[11px] font-medium text-[var(--text-secondary)]">
+                        Paste Long-Lived OAuth Token (<code className="font-mono text-[10px]">CLAUDE_CODE_OAUTH_TOKEN</code>)
+                      </label>
+                      {claudeTokenExtractedHint && (
+                        <span className="text-[10.5px] text-[var(--success)]">
+                          Extracted setup token from pasted output
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        type="password"
+                        data-testid="claude-oauth-token-input"
+                        value={claudeTokenInput}
+                        onPaste={handleClaudeTokenPaste}
+                        onChange={(e) => {
+                          setClaudeTokenInput(e.target.value);
+                          setClaudeTokenExtractedHint(false);
+                        }}
+                        placeholder={
+                          claudeHasStoredToken
+                            ? 'Stored (***) — paste sk-ant-oat01-... to replace'
+                            : 'Paste sk-ant-oat01-... or full `claude setup-token` output'
+                        }
+                        className="flex-1 min-w-0 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
+                      />
+                      <button
+                        type="button"
+                        data-testid="claude-save-token-btn"
+                        disabled={claudeSaving || !claudeTokenInput.trim() || !hostId}
+                        onClick={() => void handleSaveClaudeSetupToken()}
+                        className="rounded-lg bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                      >
+                        {claudeSaving ? 'Saving…' : 'Save Token'}
+                      </button>
+                      {claudeHasStoredToken && (
+                        <button
+                          type="button"
+                          data-testid="claude-clear-token-btn"
+                          disabled={claudeSaving || !hostId}
+                          onClick={() => void handleClearClaudeSetupToken()}
+                          className="rounded-lg border border-[var(--danger)]/40 bg-[var(--danger)]/10 px-2.5 py-1.5 text-xs font-medium text-[var(--danger)] hover:bg-[var(--danger)]/20 disabled:opacity-50 cursor-pointer shrink-0 whitespace-nowrap"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+                    <div className="text-[10.5px] text-[var(--text-muted)]">
+                      Stored with 0600 permissions in daemon provider config and redacted as <code className="font-mono text-[10px]">***</code> across all RPCs. Revoke anytime at{' '}
+                      <code className="font-mono text-[10px]">claude.ai/settings/claude-code</code>.
+                    </div>
+                  </div>
+                </div>
+
                 {/* Other Built-in & Registered Providers */}
                 <div className="space-y-2">
                   {(targetHost?.agents ?? [])
-                    .filter((ag) => ag.id !== 'codex' && ag.id !== 'agy')
+                    .filter((ag) => ag.id !== 'codex' && ag.id !== 'agy' && ag.id !== 'claude')
                     .map((ag) => {
                       const hl = providerHealth[ag.id];
                       const cfg = providerConfigs.find((c) => c.id === ag.id);
@@ -2004,7 +2352,7 @@ export const SettingsModal: React.FC = () => {
                   hosts.
                 </p>
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.4'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.5'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

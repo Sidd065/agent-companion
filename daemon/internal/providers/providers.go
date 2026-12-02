@@ -3,6 +3,7 @@
 package providers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,7 +105,7 @@ func IsSecretEnvKey(k string) bool {
 		return false
 	}
 	switch u {
-	case "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY", "CURSOR_API_KEY":
+	case "OPENROUTER_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "GEMINI_API_KEY", "GOOGLE_API_KEY", "XAI_API_KEY", "CURSOR_API_KEY":
 		return true
 	}
 	for _, suf := range []string{"_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_PRIVATE_KEY", "_ACCESS_KEY"} {
@@ -449,6 +450,8 @@ func CheckHealth(ctx context.Context, id, driver, command string, env []string) 
 
 	switch driver {
 	case "claude":
+		oauthTok := envGet(env, "CLAUDE_CODE_OAUTH_TOKEN")
+		hasOAuthTok := oauthTok != "" && oauthTok != RedactedSecret
 		actx, acancel := context.WithTimeout(ctx, 8*time.Second)
 		acmd := exec.CommandContext(actx, resolved, "auth", "status")
 		if len(env) > 0 {
@@ -456,12 +459,45 @@ func CheckHealth(ctx context.Context, id, driver, command string, env []string) 
 		}
 		aout, aerr := acmd.CombinedOutput()
 		acancel()
-		s := strings.ToLower(string(aout))
-		if aerr == nil && (strings.Contains(s, "logged") || strings.Contains(s, "authenticated") || strings.Contains(s, "true")) {
-			res.AuthStatus = "ok"
-		} else if strings.Contains(s, "not logged") || strings.Contains(s, "false") {
-			res.AuthStatus = "unauthenticated"
-			res.Message = "Run `claude auth login` on this host"
+		var st struct {
+			LoggedIn         bool   `json:"loggedIn"`
+			AuthMethod       string `json:"authMethod"`
+			Email            string `json:"email"`
+			PlanTier         string `json:"planTier"`
+			SubscriptionType string `json:"subscriptionType"`
+			LoginExpiresAt   string `json:"loginExpiresAt"`
+		}
+		if jerr := json.Unmarshal(bytes.TrimSpace(aout), &st); jerr == nil {
+			if st.LoggedIn {
+				res.AuthStatus = "ok"
+				switch {
+				case st.AuthMethod == "oauth_token" || hasOAuthTok:
+					res.Message = "OAuth setup token active (CLAUDE_CODE_OAUTH_TOKEN)"
+				case st.PlanTier != "" && st.Email != "":
+					res.Message = fmt.Sprintf("Signed in via %s (%s · %s)", st.AuthMethod, st.PlanTier, st.Email)
+				case st.AuthMethod != "":
+					res.Message = "Signed in via " + st.AuthMethod
+				default:
+					res.Message = "Signed in"
+				}
+			} else {
+				res.AuthStatus = "unauthenticated"
+				res.Message = "Not signed in — run `claude setup-token` or paste CLAUDE_CODE_OAUTH_TOKEN in Providers settings"
+			}
+		} else {
+			s := strings.ToLower(string(aout))
+			if aerr == nil && (strings.Contains(s, "logged in") || strings.Contains(s, "authenticated")) && !strings.Contains(s, "not logged") {
+				res.AuthStatus = "ok"
+				if hasOAuthTok {
+					res.Message = "OAuth setup token active (CLAUDE_CODE_OAUTH_TOKEN)"
+				}
+			} else if hasOAuthTok && aerr == nil {
+				res.AuthStatus = "ok"
+				res.Message = "OAuth setup token configured (CLAUDE_CODE_OAUTH_TOKEN)"
+			} else {
+				res.AuthStatus = "unauthenticated"
+				res.Message = "Not signed in — run `claude setup-token` or paste CLAUDE_CODE_OAUTH_TOKEN in Providers settings"
+			}
 		}
 	case "agy":
 		modelProv := agyproc.SettingsModelProvider(home)

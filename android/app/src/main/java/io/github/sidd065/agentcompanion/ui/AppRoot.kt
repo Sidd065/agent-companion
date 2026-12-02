@@ -244,6 +244,12 @@ fun AppRoot() {
     AppTheme(theme = settings.theme, dynamic = settings.dynamicColor, textScale = settings.textScale) {
         val nav = rememberNavController()
         val snack = remember { SnackbarHostState() }
+        val liveConns by g.connections.collectAsState()
+        liveConns.forEach { c ->
+            LaunchedEffect(c.config.id) {
+                c.claudeSetupTokenNotices.collect { msg -> snack.showSnackbar(msg) }
+            }
+        }
         val external = LocalUriHandler.current
         val uriHandler = remember(nav) {
             object : UriHandler {

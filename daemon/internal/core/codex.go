@@ -308,6 +308,9 @@ func (m *Manager) ProviderHealthEnv(id string) []string {
 	if id == "agy" {
 		return m.AgyProcessEnv()
 	}
+	if id == "claude" {
+		return m.claudeEnv()
+	}
 	env := m.agyEnv()
 	if m.Providers != nil {
 		if pc, ok := m.Providers.Get(id); ok {

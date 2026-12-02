@@ -63,6 +63,39 @@ export type HostConnectionState =
   | 'unpaired'
   | 'error';
 
+export interface ClaudeAuthInfo {
+  loggedIn: boolean;
+  authMethod?: string;
+  apiProvider?: string;
+  email?: string;
+  orgName?: string;
+  subscriptionType?: string;
+  planTier?: string;
+  loginExpiresAt?: string;
+  oauthTokenConfigured: boolean;
+  oauthTokenSource?: string;
+  error?: string;
+}
+
+export interface ClaudeSetupTokenEvent {
+  status: 'saved' | 'error' | 'exited' | 'running';
+  termId?: string;
+  configured?: boolean;
+  auth?: ClaudeAuthInfo;
+  message?: string;
+}
+
+export interface ClaudeSetupTokenResponse {
+  ok?: boolean;
+  configured?: boolean;
+  auth?: ClaudeAuthInfo;
+  term?: TerminalInfo;
+  reused?: boolean;
+  status?: string;
+  activeTermId?: string;
+  message?: string;
+}
+
 export interface ServerEventMap {
   'session.changed': SessionSummary;
   'session.removed': { id: string };
@@ -83,6 +116,7 @@ export interface ServerEventMap {
   'host.url': { url: string };
   'notify': Notification;
   'claude.rateLimit': { rateLimit: unknown; at: number };
+  'claude.setupToken': ClaudeSetupTokenEvent;
 }
 
 export interface RpcRequestEnvelope {
