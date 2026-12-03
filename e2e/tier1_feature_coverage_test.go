@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -2427,7 +2428,7 @@ func TestTier1_F9_05_FakeACPCustomProviderAndBuiltinsNonRegression(t *testing.T)
 // ============================================================================
 
 func TestTier1_F10_01_RootGitignoreCoversSecretsResearchAndBuildDirs(t *testing.T) {
-	gitignorePath := filepath.Join(repoRootOnDevBox, ".gitignore")
+	gitignorePath := filepath.Join(repoRoot, ".gitignore")
 	b, err := os.ReadFile(gitignorePath)
 	if err != nil {
 		t.Fatalf("read %s: %v", gitignorePath, err)
@@ -2441,7 +2442,15 @@ func TestTier1_F10_01_RootGitignoreCoversSecretsResearchAndBuildDirs(t *testing.
 }
 
 func TestTier1_F10_02_HarnessEvaluationDocExistsAndIsUntracked(t *testing.T) {
-	docPath := filepath.Join(repoRootOnDevBox, ".research", "harness-evaluation.md")
+	docPath := filepath.Join(repoRoot, ".research", "harness-evaluation.md")
+	if !developerCopy() {
+		// The notes are never in git, so a fresh checkout does not have them. That they stay out of git is
+		// what can still be checked.
+		if err := exec.Command("git", "-C", repoRoot, "ls-files", "--error-unmatch", ".research/harness-evaluation.md").Run(); err == nil {
+			t.Fatalf(".research/harness-evaluation.md MUST remain untracked, but is in git index")
+		}
+		t.Skip("not a developer's working copy: the notes in .research/ are not here to be read")
+	}
 	b, err := os.ReadFile(docPath)
 	if err != nil {
 		t.Fatalf("expected untracked evaluation doc at %s: %v", docPath, err)
@@ -2456,20 +2465,23 @@ func TestTier1_F10_02_HarnessEvaluationDocExistsAndIsUntracked(t *testing.T) {
 		}
 	}
 
-	cmd := exec.Command("git", "-C", repoRootOnDevBox, "ls-files", "--error-unmatch", ".research/harness-evaluation.md")
+	cmd := exec.Command("git", "-C", repoRoot, "ls-files", "--error-unmatch", ".research/harness-evaluation.md")
 	if err := cmd.Run(); err == nil {
 		t.Fatalf(".research/harness-evaluation.md MUST remain untracked, but is in git index")
 	}
 }
 
 func TestTier1_F10_03_OpenRouterKeyFileExistsNonEmptyAndGitIgnored(t *testing.T) {
+	cmd := exec.Command("git", "-C", repoRoot, "check-ignore", "-q", ".open_router_api_key")
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git check-ignore .open_router_api_key failed (must be ignored by .gitignore): %v", err)
+	}
+	if !developerCopy() {
+		t.Skip("not a developer's working copy: there is no key file here, only the rule that keeps one out of git")
+	}
 	st, err := os.Stat(liveOpenRouterKeyPath)
 	if err != nil || st.Size() == 0 {
 		t.Fatalf(".open_router_api_key missing or empty: %v", err)
-	}
-	cmd := exec.Command("git", "-C", repoRootOnDevBox, "check-ignore", "-q", ".open_router_api_key")
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("git check-ignore .open_router_api_key failed (must be ignored by .gitignore): %v", err)
 	}
 }
 
@@ -2492,9 +2504,27 @@ func TestTier1_F10_04_CLIVersionHelpAndStatusSmoke(t *testing.T) {
 
 func TestTier1_F10_05_ProtectedDevBoxServicesActiveAndUntouched(t *testing.T) {
 	assertProtectedCloudflaredUntouched(t)
-	beforeSnap, err := snapshotProtectedCloudflared(defaultProcRoot)
-	if err != nil || len(beforeSnap) == 0 {
-		t.Fatalf("before-test cloudflared snapshot failed (len=%d): %v", len(beforeSnap), err)
+	var beforeSnap []cloudflaredProcSnapshot
+	if !noCloudflaredToProtect {
+		var err error
+		beforeSnap, err = snapshotProtectedCloudflared(defaultProcRoot)
+		if err != nil || len(beforeSnap) == 0 {
+			t.Fatalf("before-test cloudflared snapshot failed (len=%d): %v", len(beforeSnap), err)
+		}
+	}
+	// On macOS the same two facts come from ps. This process is not a cloudflared, and the answer has to say
+	// so by name: that is ps having been asked and understood.
+	if started, comm, err := parsePsStart("Thu Dec  3 15:23:27 2026 /opt/homebrew/bin/cloudflared\n"); err != nil || started != "Thu Dec 3 15:23:27 2026" || comm != "cloudflared" {
+		t.Fatalf("parsePsStart = %q, %q, %v", started, comm, err)
+	}
+	if _, _, err := parsePsStart("  \n"); err == nil {
+		t.Fatalf("expected parsePsStart of an empty answer to fail")
+	}
+	if runtime.GOOS == "darwin" {
+		_, err := readCloudflaredProcInfo(defaultProcRoot, os.Getpid(), true)
+		if err == nil || !strings.Contains(err.Error(), "expected pid") || !strings.Contains(err.Error(), ".test") {
+			t.Fatalf("expected ps to name this test binary as not being cloudflared, got: %v", err)
+		}
 	}
 	t.Cleanup(func() {
 		assertProtectedCloudflaredUntouched(t)
@@ -2562,11 +2592,16 @@ func TestTier1_F10_05_ProtectedDevBoxServicesActiveAndUntouched(t *testing.T) {
 	})
 	td.Stop()
 
-	if err := verifyProtectedCloudflaredSnapshot(defaultProcRoot, beforeSnap, true); err != nil {
-		t.Fatalf("after-test cloudflared snapshot verification failed: %v", err)
+	if !noCloudflaredToProtect {
+		if err := verifyProtectedCloudflaredSnapshot(defaultProcRoot, beforeSnap, true); err != nil {
+			t.Fatalf("after-test cloudflared snapshot verification failed: %v", err)
+		}
 	}
 	assertProtectedCloudflaredUntouched(t)
 
+	if !hostRunsAgentcService() {
+		return // no real agentc service on this machine that the tests could have stopped
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "systemctl", "--user", "is-active", "agentc.service")

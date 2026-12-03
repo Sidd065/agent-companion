@@ -20,6 +20,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"agentc/internal/procinfo"
 )
 
 // Manager supervises one Cloudflare tunnel (static named tunnel or free quick tunnel).
@@ -354,7 +356,7 @@ func (m *Manager) adopt() (int, string, string, string, string) {
 // tunnel or our token-file named tunnel), so we NEVER touch unrelated system
 // cloudflared processes on the machine.
 func (m *Manager) ours(pid int, recordedTokenFile string) bool {
-	args, err := procArgs(pid)
+	args, err := procinfo.Args(pid)
 	if err != nil {
 		return false
 	}
@@ -538,11 +540,6 @@ func alive(pid int) bool {
 	if err := syscall.Kill(pid, 0); err != nil {
 		return false
 	}
-	// A zombie still "exists"; check its state.
-	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return true
-	}
-	f := strings.Fields(string(b))
-	return len(f) < 3 || f[2] != "Z"
+	// A process that has exited still "exists" until it is collected.
+	return !procinfo.Zombie(pid)
 }

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"agentc/internal/acp"
+	"agentc/internal/procinfo"
 )
 
 const MinCodexVersion = "0.172.0"
@@ -425,20 +426,7 @@ func (p *AppServerProc) RSSKiB() int64 {
 	if pid <= 0 {
 		return 0
 	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "VmRSS:") {
-			f := strings.Fields(line)
-			if len(f) >= 2 {
-				v, _ := strconv.ParseInt(f[1], 10, 64)
-				return v
-			}
-		}
-	}
-	return 0
+	return procinfo.RSSKiB(pid)
 }
 
 func (p *AppServerProc) Close(grace time.Duration) {

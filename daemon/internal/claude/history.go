@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentc/internal/procinfo"
 )
 
 // ConfigDir is Claude Code's state directory (~/.claude or $CLAUDE_CONFIG_DIR).
@@ -839,8 +841,9 @@ func LiveSessions(configDir string) map[string]LiveSession {
 		if json.Unmarshal(b, &ls) != nil || ls.Pid <= 0 || ls.SessionID == "" {
 			continue
 		}
-		cmd, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", ls.Pid))
-		if err != nil || !bytes.Contains(cmd, []byte("claude")) {
+		// The process id in the file may belong to something else by now.
+		args, err := procinfo.Args(ls.Pid)
+		if err != nil || !strings.Contains(strings.Join(args, " "), "claude") {
 			continue
 		}
 		out[ls.SessionID] = ls

@@ -9,13 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"agentc/internal/acp"
+	"agentc/internal/procinfo"
 )
 
 // Options configure a generic ACP agent subprocess.
@@ -230,24 +230,11 @@ func (p *Proc) signal(sig syscall.Signal) {
 	_ = p.cmd.Process.Signal(sig)
 }
 
-// RSSKiB returns the resident set size in KiB from /proc.
+// RSSKiB returns the resident set size in KiB.
 func (p *Proc) RSSKiB() int64 {
 	pid := p.Pid()
 	if pid <= 0 {
 		return 0
 	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "VmRSS:") {
-			f := strings.Fields(line)
-			if len(f) >= 2 {
-				n, _ := strconv.ParseInt(f[1], 10, 64)
-				return n
-			}
-		}
-	}
-	return 0
+	return procinfo.RSSKiB(pid)
 }

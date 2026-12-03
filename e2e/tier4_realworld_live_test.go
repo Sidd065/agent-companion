@@ -639,7 +639,7 @@ func TestTier4_05_MultiHarnessCoexistence_LiveCodex_FakeACP_CodexTerminal_AndSaf
 	}
 
 	// Final operational & git hygiene audit
-	if err := exec.Command("git", "-C", repoRootOnDevBox, "check-ignore", "-q", ".open_router_api_key").Run(); err != nil {
+	if err := exec.Command("git", "-C", repoRoot, "check-ignore", "-q", ".open_router_api_key").Run(); err != nil {
 		t.Fatalf(".open_router_api_key not git-ignored: %v", err)
 	}
 	assertProtectedCloudflaredUntouched(t)

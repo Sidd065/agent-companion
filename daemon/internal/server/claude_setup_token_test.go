@@ -12,7 +12,9 @@ import (
 )
 
 func TestClaudeSetupTokenAutoCaptureInTmux(t *testing.T) {
-	dir := t.TempDir()
+	// Not t.TempDir(): the tmux socket below has to fit in a Unix socket address (104 bytes on macOS), and
+	// there the temporary directory with this test's name in it is already longer than that.
+	dir := nonTmpServerTestDir(t, "tok")
 	fakeClaude := filepath.Join(dir, "fake-claude")
 	expectedTok := "sk-ant-oat01-CapturedLiveFromTmux1234567890_ABCDEFGH"
 	script := `#!/bin/sh

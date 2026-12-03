@@ -14,6 +14,7 @@ import (
 
 	"github.com/flynn/noise"
 
+	"agentc/internal/procinfo"
 	"agentc/internal/secure"
 )
 
@@ -788,8 +789,7 @@ func (t *tester) scFlags() {
 	pid, _ := t.sums[id]["pid"].(float64)
 	t.check(pid > 0, "session has a live agy process (pid %v)", pid)
 	if pid > 0 {
-		b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", int(pid)))
-		args := strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+		args, err := procinfo.Args(int(pid))
 		has := func(a string) bool {
 			for _, x := range args {
 				if x == a {

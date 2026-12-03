@@ -1178,7 +1178,7 @@ func TestCodexRealAppServerPreTurn1SetModelUnlistedSlug(t *testing.T) {
 	if _, err := os.Stat(codexBin); err != nil {
 		lp, lerr := exec.LookPath("codex")
 		if lerr != nil {
-			t.Fatalf("codex binary required for real app-server test: %v", lerr)
+			t.Skip("skipping real codex app-server test: codex binary not installed")
 		}
 		codexBin = lp
 	}

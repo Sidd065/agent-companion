@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+# Where systemd keeps the user's runtime files. It is not set in every shell (over ssh, for one), and macOS has
+# no such directory at all.
+if [[ -z "${XDG_RUNTIME_DIR:-}" && -d "/run/user/$(id -u)" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+fi
 export PATH="$HOME/.local/bin:$HOME/.local/go/bin:$PATH"
 if ! command -v go >/dev/null 2>&1; then
   echo "error: go is not on PATH (add your Go bin directory to PATH and run this again)" >&2
@@ -82,9 +86,11 @@ export TMPDIR="$E2E_ROOT/tmp"
 
 cd "$SCRIPT_DIR"
 
-RACE_FLAGS=()
+# A plain string, not an array: the bash that macOS ships (3.2) takes an empty array under `set -u` for a
+# variable that was never set.
+RACE_FLAG=""
 if [[ "${AGENTC_E2E_RACE:-0}" == "1" ]]; then
-  RACE_FLAGS=(-race)
+  RACE_FLAG="-race"
 fi
 
 run_tier() {
@@ -97,9 +103,9 @@ run_tier() {
   fi
   echo "=== Running E2E Tier ${t} (timeout ${timeout_dur}) ==="
   if [[ "$t" == "4" ]]; then
-    OPENROUTER_ITEST=1 go test "${RACE_FLAGS[@]}" -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
+    OPENROUTER_ITEST=1 go test $RACE_FLAG -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
   else
-    go test "${RACE_FLAGS[@]}" -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
+    go test $RACE_FLAG -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
   fi
 }
 

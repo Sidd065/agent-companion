@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"agentc/internal/acpproc"
 	"agentc/internal/checkpoints"
 	"agentc/internal/gitops"
+	"agentc/internal/procinfo"
 	"agentc/internal/providers"
 	"agentc/internal/scheduler"
 	"agentc/internal/usage"
@@ -765,53 +765,20 @@ func parseSkillFrontmatter(content, fallback string) (name, desc string) {
 	return name, desc
 }
 
-// ---- Zero-spawn Linux Host Health & Process Observability ----
+// ---- Host Health & Process Observability ----
 
-// HostHealth reads /proc/meminfo, /proc/pressure/memory, /proc/loadavg and live agent RSS.
+// HostHealth reports the machine's memory and load, and the memory each live
+// agent holds (see procinfo for where Linux and macOS get these from).
 func (m *Manager) HostHealth() HostHealth {
 	h := HostHealth{Processes: []ManagedProcess{}, CheckedAt: now()}
 
-	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			f := strings.Fields(line)
-			if len(f) < 2 {
-				continue
-			}
-			v, _ := strconv.ParseInt(f[1], 10, 64)
-			switch f[0] {
-			case "MemTotal:":
-				h.MemTotalKiB = v
-			case "MemAvailable:":
-				h.MemAvailableKiB = v
-			}
-		}
-		if h.MemTotalKiB > 0 {
-			h.MemUsedPct = float64(h.MemTotalKiB-h.MemAvailableKiB) * 100.0 / float64(h.MemTotalKiB)
-		}
+	host := procinfo.ReadHost()
+	h.MemTotalKiB, h.MemAvailableKiB = host.MemTotalKiB, host.MemAvailableKiB
+	if h.MemTotalKiB > 0 {
+		h.MemUsedPct = float64(h.MemTotalKiB-h.MemAvailableKiB) * 100.0 / float64(h.MemTotalKiB)
 	}
-
-	if b, err := os.ReadFile("/proc/pressure/memory"); err == nil {
-		for _, line := range strings.Split(string(b), "\n") {
-			for _, tok := range strings.Fields(line) {
-				if strings.HasPrefix(tok, "avg10=") {
-					v, _ := strconv.ParseFloat(strings.TrimPrefix(tok, "avg10="), 64)
-					if strings.HasPrefix(line, "some ") {
-						h.PSISomeAvg10 = v
-					} else if strings.HasPrefix(line, "full ") {
-						h.PSIFullAvg10 = v
-					}
-				}
-			}
-		}
-	}
-
-	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
-		f := strings.Fields(string(b))
-		if len(f) >= 2 {
-			h.LoadAvg1, _ = strconv.ParseFloat(f[0], 64)
-			h.LoadAvg5, _ = strconv.ParseFloat(f[1], 64)
-		}
-	}
+	h.PSISomeAvg10, h.PSIFullAvg10 = host.PSISomeAvg10, host.PSIFullAvg10
+	h.LoadAvg1, h.LoadAvg5 = host.LoadAvg1, host.LoadAvg5
 
 	for _, s := range m.all() {
 		s.mu.Lock()

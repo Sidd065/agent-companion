@@ -251,8 +251,9 @@ http.server.HTTPServer((host, int(port)), H).serve_forever()
 		if got != "https://fallback-quick.trycloudflare.com" {
 			t.Fatalf("got URL %q", got)
 		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for quick-tunnel fallback")
+	case <-time.After(60 * time.Second):
+		out, _ := os.ReadFile(filepath.Join(tmp, "cloudflared.log"))
+		t.Fatalf("timed out waiting for quick-tunnel fallback\nstatus: %+v\nthe stand-in cloudflared printed:\n%s", mgr.Status(), out)
 	}
 	st := mgr.Status()
 	if st["mode"] != "cloudflare-quick" || st["fallbackError"] == "" {

@@ -2037,7 +2037,7 @@ func TestTier2_F10_01_GitCheckIgnoreBlocksAllForbiddenArtifactPaths(t *testing.T
 		"release/agentc-linux-amd64",
 	}
 	for _, p := range forbiddenPaths {
-		cmd := exec.Command("git", "-C", repoRootOnDevBox, "check-ignore", "-q", p)
+		cmd := exec.Command("git", "-C", repoRoot, "check-ignore", "-q", p)
 		if err := cmd.Run(); err != nil {
 			t.Fatalf("git check-ignore failed for %q (must be ignored by .gitignore): %v", p, err)
 		}
@@ -2047,7 +2047,7 @@ func TestTier2_F10_01_GitCheckIgnoreBlocksAllForbiddenArtifactPaths(t *testing.T
 func TestTier2_F10_02_ZeroSecretPatternsInTrackedRepoAndRecentGitLog(t *testing.T) {
 	realKey := readLiveOpenRouterKeyForRedactionCheckOnly(t)
 
-	lsOut, err := exec.Command("git", "-C", repoRootOnDevBox, "ls-files").Output()
+	lsOut, err := exec.Command("git", "-C", repoRoot, "ls-files").Output()
 	if err != nil {
 		t.Fatalf("git ls-files: %v", err)
 	}
@@ -2056,12 +2056,12 @@ func TestTier2_F10_02_ZeroSecretPatternsInTrackedRepoAndRecentGitLog(t *testing.
 	}
 
 	// Scan tracked files outside e2e/ for actual key bytes or real sk-or-v1-[0-9a-f]{32,}
-	grepCmd := exec.Command("git", "-C", repoRootOnDevBox, "grep", "-I", "-E", "sk-or-v1-[0-9a-f]{32,}")
+	grepCmd := exec.Command("git", "-C", repoRoot, "grep", "-I", "-E", "sk-or-v1-[0-9a-f]{32,}")
 	if out, err := grepCmd.Output(); err == nil && len(bytes.TrimSpace(out)) > 0 {
 		t.Fatalf("SECURITY VIOLATION: found real-looking OpenRouter key pattern in tracked files")
 	}
 
-	logOut, err := exec.Command("git", "-C", repoRootOnDevBox, "log", "-n", "5", "-p").Output()
+	logOut, err := exec.Command("git", "-C", repoRoot, "log", "-n", "5", "-p").Output()
 	if err != nil {
 		t.Fatalf("git log: %v", err)
 	}
@@ -2070,7 +2070,7 @@ func TestTier2_F10_02_ZeroSecretPatternsInTrackedRepoAndRecentGitLog(t *testing.
 
 func TestTier2_F10_03_ResearchDocContainsZeroKeyFragments(t *testing.T) {
 	realKey := readLiveOpenRouterKeyForRedactionCheckOnly(t)
-	docPath := filepath.Join(repoRootOnDevBox, ".research", "harness-evaluation.md")
+	docPath := filepath.Join(repoRoot, ".research", "harness-evaluation.md")
 	b, err := os.ReadFile(docPath)
 	if err != nil {
 		t.Fatalf("read %s: %v", docPath, err)

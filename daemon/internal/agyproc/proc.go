@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"agentc/internal/acp"
+	"agentc/internal/procinfo"
 )
 
 // Options configure a new agy acp process.
@@ -276,20 +277,7 @@ func (p *Proc) signal(sig syscall.Signal) {
 
 // RSSKiB returns the resident set size of the agy process (0 if unknown).
 func (p *Proc) RSSKiB() int64 {
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", p.Pid()))
-	if err != nil {
-		return 0
-	}
-	for _, line := range strings.Split(string(b), "\n") {
-		if strings.HasPrefix(line, "VmRSS:") {
-			f := strings.Fields(line)
-			if len(f) >= 2 {
-				n, _ := strconv.ParseInt(f[1], 10, 64)
-				return n
-			}
-		}
-	}
-	return 0
+	return procinfo.RSSKiB(p.Pid())
 }
 
 const forceFileTokenStorageEnv = "AGY_CLI_FORCE_FILE_TOKEN_STORAGE"

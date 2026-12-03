@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,12 +23,49 @@ import (
 )
 
 const (
-	repoRootOnDevBox        = "/home/siddharth/agy-comp-app"
-	liveOpenRouterKeyPath   = "/home/siddharth/agy-comp-app/.open_router_api_key"
 	hermeticSharedSecret    = "sk-or-v1-e2e-shared-secret-9988776655"
 	defaultProcRoot         = "/proc"
 	expectedCloudflaredComm = "cloudflared"
 )
+
+// repoRoot is the working copy these tests belong to, and liveOpenRouterKeyPath the developer's own OpenRouter
+// key in it (never in git; only the paid tier 4 uses it). They were the paths of one machine, which no other
+// computer has.
+var (
+	repoRoot              = findRepoRoot()
+	liveOpenRouterKeyPath = filepath.Join(repoRoot, ".open_router_api_key")
+)
+
+// findRepoRoot goes up from the directory the tests run in (e2e/) to the one that holds the daemon.
+func findRepoRoot() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return ".."
+	}
+	for d := dir; ; d = filepath.Dir(d) {
+		if st, err := os.Stat(filepath.Join(d, "daemon", "go.mod")); err == nil && !st.IsDir() {
+			return d
+		}
+		if filepath.Dir(d) == d {
+			return filepath.Dir(dir)
+		}
+	}
+}
+
+// developerCopy reports whether this is a working copy somebody develops in, with their OpenRouter key and their
+// notes beside the code. A fresh checkout on a build machine has neither, and so nothing to keep out of git or
+// out of the logs.
+func developerCopy() bool {
+	st, err := os.Stat(liveOpenRouterKeyPath)
+	return err == nil && st.Size() > 0
+}
+
+// hostRunsAgentcService reports whether this machine runs a real agentc as a systemd user service: the tests
+// must leave it running. A machine without one has nothing to leave alone.
+func hostRunsAgentcService() bool {
+	_, err := os.Stat(filepath.Join(realHostHome, ".config", "systemd", "user", "agentc.service"))
+	return err == nil
+}
 
 var (
 	realHostHome  string
@@ -49,12 +87,14 @@ var (
 
 	protectedCloudflaredSnap []cloudflaredProcSnapshot
 	protectedCloudflaredErr  error
+	// No cloudflared runs on this machine, so there is none the tests could disturb.
+	noCloudflaredToProtect bool
 )
 
 func TestMain(m *testing.M) {
 	realHostHome = os.Getenv("HOME")
 	if realHostHome == "" {
-		realHostHome = "/home/siddharth"
+		realHostHome, _ = os.UserHomeDir()
 	}
 
 	suiteRoot = os.Getenv("AGENTC_E2E_ROOT")
@@ -74,6 +114,9 @@ func TestMain(m *testing.M) {
 	fakecodexBin = filepath.Join(suiteBinDir, "fakecodex")
 
 	protectedCloudflaredSnap, protectedCloudflaredErr = snapshotProtectedCloudflared(defaultProcRoot)
+	if protectedCloudflaredErr != nil && !anyCloudflaredRunning() {
+		noCloudflaredToProtect, protectedCloudflaredErr = true, nil
+	}
 
 	var mockErr error
 	suiteMockOR, mockErr = NewMockOpenRouterServer(filepath.Join(suiteRoot, "mock-ca.pem"))
@@ -91,7 +134,9 @@ func TestMain(m *testing.M) {
 		suiteMockOR.Close()
 	}
 	killAllTmuxUnder(suiteRoot)
-	if protectedCloudflaredErr != nil {
+	if noCloudflaredToProtect {
+		// Nothing was there to disturb.
+	} else if protectedCloudflaredErr != nil {
 		fmt.Fprintf(os.Stderr, "FATAL: pre-suite protected cloudflared snapshot failed: %v\n", protectedCloudflaredErr)
 		code = 1
 	} else if err := verifyProtectedCloudflaredSnapshot(defaultProcRoot, protectedCloudflaredSnap, true); err != nil {
@@ -106,8 +151,8 @@ func TestMain(m *testing.M) {
 }
 
 func buildSuiteBinaries() error {
-	daemonDir := filepath.Join(repoRootOnDevBox, "daemon")
-	e2eDir := filepath.Join(repoRootOnDevBox, "e2e")
+	daemonDir := filepath.Join(repoRoot, "daemon")
+	e2eDir := filepath.Join(repoRoot, "e2e")
 	raceFlag := os.Getenv("AGENTC_E2E_RACE") == "1"
 
 	buildArgs := func(outBin, pkg string) []string {
@@ -299,6 +344,7 @@ func (td *TestDaemon) buildEnv(opts DaemonOpts) []string {
 		filepath.Join(realHostHome, ".local", "bin"),
 		filepath.Join(realHostHome, ".local", "go", "bin"),
 		"/usr/local/bin",
+		"/opt/homebrew/bin", // where Homebrew puts tmux and git on a Mac with Apple silicon
 		"/usr/bin",
 		"/bin",
 	)
@@ -687,6 +733,9 @@ func assertZeroSecretSubstring(t *testing.T, secret string, surfaceName string, 
 
 func readLiveOpenRouterKeyForRedactionCheckOnly(t *testing.T) string {
 	t.Helper()
+	if !developerCopy() {
+		t.Skipf("no OpenRouter key in this working copy (%s): there is no real key that could have leaked", liveOpenRouterKeyPath)
+	}
 	st, err := os.Stat(liveOpenRouterKeyPath)
 	if err != nil || st.Size() == 0 {
 		t.Fatalf("required OpenRouter API key file %s missing or empty: %v", liveOpenRouterKeyPath, err)
@@ -795,6 +844,48 @@ func parsePgrepPIDs(raw string) ([]int, error) {
 	return pids, nil
 }
 
+// anyCloudflaredRunning reports whether a cloudflared runs on this machine at all. pgrep ends with status 1,
+// and prints nothing, when no process has that name.
+func anyCloudflaredRunning() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "pgrep", "-x", expectedCloudflaredComm).Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
+		return false
+	}
+	return true
+}
+
+// parsePsStart reads `ps -o lstart=,comm=`: when the process started ("Thu Dec  3 15:23:27 2026", five words)
+// and then the program it runs, with its directory.
+func parsePsStart(out string) (started, comm string, err error) {
+	f := strings.Fields(out)
+	if len(f) < 6 {
+		return "", "", fmt.Errorf("unexpected ps output %q", strings.TrimSpace(out))
+	}
+	return strings.Join(f[:5], " "), filepath.Base(strings.Join(f[5:], " ")), nil
+}
+
+// readCloudflaredProcInfoPS is readCloudflaredProcInfo for macOS, which has no /proc: the same two facts (what
+// runs under this process id, and since when) come from ps.
+func readCloudflaredProcInfoPS(pid int) (cloudflaredProcSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ps", "-p", strconv.Itoa(pid), "-o", "lstart=,comm=").Output()
+	if err != nil {
+		return cloudflaredProcSnapshot{}, fmt.Errorf("ps -p %d: %w", pid, err)
+	}
+	started, comm, err := parsePsStart(string(out))
+	if err != nil {
+		return cloudflaredProcSnapshot{}, fmt.Errorf("pid %d: %w", pid, err)
+	}
+	if comm != expectedCloudflaredComm {
+		return cloudflaredProcSnapshot{}, fmt.Errorf("expected pid %d comm %q, got %q", pid, expectedCloudflaredComm, comm)
+	}
+	return cloudflaredProcSnapshot{PID: pid, Comm: comm, StartTimeTicks: started}, nil
+}
+
 func discoverCloudflaredPIDs(ctx context.Context) ([]int, error) {
 	cmd := exec.CommandContext(ctx, "pgrep", "-x", expectedCloudflaredComm)
 	var stdout, stderr bytes.Buffer
@@ -831,6 +922,9 @@ func readCloudflaredProcInfo(procRoot string, pid int, checkLive bool) (cloudfla
 		if err := syscall.Kill(pid, 0); err != nil && !errors.Is(err, syscall.EPERM) {
 			return cloudflaredProcSnapshot{}, fmt.Errorf("protected cloudflared pid %d is not running: %w", pid, err)
 		}
+	}
+	if procRoot == defaultProcRoot && runtime.GOOS == "darwin" {
+		return readCloudflaredProcInfoPS(pid)
 	}
 	pidDir := filepath.Join(procRoot, strconv.Itoa(pid))
 	commBytes, err := os.ReadFile(filepath.Join(pidDir, "comm"))
@@ -918,6 +1012,9 @@ func verifyProtectedCloudflaredSnapshot(procRoot string, baseline []cloudflaredP
 
 func assertProtectedCloudflaredUntouched(t *testing.T) {
 	t.Helper()
+	if noCloudflaredToProtect {
+		return
+	}
 	if protectedCloudflaredErr != nil {
 		t.Fatalf("protected cloudflared baseline snapshot failed: %v", protectedCloudflaredErr)
 	}
