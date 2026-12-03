@@ -17,8 +17,13 @@ concurrency:
 
 jobs:
   daemon:
-    name: daemon (macOS, arm64)
-    runs-on: macos-latest
+    name: daemon (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Intel and Apple silicon. Either kind of runner can be short of machines for a while.
+        os: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -44,8 +49,12 @@ jobs:
         run: ./run.sh --all
 
   desktop:
-    name: laptop app (macOS, arm64)
-    runs-on: macos-latest
+    name: laptop app (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +102,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
-          name: agent-companion-macos-arm64
+          name: agent-companion-${{ matrix.os }}
           path: desktop/release/*.dmg
           if-no-files-found: warn
           retention-days: 14
@@ -101,7 +110,7 @@ jobs:
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7
         with:
-          name: laptop-test-results
+          name: laptop-test-results-${{ matrix.os }}
           path: desktop/test-results
           if-no-files-found: ignore
           retention-days: 7
