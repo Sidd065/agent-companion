@@ -14,7 +14,8 @@
     "build": "npm run build:web && npm run build:main",
     "dev": "npm --workspace=@agentc/web run dev",
     "test:e2e": "playwright test",
-    "package:linux": "npm run build && node packaging/build-linux.mjs"
+    "package:linux": "npm run build && node packaging/build-linux.mjs",
+    "package:mac": "npm run build && node packaging/build-mac.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.52.0",
