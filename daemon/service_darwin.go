@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
+	"syscall"
 )
 
 // The daemon as a launchd agent (see launchd.go).
@@ -77,6 +77,53 @@ func serviceStartHint() string {
 	}
 }
 
+// reloadScript takes the service out of launchd (waiting until it is really
+// gone: putting it back too early fails) and puts it in again from its file.
+// launchd has no single step for "start again with the new description", the
+// way `systemctl restart` is one.
+const reloadScript = `
+target="$1"; domain="$2"; plist="$3"; other="$4"
+for t in "$target" "$other"; do
+  if launchctl print "$t" >/dev/null 2>&1; then
+    launchctl bootout "$t" >/dev/null 2>&1
+    i=0
+    while launchctl print "$t" >/dev/null 2>&1 && [ "$i" -lt 350 ]; do /bin/sleep 0.2; i=$((i+1)); done
+  fi
+done
+i=0
+while :; do
+  err="$(launchctl bootstrap "$domain" "$plist" 2>&1)" && break
+  launchctl print "$target" >/dev/null 2>&1 && break
+  i=$((i+1))
+  if [ "$i" -ge 5 ]; then echo "$err" >&2; exit 1; fi
+  /bin/sleep 0.5
+done
+launchctl enable "$target" >/dev/null 2>&1
+launchctl print "$target" >/dev/null 2>&1 || { echo "launchd did not take the service" >&2; exit 1; }
+`
+
+// reloadLaunchdService runs reloadScript in a session of its own and waits for
+// it. Between "taken out" and "put back" there is no daemon, and nothing in
+// launchd that would start one. If this command were the one doing both and
+// died in between, the daemon would stay down: and it does die there when it
+// was started from inside the daemon it is restarting (an agent asked to
+// upgrade agentc), because stopping the daemon ends its agents and what they
+// run. The helper is outside that, and finishes either way.
+func reloadLaunchdService(target, domain, plist, other string) error {
+	cmd := exec.Command("/bin/sh", "-c", reloadScript, "agentc-reload", target, domain, plist, other)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		why := strings.TrimSpace(stderr.String())
+		if why == "" {
+			why = err.Error()
+		}
+		return errors.New("could not start the service: " + why + " (see: launchctl print " + target + ")")
+	}
+	return nil
+}
+
 // installService writes the agent's description and (re)starts it.
 func installService(p paths, exe string) error {
 	plist := launchdPlistPath(p.home)
@@ -101,35 +148,14 @@ func installService(p paths, exe string) error {
 
 	domain, desktop := launchdDomain()
 	target := domain + "/" + launchdLabel
-	// An agent loaded in the other session (installed over ssh, now from the desktop, or the reverse) would
-	// be a second daemon on the same port.
-	for _, d := range []string{fmt.Sprintf("gui/%d", os.Getuid()), fmt.Sprintf("user/%d", os.Getuid())} {
-		if t := d + "/" + launchdLabel; launchdLoaded(t) {
-			if _, err := launchctl("bootout", t); err != nil && launchdLoaded(t) {
-				return err
-			}
-			// Taking it out returns before it is gone, and putting it back too early fails.
-			for deadline := time.Now().Add(70 * time.Second); launchdLoaded(t); time.Sleep(200 * time.Millisecond) {
-				if time.Now().After(deadline) {
-					return fmt.Errorf("the running agentc did not stop (launchctl print %s)", t)
-				}
-			}
-		}
+	// The service loaded in the other session (installed over ssh, now from the desktop, or the reverse)
+	// would be a second daemon on the same port: it is taken out as well.
+	other := fmt.Sprintf("user/%d/%s", os.Getuid(), launchdLabel)
+	if !desktop {
+		other = fmt.Sprintf("gui/%d/%s", os.Getuid(), launchdLabel)
 	}
-	var err error
-	for attempt := 0; attempt < 5; attempt++ {
-		if _, err = launchctl("bootstrap", domain, plist); err == nil || launchdLoaded(target) {
-			err = nil
-			break
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	if err != nil {
+	if err := reloadLaunchdService(target, domain, plist, other); err != nil {
 		return err
-	}
-	_, _ = launchctl("enable", target)
-	if !launchdLoaded(target) {
-		return errors.New("launchd did not take the service; see: launchctl print " + target)
 	}
 	fmt.Printf("service started (launchctl print %s; log: %s)\n", target, logFile)
 	if desktop {

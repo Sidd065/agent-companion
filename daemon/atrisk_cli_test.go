@@ -118,7 +118,7 @@ func startStubDaemon(t *testing.T, atRisk func() []atRiskThread) stubDaemon {
 	launchScript := "#!/bin/sh\necho \"$@\" >> '" + d.launchctl + "'\n" +
 		"case \"$1\" in\n" +
 		"  bootstrap) : > '" + loaded + "' ;;\n" +
-		"  bootout) rm -f '" + loaded + "' ;;\n" +
+		"  bootout) /bin/rm -f '" + loaded + "' ;;\n" +
 		"  print)\n" +
 		"    case \"$2\" in\n" +
 		"      gui/*/*) [ -f '" + loaded + "' ] ;;\n" +

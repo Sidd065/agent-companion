@@ -1054,6 +1054,25 @@ func notRunning(err error) int {
 	return 1
 }
 
+// publicURLLine is the status line about the address other devices reach the
+// daemon at. With the tunnel switched off and no address given there is none,
+// and none is coming: that used to read "(starting…)" for ever.
+func publicURLLine(publicURL any, tunnel map[string]any) string {
+	url, _ := publicURL.(string)
+	mode := fmt.Sprint(tunnel["mode"])
+	if url == "" && mode == "none" {
+		return "  public URL:  none (the tunnel is switched off; pair over the local network with `agentc pair --url http://ADDRESS:PORT`)"
+	}
+	st := fmt.Sprint(tunnel["status"])
+	switch st {
+	case "<nil>":
+		st = "configured"
+	case "":
+		st = "starting"
+	}
+	return fmt.Sprintf("  public URL:  %v  (%v, %v)", firstNonEmpty(url, "(starting…)"), mode, st)
+}
+
 // status prints the daemon state; pairHint adds how to pair when no phone is.
 func status(pairHint bool) int {
 	var info map[string]any
@@ -1063,14 +1082,7 @@ func status(pairHint bool) int {
 	fmt.Printf("agentc daemon %v on %v — up %vs\n", info["version"], info["host"], info["uptimeSec"])
 	fmt.Printf("  host id:     %v   fingerprint %v\n", info["hostId"], info["fingerprint"])
 	if t, ok := info["tunnel"].(map[string]any); ok {
-		st := fmt.Sprint(t["status"])
-		switch st {
-		case "<nil>":
-			st = "configured"
-		case "":
-			st = "starting"
-		}
-		fmt.Printf("  public URL:  %v  (%v, %v)\n", firstNonEmpty(fmt.Sprint(info["publicUrl"]), "(starting…)"), t["mode"], st)
+		fmt.Println(publicURLLine(info["publicUrl"], t))
 	}
 	if l, ok := info["listen"].([]any); ok {
 		for _, a := range l {

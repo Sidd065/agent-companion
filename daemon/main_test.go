@@ -69,6 +69,27 @@ func TestInstallFindsCloudflaredOnServicePath(t *testing.T) {
 	}
 }
 
+func TestPublicURLLine(t *testing.T) {
+	cases := []struct {
+		url    any
+		tunnel map[string]any
+		want   string
+	}{
+		{"https://a.trycloudflare.com", map[string]any{"mode": "cloudflare-quick", "status": "up"}, "  public URL:  https://a.trycloudflare.com  (cloudflare-quick, up)"},
+		{"", map[string]any{"mode": "cloudflare-quick", "status": ""}, "  public URL:  (starting…)  (cloudflare-quick, starting)"},
+		{nil, map[string]any{"mode": "cloudflare-quick", "status": ""}, "  public URL:  (starting…)  (cloudflare-quick, starting)"},
+		// An address of the user's own, without a tunnel.
+		{"https://agentc.example", map[string]any{"mode": "none", "url": "https://agentc.example"}, "  public URL:  https://agentc.example  (none, configured)"},
+		// No tunnel and no address: nothing is starting.
+		{"", map[string]any{"mode": "none", "url": ""}, "  public URL:  none (the tunnel is switched off; pair over the local network with `agentc pair --url http://ADDRESS:PORT`)"},
+	}
+	for i, c := range cases {
+		if got := publicURLLine(c.url, c.tunnel); got != c.want {
+			t.Errorf("case %d:\n got %q\nwant %q", i, got, c.want)
+		}
+	}
+}
+
 func TestTunnelSettled(t *testing.T) {
 	quick := func(url, status string) map[string]any {
 		return map[string]any{"publicUrl": url, "tunnel": map[string]any{"mode": "cloudflare-quick", "status": status}}

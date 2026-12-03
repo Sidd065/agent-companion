@@ -39,10 +39,8 @@ jobs:
           sw_vers; uname -m; go version; tmux -V; bash --version | head -1; python3 --version
           echo "TMPDIR=$TMPDIR"; echo "getconf: $(getconf DARWIN_USER_TEMP_DIR)"
           # What the daemon's memory figures are worked out from, beside what the system's own tool prints.
-          sysctl hw.memsize hw.pagesize vm.page_free_count vm.page_speculative_count vm.page_purgeable_count vm.page_pageable_external_count vm.page_pageable_internal_count vm.loadavg || true
-          vm_stat | head -12
-          launchctl print "gui/$(id -u)" >/dev/null 2>&1 && echo "launchd: a desktop session (gui/$(id -u)) is there" || echo "launchd: no desktop session"
-          time python3 -c "import socket; print(socket.getfqdn('127.0.0.1'))"
+          sysctl hw.memsize hw.pagesize vm.page_free_count vm.page_speculative_count vm.page_purgeable_count vm.page_pageable_external_count vm.loadavg || true
+          vm_stat | head -8
       - name: Vet and unit tests
         working-directory: daemon
         run: |
@@ -86,10 +84,6 @@ jobs:
           path: agentc-darwin-*
           if-no-files-found: warn
           retention-days: 14
-      - name: Where the tunnel tests spend their time
-        if: ${{ !cancelled() }}
-        working-directory: daemon
-        run: go test ./internal/tunnel -count=1 -v -run TestManagerFallbackToFreeQuickTunnel 2>&1 | tail -30 || true
 
   desktop:
     name: laptop app (${{ matrix.os }})

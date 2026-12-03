@@ -148,6 +148,33 @@ wait_for 30 answers && ok "launchd started the daemon again" || bad "the daemon 
 PID3="$(daemon_pid)"
 [[ -n "$PID3" && "$PID3" != "$PID2" ]] && ok "a new process ($PID2 -> $PID3)" || bad "no new process after the crash ($PID2 -> $PID3)"
 
+step "The installing command is killed halfway"
+# Between taking the old service out of launchd and putting the new one in, no daemon runs and nothing would
+# start one. `agentc install` dies right there when it was started by an agent of the very daemon it restarts
+# (stopping the daemon ends its agents and what they run). The daemon has to come back all the same.
+mkdir -p "$WORK/slow"
+cat > "$WORK/slow/launchctl" <<'EOS'
+#!/bin/sh
+# The real launchctl, with time to be killed in before the service is put back.
+[ "$1" = bootstrap ] && /bin/sleep 4
+exec /bin/launchctl "$@"
+EOS
+chmod +x "$WORK/slow/launchctl"
+PATH="$WORK/slow:$PATH" "$WORK/agentc-one" install < /dev/null > "$WORK/install-killed.txt" 2>&1 &
+installer=$!
+if wait_for 30 bash -c "! launchctl print '$TARGET'"; then
+  kill -9 "$installer" 2>/dev/null
+  wait "$installer" 2>/dev/null
+  ok "killed the installing command while no daemon was running"
+  wait_for 40 answers && ok "the daemon came back by itself" || bad "the daemon stayed down after the installing command was killed"
+  line="$(status_line)"
+  [[ "$line" == "agentc daemon check-one "* ]] && ok "as the version that was being installed" || bad "status says: $line"
+else
+  bad "the service was never taken out of launchd"
+  kill -9 "$installer" 2>/dev/null
+  sed 's/^/    /' "$WORK/install-killed.txt"
+fi
+
 step "Stopped"
 launchctl bootout "$TARGET"
 wait_for 70 bash -c "! launchctl print '$TARGET'" && ok "the service is gone from launchd" || bad "the service is still in launchd"
