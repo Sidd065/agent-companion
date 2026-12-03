@@ -195,13 +195,19 @@ func TestManagerFallbackToFreeQuickTunnel(t *testing.T) {
 
 	fakeBin := filepath.Join(tmp, "cloudflared")
 	script := `#!/usr/bin/env python3
-import http.server, json, sys
+import sys, time
+t0 = time.time()
+def note(what): print("%.2fs %s" % (time.time() - t0, what), file=sys.stderr, flush=True)
+note("started")
+import http.server, json
+note("imports done")
 args = sys.argv[1:]
 metrics = args[args.index("--metrics") + 1]
 host, port = metrics.split(":")
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def do_GET(self):
+        note("asked for " + self.path)
         if self.path == "/quicktunnel":
             self.send_response(200)
             self.end_headers()
@@ -209,7 +215,9 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
-http.server.HTTPServer((host, int(port)), H).serve_forever()
+srv = http.server.HTTPServer((host, int(port)), H)
+note("listening")
+srv.serve_forever()
 `
 	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -244,6 +252,7 @@ http.server.HTTPServer((host, int(port)), H).serve_forever()
 		cancel()
 		_ = mgr.Stop()
 	}()
+	began := time.Now()
 	go mgr.Run(ctx)
 
 	select {
@@ -251,6 +260,8 @@ http.server.HTTPServer((host, int(port)), H).serve_forever()
 		if got != "https://fallback-quick.trycloudflare.com" {
 			t.Fatalf("got URL %q", got)
 		}
+		out, _ := os.ReadFile(filepath.Join(tmp, "cloudflared.log"))
+		t.Logf("the fallback address after %s; the stand-in cloudflared says:\n%s", time.Since(began).Round(10*time.Millisecond), out)
 	case <-time.After(60 * time.Second):
 		out, _ := os.ReadFile(filepath.Join(tmp, "cloudflared.log"))
 		t.Fatalf("timed out waiting for quick-tunnel fallback\nstatus: %+v\nthe stand-in cloudflared printed:\n%s", mgr.Status(), out)

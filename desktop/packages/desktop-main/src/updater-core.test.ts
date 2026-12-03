@@ -3,6 +3,8 @@ import {
   compareVersions,
   detectInstallKind,
   isTrustedDownloadUrl,
+  macBundlePath,
+  macUpdateObstacle,
   manualInstallCommand,
   notesExcerpt,
   parseRelease,
@@ -116,6 +118,59 @@ describe('which file to install', () => {
     expect(detectInstallKind({}, '/opt/Agent Companion/agent-companion')).toBe('deb');
     expect(detectInstallKind({ APPIMAGE: '/home/u/Apps/Agent-Companion.AppImage' }, '/tmp/.mount_x/agent-companion')).toBe('appimage');
     expect(detectInstallKind({}, '/home/u/src/desktop/node_modules/electron/dist/electron')).toBe('unknown');
+  });
+});
+
+describe('on a Mac', () => {
+  const inApplications = '/Applications/Agent Companion.app/Contents/MacOS/Agent Companion';
+  const mac = {
+    ...parseRelease(githubAnswer)!,
+    assets: ['Agent-Companion-0.6.8-mac-arm64.zip', 'Agent-Companion-0.6.8-mac-x64.zip', 'Agent-Companion-0.6.8-mac-arm64.dmg', 'SHA256SUMS'].map(
+      (name) => ({ name, url: `${base}/${name}`, size: 1 }),
+    ),
+  };
+
+  it('the packaged app, where it can be replaced, updates itself', () => {
+    expect(detectInstallKind({}, inApplications, 'darwin')).toBe('mac');
+    expect(detectInstallKind({}, '/Users/ana/Applications/Agent Companion.app/Contents/MacOS/Agent Companion', 'darwin')).toBe('mac');
+    expect(macBundlePath(inApplications)).toBe('/Applications/Agent Companion.app');
+    expect(macUpdateObstacle(inApplications)).toBe('');
+  });
+
+  it('a development run is not the packaged app', () => {
+    const dev = '/Users/ana/src/desktop/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron';
+    expect(detectInstallKind({}, dev, 'darwin')).toBe('unknown');
+    expect(macBundlePath(dev)).toBe('');
+    expect(macUpdateObstacle(dev)).toBe('');
+    // And nothing about Linux applies there.
+    expect(detectInstallKind({ APPIMAGE: '/x.AppImage' }, '/opt/Agent Companion/agent-companion', 'darwin')).toBe('unknown');
+  });
+
+  it('a copy run from the disk image, or from the hidden place macOS runs a just-downloaded app in, cannot replace itself and says what to do', () => {
+    const fromImage = '/Volumes/Agent Companion 0.6.8/Agent Companion.app/Contents/MacOS/Agent Companion';
+    const translocated =
+      '/private/var/folders/q2/p1t6rgxj5fj32g1dc7dmd49r0000gn/T/AppTranslocation/6E2A1B9C-1F2D-4A60-9C3A-0D5B6E7F8A90/d/Agent Companion.app/Contents/MacOS/Agent Companion';
+    for (const where of [fromImage, translocated]) {
+      expect(detectInstallKind({}, where, 'darwin')).toBe('unknown');
+      expect(macUpdateObstacle(where)).toMatch(/Applications folder/);
+    }
+  });
+
+  it('takes the archive for this kind of Mac, never a Linux package', () => {
+    expect(pickAsset(mac, 'mac', 'arm64')?.name).toBe('Agent-Companion-0.6.8-mac-arm64.zip');
+    expect(pickAsset(mac, 'mac', 'x64')?.name).toBe('Agent-Companion-0.6.8-mac-x64.zip');
+    expect(pickAsset(mac, 'mac', 'ia32')).toBeNull();
+    expect(pickAsset(mac, 'deb', 'x64')).toBeNull();
+    // A release made before there were Mac builds has nothing for a Mac.
+    expect(pickAsset(parseRelease(githubAnswer)!, 'mac', 'arm64')).toBeNull();
+    // And a Linux install is still offered nothing on a processor there is no build for.
+    expect(pickAsset(parseRelease(githubAnswer)!, 'deb', 'arm64')).toBeNull();
+  });
+
+  it('by hand, the archive is opened: that unpacks the app, ready to be dragged into Applications', () => {
+    expect(manualInstallCommand('mac', "/Users/ana/Library/Application Support/Agent Companion/updates/it's.zip")).toBe(
+      "open '/Users/ana/Library/Application Support/Agent Companion/updates/it'\\''s.zip'",
+    );
   });
 });
 

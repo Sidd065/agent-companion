@@ -1,3 +1,15 @@
+import { isMacPlatform } from '../utils/platform.js';
+
+/**
+ * "mod" is the key shortcuts are on: Ctrl on Linux, ⌘ on a Mac.
+ *
+ * On a Mac, Control is not a second way to press them. It belongs to every text field there (Ctrl+A and Ctrl+E
+ * go to the ends of the line, Ctrl+K deletes the rest of it, Ctrl+N and Ctrl+P move between lines) and to the
+ * shell. Taking "mod" for either key made Ctrl+K open the command palette in the middle of editing a message.
+ * In a chord, Control is written "ctrl" there, and can be bound by itself.
+ */
+const MAC = isMacPlatform();
+
 export interface KeybindingDef {
   id: string;
   label: string;
@@ -28,13 +40,15 @@ export const DEFAULT_KEYBINDINGS: KeybindingDef[] = [
   { id: 'openSessionNotes', label: 'Open Session Notes', group: 'Panels', defaultChord: 'mod+shift+n' },
   { id: 'cycleTerminalPrev', label: 'Previous Terminal Tab', group: 'Panels', defaultChord: 'mod+shift+[' },
   { id: 'cycleTerminalNext', label: 'Next Terminal Tab', group: 'Panels', defaultChord: 'mod+shift+]' },
-  { id: 'switchRecentThread', label: 'Switch to Previous Thread (MRU)', group: 'Navigation', defaultChord: 'mod+tab' },
+  // ⌘Tab switches between programs and never reaches this one.
+  { id: 'switchRecentThread', label: 'Switch to Previous Thread (MRU)', group: 'Navigation', defaultChord: MAC ? 'ctrl+tab' : 'mod+tab' },
   { id: 'jumpLastNotified', label: 'Jump to Last Notified Thread', group: 'Navigation', defaultChord: 'mod+shift+u' },
 ];
 
-export function formatEventChord(e: KeyboardEvent): string {
+export function formatEventChord(e: KeyboardEvent, mac = isMacPlatform()): string {
   const parts: string[] = [];
-  if (e.ctrlKey || e.metaKey) parts.push('mod');
+  if (mac ? e.metaKey : e.ctrlKey || e.metaKey) parts.push('mod');
+  if (mac && e.ctrlKey) parts.push('ctrl');
   if (e.altKey) parts.push('alt');
   if (e.shiftKey) parts.push('shift');
   const k = e.key.toLowerCase();
@@ -45,20 +59,34 @@ export function formatEventChord(e: KeyboardEvent): string {
   return parts.join('+');
 }
 
-export function matchChord(e: KeyboardEvent, chord: string): boolean {
+export function matchChord(e: KeyboardEvent, chord: string, mac = isMacPlatform()): boolean {
   if (!chord) return false;
-  return formatEventChord(e) === chord.toLowerCase().trim();
+  return formatEventChord(e, mac) === chord.toLowerCase().trim();
 }
 
-export function displayChord(chord: string): string {
-  const isMac = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
-  return chord
-    .split('+')
-    .map((p) => {
-      if (p === 'mod') return isMac ? '⌘' : 'Ctrl';
-      if (p === 'shift') return 'Shift';
-      if (p === 'alt') return isMac ? '⌥' : 'Alt';
-      return p.length === 1 ? p.toUpperCase() : p;
-    })
-    .join('+');
+const KEY_NAMES: Record<string, string> = { tab: 'Tab', enter: 'Enter', space: 'Space', escape: 'Esc', backspace: 'Backspace', delete: 'Delete' };
+
+/** A chord as it is written for the user: "Ctrl+Shift+P", or "⇧⌘P" on a Mac. */
+export function displayChord(chord: string, mac = isMacPlatform()): string {
+  const parts = chord.toLowerCase().trim().split('+').filter(Boolean);
+  const has = (m: string) => parts.includes(m);
+  const keys = parts
+    .filter((p) => !['mod', 'ctrl', 'alt', 'shift'].includes(p))
+    .map((p) => KEY_NAMES[p] ?? (/^f\d{1,2}$/.test(p) ? p.toUpperCase() : p.length === 1 ? p.toUpperCase() : p));
+  if (mac) {
+    // The order every Mac menu writes them in.
+    const mods = `${has('ctrl') ? '⌃' : ''}${has('alt') ? '⌥' : ''}${has('shift') ? '⇧' : ''}${has('mod') ? '⌘' : ''}`;
+    return `${mods}${keys.join('')}`;
+  }
+  return [has('mod') || has('ctrl') ? 'Ctrl' : '', has('alt') ? 'Alt' : '', has('shift') ? 'Shift' : '', ...keys].filter(Boolean).join('+');
+}
+
+/** The chord an action is on: the user's own when they changed it, the default otherwise. */
+export function bindingOf(custom: Record<string, string> | undefined, id: string): string {
+  return custom?.[id] || DEFAULT_KEYBINDINGS.find((k) => k.id === id)?.defaultChord || '';
+}
+
+/** The shortcut of an action as it is written for the user, for tooltips and hints. */
+export function shortcutLabel(custom: Record<string, string> | undefined, id: string, mac = isMacPlatform()): string {
+  return displayChord(bindingOf(custom, id), mac);
 }

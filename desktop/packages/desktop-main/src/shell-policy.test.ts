@@ -4,6 +4,9 @@ import {
   isAppDocument,
   isExternalUrl,
   isSafeBlobId,
+  applicationMenuModel,
+  editorLaunch,
+  editorsFor,
   pickDefaultSpellLanguage,
   sanitizeAppMenu,
   sanitizeFileName,
@@ -229,5 +232,82 @@ describe('a right-click menu the page asks for', () => {
     for (const bad of [null, undefined, 'menu', 42, {}, [null, 'x', 3, []]]) {
       expect(sanitizeAppMenu(bad)).toEqual([]);
     }
+  });
+});
+
+describe('the application menu', () => {
+  type Entry = ReturnType<typeof applicationMenuModel>[number];
+  const titles = (m: Entry[]) => m.map((e) => e.label);
+  const all = (m: Entry[]): Entry[] => m.flatMap((e) => [e, ...(e.submenu ? all(e.submenu) : [])]);
+  const find = (m: Entry[], pred: (e: Entry) => boolean) => all(m).find(pred);
+
+  it('on Linux is the one it always was', () => {
+    const m = applicationMenuModel('linux', 'Agent Companion');
+    expect(titles(m)).toEqual(['File', 'Edit', 'View', 'Window']);
+    expect(find(m, (e) => e.command === 'quit')).toMatchObject({ label: 'Quit', accelerator: 'CmdOrCtrl+Q' });
+    expect(find(m, (e) => e.command === 'settings')).toBeUndefined();
+    expect(all(m).some((e) => e.role === 'about' || e.role === 'hide' || e.role === 'services')).toBe(false);
+  });
+
+  it('on macOS starts with a menu named after the program, as every Mac program does', () => {
+    const m = applicationMenuModel('darwin', 'Agent Companion');
+    expect(titles(m)).toEqual(['Agent Companion', 'File', 'Edit', 'View', 'Window']);
+    const first = m[0]!.submenu!;
+    expect(first.filter((e) => e.type !== 'separator').map((e) => e.role ?? e.label)).toEqual([
+      'about',
+      'Settings…',
+      'services',
+      'hide',
+      'hideOthers',
+      'unhide',
+      'Quit Agent Companion',
+    ]);
+    expect(find(m, (e) => e.command === 'settings')?.accelerator).toBe('Cmd+,');
+    expect(find(m, (e) => e.command === 'quit')?.accelerator).toBe('Cmd+Q');
+    expect(find(m, (e) => e.command === 'new-thread')?.accelerator).toBe('Cmd+N');
+    expect(m[4]!.submenu!.filter((e) => e.role).map((e) => e.role)).toEqual(['minimize', 'zoom', 'front']);
+  });
+
+  it('has the Edit menu on both: without it copy and paste do not work in text fields on a Mac', () => {
+    for (const platform of ['linux', 'darwin']) {
+      const edit = applicationMenuModel(platform, 'X').find((e) => e.label === 'Edit')!;
+      const roles = edit.submenu!.map((e) => e.role).filter(Boolean);
+      for (const role of ['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll']) expect(roles, platform).toContain(role);
+    }
+  });
+
+  it('never closes the window or reloads on the plain shortcut', () => {
+    for (const platform of ['linux', 'darwin']) {
+      const m = applicationMenuModel(platform, 'X');
+      const close = find(m, (e) => e.role === 'close')!;
+      // Ctrl+W deletes a word in a terminal; ⌘W closes a tab of the side panel.
+      expect(close.accelerator).toMatch(/Shift\+W$/);
+      expect(find(m, (e) => e.role === 'reload')!.accelerator).toBe('CmdOrCtrl+Shift+R');
+      const shortcuts = all(m).map((e) => e.accelerator).filter(Boolean);
+      expect(shortcuts).not.toContain('CmdOrCtrl+W');
+      expect(shortcuts).not.toContain('Cmd+W');
+      expect(shortcuts).not.toContain('CmdOrCtrl+R');
+    }
+  });
+});
+
+describe('opening a folder in an editor', () => {
+  it('on Linux runs the editor\'s command, and offers the file manager last', () => {
+    const editors = editorsFor('linux');
+    expect(editors.map((e) => e.id)).toEqual(['code', 'cursor', 'zed', 'windsurf', 'codium', 'subl', 'files']);
+    expect(editors.every((e) => e.macApp === undefined)).toBe(true);
+    expect(editorLaunch('linux', editors[0]!, '/srv/app')).toEqual({ command: 'code', args: ['/srv/app'] });
+    expect(editorLaunch('linux', editors[6]!, '/srv/app')).toEqual({ command: 'xdg-open', args: ['/srv/app'] });
+  });
+
+  it('on macOS asks for the program by name: a program started from the Dock has no `code` on its PATH', () => {
+    const editors = editorsFor('darwin');
+    expect(editors.map((e) => e.id)).toEqual(['code', 'cursor', 'zed', 'windsurf', 'codium', 'subl', 'files']);
+    expect(editorLaunch('darwin', editors[0]!, '/Users/ana/my app')).toEqual({
+      command: 'open',
+      args: ['-a', 'Visual Studio Code', '/Users/ana/my app'],
+    });
+    expect(editors[6]).toEqual({ id: 'files', name: 'Finder', command: 'open' });
+    expect(editorLaunch('darwin', editors[6]!, '/Users/ana/app')).toEqual({ command: 'open', args: ['/Users/ana/app'] });
   });
 });

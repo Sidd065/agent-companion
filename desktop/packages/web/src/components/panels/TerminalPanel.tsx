@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { terminalMenu, terminalTabMenu } from '../../menus/terminalMenus.js';
 import { useApp, type RightTab } from '../../state/appStore.js';
+import { shortcutLabel } from '../../state/keybindings.js';
 import { TERMINAL_PASTE_EVENT, takeTerminalPaste } from '../../state/terminalBridge.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { isMacPlatform } from '../../utils/platform.js';
@@ -62,6 +63,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     addComposerChip,
     pushToast,
     selectSession,
+    settings,
   } = useApp();
 
   const effectiveInitialTermId = initialTermId ?? tab?.termId;
@@ -304,9 +306,10 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
       copiedTimerRef.current = setTimeout(() => setCopiedFlash(false), 1400);
     };
 
-    // Copy and paste from the keyboard, the way Linux terminals do it.
+    // Copy and paste from the keyboard, the way terminals do it on this system (see terminalClipboardAction).
+    const mac = isMacPlatform();
     term.attachCustomKeyEventHandler((ev) => {
-      const action = terminalClipboardAction(ev);
+      const action = terminalClipboardAction(ev, mac);
       if (!action) return true;
       ev.preventDefault();
       if (action === 'copy') {
@@ -362,9 +365,13 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
       ev.preventDefault();
       ev.stopPropagation();
     };
-    el.addEventListener('mousedown', onMiddleDown, true);
-    el.addEventListener('mouseup', swallowMiddle, true);
-    el.addEventListener('auxclick', swallowMiddle, true);
+    // A Linux habit, with Linux's second clipboard behind it. A Mac has neither: the middle button is left to
+    // the program in the terminal there.
+    if (!mac) {
+      el.addEventListener('mousedown', onMiddleDown, true);
+      el.addEventListener('mouseup', swallowMiddle, true);
+      el.addEventListener('auxclick', swallowMiddle, true);
+    }
     const disposeClipboard = () => {
       clearTimeout(pasteTimer);
       oscDisp.dispose();
@@ -657,7 +664,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
             <button
               type="button"
               onClick={onCloseDrawer}
-              title="Hide terminal drawer (Ctrl+J)"
+              title={`Hide terminal drawer (${shortcutLabel(settings.keybindings, 'toggleTerminal')})`}
               className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
             >
               <ChevronDown className="w-3.5 h-3.5" />

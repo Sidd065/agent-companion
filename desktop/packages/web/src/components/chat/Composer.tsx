@@ -39,6 +39,7 @@ import type {
   TranscriptItem,
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
+import { displayChord } from '../../state/keybindings.js';
 import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
 import { heldSends, HOLD_SEND_MS, useHeldSend } from '../../state/heldSends.js';
 import { chipMenu } from '../../menus/miscMenus.js';
@@ -1465,7 +1466,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 )}
               </div>
               <span className="text-[10px] text-[var(--text-muted)]">
-                Ctrl+Shift+Enter allows · to deny with a reason, type it below and press Decline
+                {displayChord('mod+shift+enter')} allows · to deny with a reason, type it below and press Decline
               </span>
             </div>
             {perm.title && <div className="text-xs text-[var(--text-primary)] mb-1">{perm.title}</div>}
@@ -2200,7 +2201,7 @@ export const Composer: React.FC<ComposerProps> = ({
               data-testid="composer-send-btn"
               disabled={sending || Boolean(held) || (!text.trim() && attachments.length === 0 && composerChips.length === 0)}
               onClick={() => void handleSend()}
-              title={settings.sendShortcut === 'enter' ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
+              title={settings.sendShortcut === 'enter' ? 'Send (Enter)' : `Send (${displayChord('mod+enter')})`}
               className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
               {isInlineShell ? <Play className="w-3.5 h-3.5" /> : <ArrowUp className="w-3.5 h-3.5" />}
@@ -2217,7 +2218,7 @@ export const Composer: React.FC<ComposerProps> = ({
         </span>
         <span className="flex items-center gap-1">
           <CornerDownLeft className="w-2.5 h-2.5" />
-          {settings.sendShortcut === 'enter' ? 'Enter to send · Shift+Enter newline' : 'Ctrl+Enter to send'}
+          {settings.sendShortcut === 'enter' ? 'Enter to send · Shift+Enter newline' : `${displayChord('mod+enter')} to send`}
         </span>
       </div>
     </div>

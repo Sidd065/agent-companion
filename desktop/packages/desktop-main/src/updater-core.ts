@@ -8,7 +8,10 @@ export const RELEASES_FEED_URL = `https://api.github.com/repos/${RELEASES_REPO}/
 export const RELEASES_PAGE_URL = `https://github.com/${RELEASES_REPO}/releases/latest`;
 
 /** How this copy of the app was installed, which decides how it can be replaced. */
-export type InstallKind = 'deb' | 'appimage' | 'unknown';
+export type InstallKind = 'deb' | 'appimage' | 'mac' | 'unknown';
+
+/** The name macOS knows the app by (CFBundleIdentifier); set where the app is packaged. */
+export const MAC_BUNDLE_ID = 'dev.agentc.desktop';
 
 export interface ReleaseAsset {
   name: string;
@@ -94,13 +97,15 @@ export function parseRelease(json: unknown, extraOrigin?: string): ReleaseInfo |
 
 /** The file that replaces this copy of the app, or null when the release has none for it. */
 export function pickAsset(release: ReleaseInfo, kind: InstallKind, arch: string): ReleaseAsset | null {
-  if (arch !== 'x64') return null; // releases carry x86-64 builds only
-  const want =
-    kind === 'deb'
-      ? `agent-companion_${release.version}_amd64.deb`
-      : kind === 'appimage'
-        ? `Agent-Companion-${release.version}-x86_64.AppImage`
-        : '';
+  let want = '';
+  if (kind === 'mac') {
+    // The app as an archive, for either kind of Mac. (The .dmg beside it is for a first install by hand.)
+    if (arch === 'arm64' || arch === 'x64') want = `Agent-Companion-${release.version}-mac-${arch}.zip`;
+  } else if (arch === 'x64') {
+    // Linux releases carry x86-64 builds only.
+    if (kind === 'deb') want = `agent-companion_${release.version}_amd64.deb`;
+    else if (kind === 'appimage') want = `Agent-Companion-${release.version}-x86_64.AppImage`;
+  }
   if (!want) return null;
   return release.assets.find((a) => a.name === want) ?? null;
 }
@@ -120,10 +125,36 @@ export function parseSha256Sums(text: string): Map<string, string> {
 }
 
 /** How this copy was installed, from where it runs. */
-export function detectInstallKind(env: { APPIMAGE?: string }, execPath: string): InstallKind {
+export function detectInstallKind(env: { APPIMAGE?: string }, execPath: string, platform = 'linux'): InstallKind {
+  if (platform === 'darwin') {
+    // The packaged app, in a place it can be replaced in. Not a development run (that runs from Electron's own
+    // bundle), and not a copy macOS runs from a hidden read-only place (see macUpdateObstacle).
+    return macBundlePath(execPath) && !macUpdateObstacle(execPath) ? 'mac' : 'unknown';
+  }
   if (env.APPIMAGE) return 'appimage';
   if (execPath.startsWith('/opt/Agent Companion/')) return 'deb';
   return 'unknown';
+}
+
+/** The app's bundle ("…/Agent Companion.app") from the program inside it; '' when this is not the packaged app. */
+export function macBundlePath(execPath: string): string {
+  const m = /^(.*\/Agent Companion\.app)\/Contents\/MacOS\/[^/]+$/.exec(execPath);
+  return m ? m[1]! : '';
+}
+
+/**
+ * Why a packaged Mac app cannot replace itself where it is, in words for the user; '' when it can.
+ *
+ * An app opened straight from the disk image runs from a read-only disk. And an app that was downloaded and
+ * opened without being moved anywhere is run by macOS from a hidden, read-only copy ("translocation"): what
+ * the user sees in Downloads is not what runs. Either way the cure is the same.
+ */
+export function macUpdateObstacle(execPath: string): string {
+  if (!macBundlePath(execPath)) return '';
+  if (execPath.includes('/AppTranslocation/') || execPath.startsWith('/Volumes/')) {
+    return 'Move Agent Companion into the Applications folder and open it from there: where it runs from now, it cannot be replaced by a newer version.';
+  }
+  return '';
 }
 
 /**
@@ -160,5 +191,7 @@ export function notesExcerpt(notes: string, max = 1400): string {
 /** What to type when the app cannot install the package by itself. */
 export function manualInstallCommand(kind: InstallKind, file: string): string {
   const quoted = `'${file.replace(/'/g, `'\\''`)}'`;
+  // On a Mac: opening the archive unpacks the app next to it, ready to be dragged into Applications.
+  if (kind === 'mac') return `open ${quoted}`;
   return kind === 'deb' ? `sudo dpkg -i ${quoted}` : `chmod +x ${quoted}`;
 }

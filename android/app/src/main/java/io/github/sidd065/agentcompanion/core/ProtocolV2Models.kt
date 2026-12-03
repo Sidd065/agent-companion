@@ -249,6 +249,8 @@ data class HostHealth(
     val memUsedPct: Double = 0.0,
     val psiSomeAvg10: Double = 0.0,
     val psiFullAvg10: Double = 0.0,
+    /** The computer does not measure memory pressure (macOS; a Linux kernel without PSI): the two above are 0 for "not measured". */
+    val psiUnavailable: Boolean = false,
     val loadAvg1: Double = 0.0,
     val loadAvg5: Double = 0.0,
     val processes: List<ManagedProcess> = emptyList(),

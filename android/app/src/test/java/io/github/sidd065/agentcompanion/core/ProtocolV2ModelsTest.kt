@@ -143,6 +143,16 @@ class ProtocolV2ModelsTest {
         val health = AppJson.decodeFromString(HostHealth.serializer(), healthRaw)
         assertEquals(50.0, health.memUsedPct, 0.01)
         assertEquals(4321, health.processes[0].pid)
+        // A daemon from before the field existed, and a Linux one that measures pressure, say nothing about it.
+        assertEquals(false, health.psiUnavailable)
+
+        // A Mac has no pressure figure and says so.
+        val mac = AppJson.decodeFromString(
+            HostHealth.serializer(),
+            """{"memTotalKiB": 7340032, "memAvailableKiB": 3584000, "memUsedPct": 51.2, "psiUnavailable": true, "loadAvg1": 2.5}""",
+        )
+        assertEquals(true, mac.psiUnavailable)
+        assertEquals(0.0, mac.psiSomeAvg10, 0.0)
     }
 
     @Test

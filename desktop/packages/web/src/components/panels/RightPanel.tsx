@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { panelTabMenu } from '../../menus/fileMenus.js';
+import { shortcutLabel } from '../../state/keybindings.js';
 import { useApp, type RightTabKind } from '../../state/appStore.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { isMacPlatform } from '../../utils/platform.js';
@@ -139,7 +140,7 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
                   <button
                     type="button"
                     onClick={() => closeRightTab(t.id)}
-                    title="Close tab (Ctrl+W)"
+                    title={`Close tab (${shortcutLabel(settings.keybindings, 'closeTab')})`}
                     className="opacity-60 group-hover:opacity-100 focus:opacity-100 hover:text-[var(--danger)] cursor-pointer"
                   >
                     <X className="w-3 h-3" />

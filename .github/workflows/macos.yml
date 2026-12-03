@@ -6,7 +6,7 @@ name: macOS
 on:
   workflow_dispatch:
   push:
-    branches: [macos-parity]
+    branches: [main, macos-parity]
 
 permissions:
   contents: read
@@ -52,10 +52,30 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: e2e
         run: ./run.sh --all
+      - name: The daemon as a real launchd service
+        if: ${{ !cancelled() }}
+        run: scripts/mac-service-check.sh
+      - name: The daemon for this kind of Mac
+        if: ${{ !cancelled() }}
+        working-directory: daemon
+        run: |
+          arch="$(go env GOARCH)"
+          version="$(node -p "require('../desktop/package.json').version")"
+          go build -trimpath -ldflags "-X main.version=$version" -o "../agentc-darwin-$arch" .
+          "../agentc-darwin-$arch" version
+          codesign -dv "../agentc-darwin-$arch" 2>&1 | grep -E 'Signature|Identifier' || true
+      - name: Keep the daemon
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: agentc-${{ matrix.os }}
+          path: agentc-darwin-*
+          if-no-files-found: warn
+          retention-days: 14
       - name: Where the tunnel tests spend their time
         if: ${{ !cancelled() }}
         working-directory: daemon
-        run: go test ./internal/tunnel -count=1 -v 2>&1 | grep -E '^(--- |ok|FAIL|PASS)' || true
+        run: go test ./internal/tunnel -count=1 -v -run TestManagerFallbackToFreeQuickTunnel 2>&1 | tail -30 || true
 
   desktop:
     name: laptop app (${{ matrix.os }})
@@ -100,19 +120,46 @@ jobs:
         if: ${{ !cancelled() }}
         working-directory: desktop
         run: npx playwright test
-      - name: Package (.app and .dmg)
+      - name: Package (the app, a disk image, an archive)
         if: ${{ !cancelled() }}
         working-directory: desktop
         run: |
           npm run package:mac
           ls -la release
-          find release -maxdepth 2 -name '*.app' -o -maxdepth 2 -name '*.dmg' | head
+      - name: The package is signed as a whole and is what a release needs
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: |
+          app="$(find release -maxdepth 2 -name 'Agent Companion.app' -type d | head -1)"
+          test -n "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dv "$app" 2>&1 | grep -E 'Signature=adhoc|^Identifier='
+          # Not notarised, so Gatekeeper says no to a downloaded copy until the user allows it: shown for the record.
+          spctl -a -vv "$app" 2>&1 | head -3 || true
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist" | grep -x dev.agentc.desktop
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' "$app/Contents/Info.plist" | grep -x agentc
+          arch="$(node -p process.arch)"
+          version="$(node -p "require('./package.json').version")"
+          ls -la "release/Agent-Companion-$version-mac-$arch.dmg" "release/Agent-Companion-$version-mac-$arch.zip"
+          # The archive holds the same signed app.
+          rm -rf /tmp/unzipped && mkdir /tmp/unzipped && ditto -x -k "release/Agent-Companion-$version-mac-$arch.zip" /tmp/unzipped
+          codesign --verify --deep --strict "/tmp/unzipped/Agent Companion.app"
+      - name: The packaged app, in everyday use and updating itself
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: |
+          app="$(find "$PWD/release" -maxdepth 2 -name 'Agent Companion.app' -type d | head -1)"
+          AGENTC_E2E_APP="$app/Contents/MacOS/Agent Companion" \
+            npx playwright test e2e/update-mac.spec.ts e2e/everyday-use.spec.ts e2e/context-menus.spec.ts
       - name: Keep the package
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:
           name: agent-companion-${{ matrix.os }}
-          path: desktop/release/*.dmg
+          path: |
+            desktop/release/*.dmg
+            desktop/release/*.zip
           if-no-files-found: warn
           retention-days: 14
       - name: Keep what the failed tests left

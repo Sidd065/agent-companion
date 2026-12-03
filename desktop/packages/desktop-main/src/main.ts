@@ -26,7 +26,7 @@ import {
   installWebviewDefaults,
   openExternalSafe,
 } from './shell.js';
-import { sanitizeFileName } from './shell-policy.js';
+import { editorLaunch, editorsFor, sanitizeFileName, type EditorDef } from './shell-policy.js';
 import { openDesktopStores, type DesktopStores, type WindowBounds } from './storage.js';
 import { Updater } from './updater.js';
 
@@ -41,6 +41,7 @@ if (process.platform === 'linux') {
 }
 
 const isTestMode = Boolean(process.env.AGENTC_DESKTOP_TEST || process.env.AGENTC_DESKTOP_CONFIG_DIR);
+const isMac = process.platform === 'darwin';
 // The version the window shows and reports to the daemon is the one that was packaged (the same one the
 // updater compares), not a number written into the source.
 if (app.isPackaged && !process.env.AGENTC_DESKTOP_VERSION) {
@@ -129,6 +130,8 @@ function createMainWindow(): BrowserWindow {
     backgroundColor: '#0c0d10',
     autoHideMenuBar: true,
     titleBarStyle: process.platform === 'linux' ? 'hidden' : 'hiddenInset',
+    // macOS: the three window buttons, centred in the app's own 38px title bar (the page leaves room for them).
+    ...(isMac ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
     titleBarOverlay: {
       // #01000000 avoids Chromium Linux's #00000000 transparent overlay bug.
       color: '#01000000',
@@ -187,11 +190,29 @@ function createMainWindow(): BrowserWindow {
 
   win.on('close', (ev) => {
     const settings = stores.settings.read();
-    if (!quitting && settings.closeToTray === true && tray) {
+    // "Keep running when the window is closed": in the tray on Linux, in the Dock on a Mac. The window is
+    // only hidden, so the connections stay up and notifications keep coming.
+    if (!quitting && settings.closeToTray === true && (tray || isMac)) {
       ev.preventDefault();
-      win.hide();
+      if (isMac && win.isFullScreen()) {
+        // Hiding a full-screen window leaves an empty black screen behind on macOS.
+        win.once('leave-full-screen', () => win.hide());
+        win.setFullScreen(false);
+      } else {
+        win.hide();
+      }
     }
   });
+  win.on('closed', () => {
+    // On a Mac the app lives on without a window; the next one starts from scratch.
+    if (mainWindow === win) {
+      mainWindow = null;
+      rendererReady = false;
+    }
+  });
+  // The window buttons disappear in full screen on macOS, and with them the room the title bar keeps for them.
+  win.on('enter-full-screen', () => win.webContents.send('window:fullScreen', true));
+  win.on('leave-full-screen', () => win.webContents.send('window:fullScreen', false));
 
   win.once('ready-to-show', () => {
     win.show();
@@ -206,24 +227,20 @@ function createMainWindow(): BrowserWindow {
   return win;
 }
 
-const KNOWN_EDITORS = [
-  { id: 'code', name: 'VS Code', command: 'code' },
-  { id: 'cursor', name: 'Cursor', command: 'cursor' },
-  { id: 'zed', name: 'Zed', command: 'zed' },
-  { id: 'windsurf', name: 'Windsurf', command: 'windsurf' },
-  { id: 'codium', name: 'VSCodium', command: 'codium' },
-  { id: 'subl', name: 'Sublime Text', command: 'subl' },
-  { id: 'files', name: 'Files', command: 'xdg-open' },
-];
+const KNOWN_EDITORS = editorsFor(process.platform);
 
-function commandExists(cmd: string): Promise<boolean> {
+/** Whether the editor is installed: a command on the PATH, or on macOS a program the system knows by name. */
+function editorAvailable(ed: EditorDef): Promise<boolean> {
   return new Promise((resolve) => {
-    execFile('which', [cmd], (err) => resolve(!err));
+    if (isMac && ed.macApp) execFile('/usr/bin/open', ['-Ra', ed.macApp], (err) => resolve(!err));
+    else execFile('which', [ed.command], (err) => resolve(!err));
   });
 }
 
 function setupTray(): void {
-  if (isTestMode || tray) return;
+  // Not on a Mac: the app has its place in the Dock there, and a tray entry without a picture is an empty gap
+  // in the menu bar.
+  if (isTestMode || tray || isMac) return;
   try {
     const icon = nativeImage.createEmpty();
     tray = new Tray(icon);
@@ -277,7 +294,7 @@ function registerIpc(): void {
   ipcMain.handle('editors:list', async () => {
     const found = [];
     for (const ed of KNOWN_EDITORS) {
-      if (await commandExists(ed.command)) found.push(ed);
+      if (await editorAvailable(ed)) found.push({ id: ed.id, name: ed.name, command: ed.command });
     }
     return found;
   });
@@ -285,7 +302,8 @@ function registerIpc(): void {
     const ed = KNOWN_EDITORS.find((e) => e.id === editorId) ?? KNOWN_EDITORS[KNOWN_EDITORS.length - 1];
     if (!dirPath) return false;
     try {
-      const child = spawn(ed.command, [dirPath], { detached: true, stdio: 'ignore' });
+      const launch = editorLaunch(process.platform, ed, dirPath);
+      const child = spawn(launch.command, launch.args, { detached: true, stdio: 'ignore' });
       child.unref();
       return true;
     } catch {
@@ -334,11 +352,17 @@ function registerIpc(): void {
   });
 
   // The terminal needs the clipboard without relying on browser paste shortcuts.
-  ipcMain.handle('clipboard:readText', (_ev, selection?: boolean) =>
-    clipboard.readText(selection ? 'selection' : 'clipboard'),
-  );
+  // The "selection" is Linux's second clipboard: what is selected, pasted with a middle click. Other systems
+  // have none, and Electron would quietly use the ordinary clipboard instead: selecting text in a terminal
+  // would then overwrite what the user had copied.
+  const hasSelectionClipboard = process.platform === 'linux';
+  ipcMain.handle('clipboard:readText', (_ev, selection?: boolean) => {
+    if (selection && !hasSelectionClipboard) return '';
+    return clipboard.readText(selection ? 'selection' : 'clipboard');
+  });
   ipcMain.handle('clipboard:writeText', (_ev, text: string, selection?: boolean) => {
-    if (typeof text === 'string') clipboard.writeText(text, selection ? 'selection' : 'clipboard');
+    if (typeof text !== 'string' || (selection && !hasSelectionClipboard)) return;
+    clipboard.writeText(text, selection ? 'selection' : 'clipboard');
   });
 
   ipcMain.handle('file:saveText', async (_ev, opts: { defaultName?: string; text?: string }) => {
@@ -467,9 +491,21 @@ app.whenReady().then(() => {
   registerIpc();
   installAppContextMenus();
   installApplicationMenu({
-    onQuit: () => {
-      quitting = true;
-      app.quit();
+    onCommand: (command) => {
+      if (command === 'quit') {
+        quitting = true;
+        app.quit();
+        return;
+      }
+      // Settings and New Thread from the Mac menu bar: the page does those. Bring the window back first when
+      // it was closed to the Dock.
+      if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
+      mainWindow.show();
+      mainWindow.focus();
+      const win = mainWindow;
+      const send = () => win.webContents.send('app:command', command);
+      if (rendererReady) send();
+      else win.webContents.once('did-finish-load', () => setTimeout(send, 600));
     },
   });
   installWebviewDefaults();
@@ -477,9 +513,13 @@ app.whenReady().then(() => {
   mainWindow = createMainWindow();
   ensureSpellcheckLanguage(mainWindow.webContents.session);
 
+  // macOS: a click on the Dock icon. Brings back the window that was closed to the Dock, or opens a new one.
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
+    } else if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
     }
   });
 });

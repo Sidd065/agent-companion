@@ -37,6 +37,9 @@ async function serveRelease(version: string): Promise<FakeRelease> {
     downloads: [] as string[],
   };
   const deb = `agent-companion_${version}_amd64.deb`;
+  // What a release carries: the Linux package, and the Mac app as an archive for either kind of Mac. The same
+  // bytes stand in for all of them.
+  const files = [deb, `Agent-Companion-${version}-mac-arm64.zip`, `Agent-Companion-${version}-mac-x64.zip`];
   const server = http.createServer((req, res) => {
     state.downloads.push(req.url || '');
     if (req.url === '/latest') {
@@ -50,14 +53,14 @@ async function serveRelease(version: string): Promise<FakeRelease> {
           draft: false,
           prerelease: false,
           assets: [
-            { name: deb, browser_download_url: `${state.assetBase}/dl/${deb}`, size: packageBytes.length },
+            ...files.map((name) => ({ name, browser_download_url: `${state.assetBase}/dl/${name}`, size: packageBytes.length })),
             { name: 'SHA256SUMS', browser_download_url: `${state.assetBase}/dl/SHA256SUMS`, size: 100 },
           ],
         }),
       );
     } else if (req.url === '/dl/SHA256SUMS') {
-      res.end(`${state.claimedSha}  ${deb}\n`);
-    } else if (req.url === `/dl/${deb}`) {
+      res.end(files.map((name) => `${state.claimedSha}  ${name}\n`).join(''));
+    } else if (files.some((name) => req.url === `/dl/${name}`)) {
       res.setHeader('content-length', String(packageBytes.length));
       // In pieces, so that the progress is something to see.
       let off = 0;
@@ -114,7 +117,9 @@ async function launch(env: Record<string, string>): Promise<void> {
       AGENTC_DESKTOP_CONFIG_DIR: configDir,
       AGENTC_LOCAL_SOCK: path.join(configDir, 'no-daemon.sock'),
       AGENTC_UPDATE_FEED_URL: release.url,
+      // A Linux package install on an x86-64 computer, whatever machine the test itself runs on.
       AGENTC_UPDATE_INSTALL_KIND: 'deb',
+      AGENTC_UPDATE_ARCH: 'x64',
       AGENTC_UPDATE_CURRENT_VERSION: '0.6.7',
       ...env,
     },
@@ -214,6 +219,48 @@ test('when the system will not install it, the app says what to run and where th
   await expect(page.getByTestId('update-pill')).toHaveText('Finish the update');
 });
 
+test('a Mac app takes the archive for its own processor, and replaces itself without a password', async () => {
+  for (const arch of ['arm64', 'x64']) {
+    await launch({ AGENTC_UPDATE_INSTALL_KIND: 'mac', AGENTC_UPDATE_ARCH: arch });
+    await page.getByTestId('update-pill').click();
+    const dialog = page.getByTestId('update-dialog');
+    await page.getByTestId('update-now-btn').click();
+    await expect(dialog).toContainText('Agent Companion 9.9.9 is installed', { timeout: 30_000 });
+    // No word about a password: that is for a Linux package.
+    await expect(dialog).not.toContainText('password');
+
+    const name = `Agent-Companion-9.9.9-mac-${arch}.zip`;
+    const install = await recorded<{ kind: string; file: string; version: string }>('__agentcUpdateInstall');
+    expect(install?.kind).toBe('mac');
+    expect(install?.version).toBe('9.9.9');
+    expect(install?.file).toBe(path.join(configDir, 'updates', name));
+    expect(createHash('sha256').update(fs.readFileSync(install!.file)).digest('hex')).toBe(release.claimedSha);
+    // Only its own file was fetched: not the other Mac's, not the Linux package.
+    expect(release.downloads.filter((u) => u.startsWith('/dl/') && u !== '/dl/SHA256SUMS')).toEqual([`/dl/${name}`]);
+
+    release.downloads.length = 0;
+    const proc = app!.process();
+    await Promise.race([app!.close().catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+    try {
+      proc.kill('SIGKILL');
+    } catch {
+      // already gone
+    }
+    app = null;
+    fs.rmSync(configDir, { recursive: true, force: true });
+  }
+});
+
+test('a Mac app that may not replace itself says how to finish by hand', async () => {
+  await launch({ AGENTC_UPDATE_INSTALL_KIND: 'mac', AGENTC_UPDATE_ARCH: 'arm64', AGENTC_UPDATE_INSTALL_FAILS: '1' });
+  await page.getByTestId('update-pill').click();
+  await page.getByTestId('update-now-btn').click();
+  await expect(page.getByTestId('update-manual')).toBeVisible({ timeout: 30_000 });
+  const file = path.join(configDir, 'updates', 'Agent-Companion-9.9.9-mac-arm64.zip');
+  await expect(page.getByTestId('update-command')).toHaveText(`open '${file}'`);
+  expect(fs.existsSync(file)).toBe(true);
+});
+
 test('with the latest version installed nothing is offered, and Settings says so on request', async () => {
   await launch({ AGENTC_UPDATE_CURRENT_VERSION: '9.9.9' });
   await page.waitForTimeout(2500); // the look for updates has happened by now
@@ -239,6 +286,7 @@ test('looking for updates can be switched off', async () => {
       AGENTC_LOCAL_SOCK: path.join(configDir, 'no-daemon.sock'),
       AGENTC_UPDATE_FEED_URL: release.url,
       AGENTC_UPDATE_INSTALL_KIND: 'deb',
+      AGENTC_UPDATE_ARCH: 'x64',
       AGENTC_UPDATE_CURRENT_VERSION: '0.6.7',
     },
   });

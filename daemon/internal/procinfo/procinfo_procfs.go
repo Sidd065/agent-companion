@@ -68,6 +68,7 @@ func ReadHost() Host {
 		}
 	}
 	if b, err := os.ReadFile("/proc/pressure/memory"); err == nil {
+		h.PSIKnown = true
 		for _, line := range strings.Split(string(b), "\n") {
 			for _, tok := range strings.Fields(line) {
 				if strings.HasPrefix(tok, "avg10=") {

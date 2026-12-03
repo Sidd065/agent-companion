@@ -21,7 +21,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -233,7 +235,14 @@ func defaultSock() string {
 		// service has it, and systemd keeps it here (see runtimeBase in agentc).
 		rt = fmt.Sprintf("/run/user/%d", os.Getuid())
 		if st, err := os.Stat(filepath.Join(rt, "agentc")); err != nil || !st.IsDir() {
-			rt = filepath.Join(os.TempDir(), fmt.Sprintf("agentc-%d", os.Getuid()))
+			tmp := os.TempDir()
+			// macOS: the user's own temporary directory, also where TMPDIR is not set (see userTempDir in agentc).
+			if runtime.GOOS == "darwin" && os.Getenv("TMPDIR") == "" {
+				if out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
+					tmp = strings.TrimSpace(string(out))
+				}
+			}
+			rt = filepath.Join(tmp, fmt.Sprintf("agentc-%d", os.Getuid()))
 		}
 	}
 	return filepath.Join(rt, "agentc", "agentc.sock")

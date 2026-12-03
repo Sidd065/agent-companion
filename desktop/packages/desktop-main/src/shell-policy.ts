@@ -230,3 +230,144 @@ export function sanitizeAppMenu(raw: unknown): AppMenuItem[] {
   return walk(raw, 1);
 }
 
+
+/** What an entry of the application menu does when it is not one of the system's standard roles. */
+export type AppMenuCommand = 'quit' | 'settings' | 'new-thread';
+
+export interface AppMenuEntry {
+  type?: 'separator';
+  /** One of Electron's menu roles ("copy", "minimize", "hide", ...). */
+  role?: string;
+  label?: string;
+  accelerator?: string;
+  command?: AppMenuCommand;
+  visible?: boolean;
+  submenu?: AppMenuEntry[];
+}
+
+/**
+ * The application menu, as data.
+ *
+ * On Linux the menu bar is hidden and the menu exists for its shortcuts. Two of Electron's defaults are harmful
+ * here and are left out: Ctrl+W closes the window (in a terminal it means "delete the previous word") and
+ * Ctrl+R reloads the app in the middle of whatever the user was doing.
+ *
+ * On macOS the menu is on screen, at the top, and a Mac program is expected to have one that reads like every
+ * other: a first menu named after the program (About, Settings, Services, Hide, Quit), then File, Edit, View
+ * and Window. Without the Edit menu, ⌘C and ⌘V would not even work in text fields.
+ */
+export function applicationMenuModel(platform: string, appName: string): AppMenuEntry[] {
+  const mac = platform === 'darwin';
+  const sep: AppMenuEntry = { type: 'separator' };
+  const edit: AppMenuEntry = {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      sep,
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      ...(mac ? [{ role: 'pasteAndMatchStyle' }, { role: 'delete' }] : []),
+      { role: 'selectAll' },
+    ],
+  };
+  const view: AppMenuEntry = {
+    label: 'View',
+    submenu: [
+      { role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' },
+      { role: 'toggleDevTools' },
+      sep,
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      // Ctrl+= without Shift, which is what most keyboards send for "zoom in".
+      { role: 'zoomIn', accelerator: 'CmdOrCtrl+=', visible: false },
+      { role: 'zoomOut' },
+      sep,
+      { role: 'togglefullscreen' },
+    ],
+  };
+  if (!mac) {
+    return [
+      {
+        label: 'File',
+        submenu: [
+          { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
+          { label: 'Quit', accelerator: 'CmdOrCtrl+Q', command: 'quit' },
+        ],
+      },
+      edit,
+      view,
+      { label: 'Window', submenu: [{ role: 'minimize' }] },
+    ];
+  }
+  return [
+    {
+      label: appName,
+      submenu: [
+        { role: 'about' },
+        sep,
+        // The page has this shortcut too and takes the key first; the entry is for the mouse, and for when
+        // the shortcut was changed.
+        { label: 'Settings…', accelerator: 'Cmd+,', command: 'settings' },
+        sep,
+        { role: 'services' },
+        sep,
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        sep,
+        { label: `Quit ${appName}`, accelerator: 'Cmd+Q', command: 'quit' },
+      ],
+    },
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New Thread', accelerator: 'Cmd+N', command: 'new-thread' },
+        sep,
+        // ⌘W closes a tab of the side panel (the page does that), as in every program with tabs; the window
+        // itself takes Shift.
+        { role: 'close', label: 'Close Window', accelerator: 'Cmd+Shift+W' },
+      ],
+    },
+    edit,
+    view,
+    { label: 'Window', submenu: [{ role: 'minimize' }, { role: 'zoom' }, sep, { role: 'front' }] },
+  ];
+}
+
+/** A program the folder of a thread can be opened in. */
+export interface EditorDef {
+  id: string;
+  name: string;
+  /** The command that opens a folder, where programs are found by command (Linux). */
+  command: string;
+  /** The program's name as macOS knows it, where programs are found by name. */
+  macApp?: string;
+}
+
+/**
+ * The editors offered by "Open in editor". On Linux they are commands on the PATH. A Mac program started from
+ * the Dock has a bare PATH without `code` or `cursor` on it, so there the programs are asked for by name.
+ * The last entry is the system's file manager, which is always there.
+ */
+export function editorsFor(platform: string): EditorDef[] {
+  const editors: EditorDef[] = [
+    { id: 'code', name: 'VS Code', command: 'code', macApp: 'Visual Studio Code' },
+    { id: 'cursor', name: 'Cursor', command: 'cursor', macApp: 'Cursor' },
+    { id: 'zed', name: 'Zed', command: 'zed', macApp: 'Zed' },
+    { id: 'windsurf', name: 'Windsurf', command: 'windsurf', macApp: 'Windsurf' },
+    { id: 'codium', name: 'VSCodium', command: 'codium', macApp: 'VSCodium' },
+    { id: 'subl', name: 'Sublime Text', command: 'subl', macApp: 'Sublime Text' },
+  ];
+  if (platform === 'darwin') {
+    return [...editors, { id: 'files', name: 'Finder', command: 'open' }];
+  }
+  return [...editors.map(({ macApp: _macApp, ...rest }) => rest), { id: 'files', name: 'Files', command: 'xdg-open' }];
+}
+
+/** How an editor is started on a folder: the program to run and its arguments. */
+export function editorLaunch(platform: string, editor: EditorDef, dir: string): { command: string; args: string[] } {
+  if (platform === 'darwin' && editor.macApp) return { command: 'open', args: ['-a', editor.macApp, dir] };
+  return { command: editor.command, args: [dir] };
+}

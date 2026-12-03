@@ -21,7 +21,10 @@ import (
 )
 
 func TestFileDownloadAndUploadOverNoiseWS(t *testing.T) {
-	tmp := t.TempDir()
+	// Not t.TempDir(): the server notes a device's last connection when its connection ends, which can be a
+	// moment after this test has returned. t.TempDir() fails the test when the folder it is removing gains a
+	// file meanwhile (seen on macOS).
+	tmp := nonTmpServerTestDir(t, "transfer")
 	id, err := secure.LoadOrCreateIdentity(filepath.Join(tmp, "identity.json"))
 	if err != nil {
 		t.Fatalf("identity: %v", err)

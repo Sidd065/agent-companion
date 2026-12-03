@@ -53,19 +53,27 @@ export function parseOsc52(data: string): { targets: string; text: string } | nu
 
 /**
  * Which terminal key presses the app handles itself instead of sending to the shell.
- * These are the conventions of Linux terminal emulators: Ctrl+C must stay "interrupt",
- * so copy and paste take Shift.
+ * On Linux these are the conventions of its terminal emulators: Ctrl+C must stay "interrupt",
+ * so copy and paste take Shift. On a Mac copy and paste are on ⌘, which the shell never sees,
+ * so they are simply ⌘C and ⌘V as everywhere else there.
  */
-export function terminalClipboardAction(ev: {
-  type: string;
-  key: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  shiftKey: boolean;
-  altKey: boolean;
-}): 'copy' | 'paste' | null {
+export function terminalClipboardAction(
+  ev: {
+    type: string;
+    key: string;
+    ctrlKey: boolean;
+    metaKey: boolean;
+    shiftKey: boolean;
+    altKey: boolean;
+  },
+  mac = false,
+): 'copy' | 'paste' | null {
   if (ev.type !== 'keydown' || ev.altKey) return null;
   const key = ev.key.toLowerCase();
+  if (mac && ev.metaKey && !ev.ctrlKey && !ev.shiftKey) {
+    if (key === 'c') return 'copy';
+    if (key === 'v') return 'paste';
+  }
   const mod = ev.ctrlKey || ev.metaKey;
   if (mod && ev.shiftKey && key === 'c') return 'copy';
   if (mod && ev.shiftKey && key === 'v') return 'paste';

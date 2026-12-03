@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -108,7 +109,7 @@ func getPaths() paths {
 	p.config = envOr("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	p.config = filepath.Join(p.config, "agentc")
 	p.state = filepath.Join(envOr("XDG_STATE_HOME", filepath.Join(home, ".local", "state")), "agentc")
-	rt := runtimeBase(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid()), os.TempDir(), os.Getuid())
+	rt := runtimeBase(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid()), userTempDir(), os.Getuid())
 	p.runtime = filepath.Join(rt, "agentc")
 	p.share = filepath.Join(envOr("XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "agentc")
 	return p
@@ -130,6 +131,25 @@ func runtimeBase(env, userDir, tmp string, uid int) string {
 		return userDir
 	}
 	return filepath.Join(tmp, fmt.Sprintf("agentc-%d", uid))
+}
+
+// userTempDir is the temporary directory the daemon's runtime files go below
+// when there is no better place (no systemd): on macOS, always.
+//
+// macOS gives every user a private one (/var/folders/…/T/) and names it in
+// TMPDIR, but not everywhere: a command started by cron or over some ssh
+// setups has no TMPDIR and would look under /tmp, where the daemon is not. The
+// system is asked for the directory then, so that the daemon is found from
+// wherever the command is run.
+func userTempDir() string {
+	if runtime.GOOS == "darwin" && os.Getenv("TMPDIR") == "" {
+		if out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil {
+			if dir := strings.TrimSpace(string(out)); dir != "" {
+				return dir
+			}
+		}
+	}
+	return os.TempDir()
 }
 
 func envOr(k, def string) string {
@@ -1030,7 +1050,7 @@ func localPost(path string, in, out any) (int, error) {
 
 func notRunning(err error) int {
 	fmt.Println("agentc daemon: not running (" + err.Error() + ")")
-	fmt.Println("start it with: systemctl --user start agentc   (or: agentc install)")
+	fmt.Println(serviceStartHint())
 	return 1
 }
 
@@ -1623,45 +1643,6 @@ TimeoutStopSec=60
 WantedBy=default.target
 `
 
-func systemctl(args ...string) error {
-	out, err := exec.Command("systemctl", append([]string{"--user"}, args...)...).CombinedOutput()
-	if err != nil {
-		return fmt.Errorf("systemctl --user %s: %v %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
-	}
-	return nil
-}
-
-// migrateFromAgyc moves an older "agyc" install (Tailscale-era name) over.
-func migrateFromAgyc(p paths) {
-	unitDir := filepath.Join(envOr("XDG_CONFIG_HOME", filepath.Join(p.home, ".config")), "systemd", "user")
-	old := filepath.Join(unitDir, "agyc.service")
-	if _, err := os.Stat(old); err == nil {
-		_ = systemctl("disable", "--now", "agyc.service")
-		_ = os.Remove(old)
-		fmt.Println("removed the old agyc service")
-	}
-	if b := filepath.Join(p.home, ".local", "bin", "agyc"); fileExists(b) {
-		_ = os.Remove(b)
-	}
-	oldCfg := filepath.Join(filepath.Dir(p.config), "agyc")
-	for _, name := range []string{"firebase-service-account.json", "config.json"} {
-		src, dst := filepath.Join(oldCfg, name), filepath.Join(p.config, name)
-		if fileExists(src) && !fileExists(dst) {
-			_ = os.MkdirAll(p.config, 0o700)
-			if err := os.Rename(src, dst); err == nil {
-				fmt.Println("moved", src, "->", dst)
-			}
-		}
-	}
-	oldState := filepath.Join(filepath.Dir(p.state), "agyc")
-	if fileExists(filepath.Join(oldState, "sessions")) && !fileExists(filepath.Join(p.state, "sessions")) {
-		_ = os.MkdirAll(p.state, 0o700)
-		if err := os.Rename(filepath.Join(oldState, "sessions"), filepath.Join(p.state, "sessions")); err == nil {
-			fmt.Println("moved session metadata to", p.state)
-		}
-	}
-}
-
 func fileExists(p string) bool {
 	_, err := os.Stat(p)
 	return err == nil
@@ -1671,7 +1652,7 @@ func install(args []string) int {
 	p := getPaths()
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	port := fs.Int("port", 0, "local port (default 9473)")
-	noService := fs.Bool("no-service", false, "don't install/start the systemd user service")
+	noService := fs.Bool("no-service", false, "don't install/start the service (systemd on Linux, launchd on macOS)")
 	force := fs.Bool("force", false, "restart the daemon even while threads are at work")
 	_ = fs.Parse(args)
 	// Installing restarts the daemon, which ends whatever its agents are in the
@@ -1681,7 +1662,7 @@ func install(args []string) int {
 			return 3
 		}
 	}
-	migrateFromAgyc(p)
+	prepareInstall(p)
 	bin := filepath.Join(p.home, ".local", "bin")
 	_ = os.MkdirAll(bin, 0o755)
 	dst := filepath.Join(bin, "agentc")
@@ -1719,7 +1700,7 @@ func install(args []string) int {
 	// non-login shell such as `ssh host cmd` may not have.
 	cf := firstNonEmpty(cfg.Cloudflared, "cloudflared")
 	_, errHere := exec.LookPath(cf)
-	_, errService := lookPathIn(cf, servicePath(p.home))
+	_, errService := lookPathIn(cf, serviceSearchPath(p.home))
 	if errHere != nil && errService != nil && cfg.PublicURL == "" {
 		fmt.Println("warning: cloudflared is not installed; the daemon needs it for its public URL")
 		fmt.Println("         see https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/")
@@ -1727,23 +1708,9 @@ func install(args []string) int {
 	if *noService {
 		return 0
 	}
-	unitDir := filepath.Join(envOr("XDG_CONFIG_HOME", filepath.Join(p.home, ".config")), "systemd", "user")
-	_ = os.MkdirAll(unitDir, 0o755)
-	unit := filepath.Join(unitDir, "agentc.service")
-	if err := os.WriteFile(unit, []byte(fmt.Sprintf(unitTmpl, dst)), 0o644); err != nil {
-		fmt.Fprintln(os.Stderr, "write unit:", err)
+	if err := installService(p, dst); err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		return 1
-	}
-	fmt.Println("wrote", unit)
-	for _, c := range [][]string{{"daemon-reload"}, {"enable", "agentc.service"}, {"restart", "agentc.service"}} {
-		if err := systemctl(c...); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
-	}
-	fmt.Println("service enabled and started (systemctl --user status agentc)")
-	if out, err := exec.Command("loginctl", "show-user", os.Getenv("USER"), "-p", "Linger").Output(); err == nil && strings.TrimSpace(string(out)) == "Linger=no" {
-		fmt.Println("tip: run `loginctl enable-linger` so agentc keeps running when you log out")
 	}
 	// A fresh quick tunnel takes a few seconds; show its URL rather than
 	// "starting" (an upgrade adopts the running tunnel and returns at once).

@@ -4,10 +4,13 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openExternalSafe } from './shell.js';
+import { installMacBundle } from './updater-mac.js';
 import {
   compareVersions,
   detectInstallKind,
   isTrustedDownloadUrl,
+  macBundlePath,
+  macUpdateObstacle,
   manualInstallCommand,
   notesExcerpt,
   parseRelease,
@@ -26,8 +29,8 @@ import {
  *
  * Until now every release meant finding the download, saving a .deb and installing it by hand. Here the app
  * looks for a newer release, and on one click downloads the file that matches how it was installed, checks it
- * against the release's published checksums, installs it (a package needs the system's password prompt once)
- * and offers to restart.
+ * against the release's published checksums, installs it (a package needs the system's password prompt once;
+ * an AppImage and the Mac app are replaced where they are) and offers to restart.
  */
 
 export type UpdateStatus =
@@ -67,14 +70,17 @@ const EXTRA_ORIGIN = FEED_URL === RELEASES_FEED_URL ? undefined : new URL(FEED_U
 const CHECK_EVERY_MS = 6 * 60 * 60 * 1000;
 const FIRST_CHECK_AFTER_MS = 30_000;
 
+/** The processor the release files are picked for. Tests name one, so that they run the same on any machine. */
+const ARCH = (TEST && process.env.AGENTC_UPDATE_ARCH) || process.arch;
+
 function currentVersion(): string {
   return (TEST && process.env.AGENTC_UPDATE_CURRENT_VERSION) || app.getVersion();
 }
 
 function installKind(): InstallKind {
   const forced = TEST ? process.env.AGENTC_UPDATE_INSTALL_KIND : undefined;
-  if (forced === 'deb' || forced === 'appimage' || forced === 'unknown') return forced;
-  return detectInstallKind(process.env, process.execPath);
+  if (forced === 'deb' || forced === 'appimage' || forced === 'mac' || forced === 'unknown') return forced;
+  return detectInstallKind(process.env, process.execPath, process.platform);
 }
 
 export class Updater {
@@ -153,13 +159,18 @@ export class Updater {
     const release = this.release;
     if (!release || this.state.status === 'installed') return this.snapshot;
     const kind = this.state.kind;
-    const asset = pickAsset(release, kind, process.arch);
+    const asset = pickAsset(release, kind, ARCH);
     const sums = sumsAsset(release);
     if (!asset || !sums) {
-      // No file this copy can install by itself (a development run, another processor, or a release whose files
-      // are not where this app accepts them from): the page has them all.
+      // No file this copy can install by itself (a development run, another processor, a Mac app that runs
+      // from where it cannot be replaced, or a release whose files are not where this app accepts them from):
+      // the page has them all.
       openExternalSafe(release.pageUrl || RELEASES_PAGE_URL);
-      this.set({ status: 'manual', message: 'This release has no file the app can install by itself. The download page is open in your browser.' });
+      const obstacle = process.platform === 'darwin' ? macUpdateObstacle(process.execPath) : '';
+      this.set({
+        status: 'manual',
+        message: obstacle || 'This release has no file the app can install by itself. The download page is open in your browser.',
+      });
       return this.snapshot;
     }
     this.busy = true;
@@ -193,7 +204,7 @@ export class Updater {
     if (!expected) throw new Error(`The release publishes no checksum for ${asset.name}`);
 
     fs.mkdirSync(this.updatesDir, { recursive: true, mode: 0o700 });
-    for (const old of fs.readdirSync(this.updatesDir)) fs.rmSync(path.join(this.updatesDir, old), { force: true });
+    for (const old of fs.readdirSync(this.updatesDir)) fs.rmSync(path.join(this.updatesDir, old), { recursive: true, force: true });
     const target = path.join(this.updatesDir, asset.name);
     const part = `${target}.part`;
 
@@ -230,12 +241,19 @@ export class Updater {
   }
 
   private async install(kind: InstallKind, file: string, version: string): Promise<void> {
+    // Tests must not install anything: note what would have run. The one exception is the test of the Mac app
+    // replacing itself, which runs a packaged copy from a folder of its own (AGENTC_UPDATE_REAL_INSTALL).
     if (TEST) {
-      // Tests must not install anything: note what would have run.
       (globalThis as Record<string, unknown>).__agentcUpdateInstall = { kind, file, version, command: manualInstallCommand(kind, file) };
       if (process.env.AGENTC_UPDATE_INSTALL_FAILS) {
         throw Object.assign(new Error('The system did not let the app install the package.'), { manual: true });
       }
+      if (!(kind === 'mac' && process.env.AGENTC_UPDATE_REAL_INSTALL)) return;
+    }
+    if (kind === 'mac') {
+      const bundle = macBundlePath(process.execPath);
+      if (!bundle) throw new Error('This copy does not run from the packaged app');
+      await installMacBundle({ zip: file, bundle, version, workDir: this.updatesDir });
       return;
     }
     if (kind === 'appimage') {

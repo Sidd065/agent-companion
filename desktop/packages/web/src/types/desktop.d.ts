@@ -24,7 +24,7 @@ export interface AppUpdateState {
   status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'installing' | 'installed' | 'manual' | 'error';
   current: string;
   /** How this copy was installed; `unknown` can only be pointed to the download page. */
-  kind: 'deb' | 'appimage' | 'unknown';
+  kind: 'deb' | 'appimage' | 'mac' | 'unknown';
   latest?: string;
   title?: string;
   notes?: string;
@@ -110,6 +110,10 @@ export interface DesktopBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onNotificationClick(cb: (target: { hostId?: string; sessionId?: string }) => void): () => void;
   onWindowFocus(cb: () => void): () => void;
+  /** macOS: the window went into or out of full screen (its buttons are hidden there). */
+  onFullScreenChange?(cb: (fullScreen: boolean) => void): () => void;
+  /** An entry of the menu bar that the page carries out: "settings", "new-thread". */
+  onAppCommand?(cb: (command: string) => void): () => void;
 }
 
 declare global {

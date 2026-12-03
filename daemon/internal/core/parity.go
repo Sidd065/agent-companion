@@ -57,15 +57,20 @@ type ManagedProcess struct {
 
 // HostHealth reports zero-spawn Linux memory, PSI pressure, load, and agent RSS.
 type HostHealth struct {
-	MemTotalKiB     int64            `json:"memTotalKiB"`
-	MemAvailableKiB int64            `json:"memAvailableKiB"`
-	MemUsedPct      float64          `json:"memUsedPct"`
-	PSISomeAvg10    float64          `json:"psiSomeAvg10"`
-	PSIFullAvg10    float64          `json:"psiFullAvg10"`
-	LoadAvg1        float64          `json:"loadAvg1"`
-	LoadAvg5        float64          `json:"loadAvg5"`
-	Processes       []ManagedProcess `json:"processes"`
-	CheckedAt       int64            `json:"checkedAt"`
+	MemTotalKiB     int64   `json:"memTotalKiB"`
+	MemAvailableKiB int64   `json:"memAvailableKiB"`
+	MemUsedPct      float64 `json:"memUsedPct"`
+	PSISomeAvg10    float64 `json:"psiSomeAvg10"`
+	PSIFullAvg10    float64 `json:"psiFullAvg10"`
+	// PSIUnavailable: this computer does not measure memory pressure (macOS;
+	// a Linux kernel without PSI). The two figures above are then zero for
+	// "not measured". Left out when it is measured, which is also what a
+	// daemon from before this field says.
+	PSIUnavailable bool             `json:"psiUnavailable,omitempty"`
+	LoadAvg1       float64          `json:"loadAvg1"`
+	LoadAvg5       float64          `json:"loadAvg5"`
+	Processes      []ManagedProcess `json:"processes"`
+	CheckedAt      int64            `json:"checkedAt"`
 }
 
 func (m *Manager) isAgyID(id string) bool {
@@ -778,6 +783,7 @@ func (m *Manager) HostHealth() HostHealth {
 		h.MemUsedPct = float64(h.MemTotalKiB-h.MemAvailableKiB) * 100.0 / float64(h.MemTotalKiB)
 	}
 	h.PSISomeAvg10, h.PSIFullAvg10 = host.PSISomeAvg10, host.PSIFullAvg10
+	h.PSIUnavailable = !host.PSIKnown
 	h.LoadAvg1, h.LoadAvg5 = host.LoadAvg1, host.LoadAvg5
 
 	for _, s := range m.all() {

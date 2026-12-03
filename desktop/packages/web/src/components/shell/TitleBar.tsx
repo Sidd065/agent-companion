@@ -16,6 +16,8 @@ import {
 } from 'lucide-react';
 import { threadMenu } from '../../menus/sidebarMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { shortcutLabel } from '../../state/keybindings.js';
+import { isMacPlatform, windowButtonsRoom } from '../../utils/platform.js';
 import { useThreadActions } from '../../state/threadActions.js';
 import { copyEntry, openContextMenu } from '../../utils/contextMenu.js';
 import { UpdatePill } from './UpdateControl.js';
@@ -150,20 +152,28 @@ export const TitleBar: React.FC = () => {
     setPairModalOpen,
     openSettingsTab,
     pushToast,
+    settings,
   } = useApp();
+  // The shortcuts as they are on this computer, and as the user has set them.
+  const keys = (id: string) => shortcutLabel(settings.keybindings, id);
+
+  const [fullScreen, setFullScreen] = useState(false);
+  useEffect(() => window.agentcDesktop?.onFullScreenChange?.(setFullScreen), []);
 
   const projectName = activeHost?.projects.find((p) => p.id === activeSession?.projectId)?.name;
 
   return (
     <header
       className="app-drag h-[38px] shrink-0 flex items-center justify-between px-3 border-b border-[var(--border)] bg-[var(--bg-sidebar)] select-none"
-      style={{ paddingRight: window.agentcDesktop ? '138px' : '12px' }}
+      // Room for the window's own buttons, which sit on top of this bar: three on the right on Linux, the
+      // three coloured ones on the left on a Mac (gone in full screen).
+      style={windowButtonsRoom(Boolean(window.agentcDesktop), isMacPlatform(), fullScreen)}
     >
       <div className="app-no-drag flex items-center gap-1.5 min-w-0 flex-1 mr-2 overflow-hidden">
         <button
           type="button"
           data-testid="toggle-sidebar-btn"
-          title="Toggle Sidebar (Ctrl+B)"
+          title={`Toggle Sidebar (${keys('toggleSidebar')})`}
           onClick={() => setSidebarOpen((v) => !v)}
           className={`p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${sidebarOpen ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'}`}
         >
@@ -248,11 +258,11 @@ export const TitleBar: React.FC = () => {
           data-testid="command-palette-btn"
           onClick={() => setCommandPaletteOpen(true)}
           className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] cursor-pointer mr-1"
-          title="Command Palette (Ctrl+K)"
+          title={`Command Palette (${keys('commandPalette')})`}
         >
           <Command className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Search</span>
-          <kbd className="text-[10px] text-[var(--text-muted)] bg-[var(--bg-elevated)] px-1 rounded">Ctrl+K</kbd>
+          <kbd className="text-[10px] text-[var(--text-muted)] bg-[var(--bg-elevated)] px-1 rounded">{keys('commandPalette')}</kbd>
         </button>
 
         <button
@@ -270,7 +280,7 @@ export const TitleBar: React.FC = () => {
           type="button"
           data-testid="usage-view-btn"
           onClick={() => setViewMode(viewMode === 'usage' ? (activeSession ? 'thread' : 'draft') : 'usage')}
-          title="Usage & Cost Dashboard (Ctrl+U)"
+          title={`Usage & Cost Dashboard (${keys('openUsage')})`}
           className={`p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${viewMode === 'usage' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
         >
           <Activity className="w-4 h-4" />
@@ -292,7 +302,7 @@ export const TitleBar: React.FC = () => {
           <button
             type="button"
             data-testid="open-notes-btn"
-            title="Session Notes (Ctrl+Shift+N)"
+            title={`Session Notes (${keys('openSessionNotes')})`}
             onClick={() => openRightTab({ id: 'notes', kind: 'notes', title: 'Notes' })}
             className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--accent)] cursor-pointer"
           >
@@ -313,7 +323,7 @@ export const TitleBar: React.FC = () => {
         <button
           type="button"
           data-testid="toggle-terminal-btn"
-          title="Toggle Terminal Drawer (Ctrl+J)"
+          title={`Toggle Terminal Drawer (${keys('toggleTerminal')})`}
           onClick={() => setTerminalDrawerOpen((v) => !v)}
           className={`p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${terminalDrawerOpen ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
         >
@@ -323,7 +333,7 @@ export const TitleBar: React.FC = () => {
         <button
           type="button"
           data-testid="toggle-right-panel-btn"
-          title="Toggle Right Panel (Ctrl+Alt+B)"
+          title={`Toggle Right Panel (${keys('toggleRightPanel')})`}
           onClick={() => {
             if (!rightPanelOpen && rightTabs.length === 0) {
               openRightTab({ id: 'diff', kind: 'diff', title: 'Diff', diffScope: 'uncommitted' });
@@ -339,7 +349,7 @@ export const TitleBar: React.FC = () => {
         <button
           type="button"
           data-testid="open-settings-btn"
-          title="Settings (Ctrl+,)"
+          title={`Settings (${keys('openSettings')})`}
           onClick={() => openSettingsTab('general')}
           className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
         >

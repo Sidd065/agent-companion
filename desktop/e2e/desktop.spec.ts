@@ -703,7 +703,9 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
     await expect(codexCard).toContainText('Stored (***)');
     // Input MUST remain write-only (never prefilled with "***")
     await expect(keyInput).toHaveValue('');
-    expect(mockOR.getLastAuthHeader()).toBe('Bearer sk-or-e2e-secret-999');
+    // The daemon asks OpenRouter for its models with the new key; that request can arrive a moment after the
+    // badge has changed.
+    await expect.poll(() => mockOR.getLastAuthHeader(), { timeout: 15_000 }).toBe('Bearer sk-or-e2e-secret-999');
 
     // 2. Save a non-secret setting while key input is blank -> MUST preserve stored secret ("***" invariant)!
     await win.getByTestId('codex-default-model-input').fill('google/gemini-3-flash-preview');
@@ -827,8 +829,13 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
     expect(msg3Text).toContain('Staging');
 
     // Expand completed turn work-log and verify inline edit diffs WITHOUT raw {"type":"diff"} JSON dump
-    await win.getByRole('button', { name: /Worked for/i }).last().click();
     const editRows = win.getByTestId('tool-row').filter({ hasText: /Edit|Write/i });
+    // The work log of a turn folds away a moment after the turn ends. Depending on how fast the machine is,
+    // this arrives before or after that: open it only when it is closed.
+    await expect(async () => {
+      if (!(await editRows.first().isVisible())) await win.getByRole('button', { name: /Worked for/i }).last().click();
+      await expect(editRows.first()).toBeVisible({ timeout: 2_000 });
+    }).toPass({ timeout: 20_000 });
     const editCount = await editRows.count();
     expect(editCount).toBeGreaterThanOrEqual(2);
     for (let i = 0; i < editCount; i++) {

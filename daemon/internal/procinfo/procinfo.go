@@ -25,8 +25,12 @@ type Host struct {
 	MemAvailableKiB int64
 	// PSISomeAvg10 and PSIFullAvg10 are the share of the last ten seconds in
 	// which some, or all, tasks waited for memory (Linux /proc/pressure).
+	// PSIKnown says whether the system measures this at all: macOS does not,
+	// and neither does a Linux kernel started without it. Zero then means
+	// "not measured", not "no pressure".
 	PSISomeAvg10 float64
 	PSIFullAvg10 float64
+	PSIKnown     bool
 	LoadAvg1     float64
 	LoadAvg5     float64
 }

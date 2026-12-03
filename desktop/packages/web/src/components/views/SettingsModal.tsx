@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmAction } from '../shell/ConfirmDialog.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
+import { isMacPlatform } from '../../utils/platform.js';
 import {
   Activity,
   Archive,
@@ -923,7 +924,7 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
                   <div>
                     <div className="font-medium">Send message shortcut</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Choose whether Enter or Ctrl+Enter submits</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">Choose whether Enter or {displayChord('mod+enter')} submits</div>
                   </div>
                   <select
                     value={settings.sendShortcut}
@@ -931,7 +932,7 @@ export const SettingsModal: React.FC = () => {
                     className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1"
                   >
                     <option value="enter">Enter (Shift+Enter newline)</option>
-                    <option value="mod-enter">Ctrl+Enter (Enter newline)</option>
+                    <option value="mod-enter">{displayChord('mod+enter')} (Enter newline)</option>
                   </select>
                 </div>
 
@@ -951,8 +952,10 @@ export const SettingsModal: React.FC = () => {
                 </div>
 
                 {[
-                  ['notificationsEnabled', 'Desktop notifications', 'Master toggle for system notifications on Linux'],
-                  ['closeToTray', 'Close window to system tray', 'Keep Agent Companion running in the tray on Linux'],
+                  ['notificationsEnabled', 'Desktop notifications', 'Master toggle for system notifications'],
+                  isMacPlatform()
+                    ? ['closeToTray', 'Keep running when the window is closed', 'Closing the window leaves Agent Companion in the Dock, connected and notifying; click its icon to bring the window back']
+                    : ['closeToTray', 'Close window to system tray', 'Keep Agent Companion running in the tray'],
                   ['showWorkingShelf', 'Show Working Shelf in sidebar', 'Pin active & pending-approval threads at the top'],
                   ['groupByProject', 'Group threads by Project', 'Organize sidebar threads under their project folders'],
                 ].map(([key, title, desc]) => (
@@ -2276,7 +2279,7 @@ export const SettingsModal: React.FC = () => {
             {effectiveTab === 'health' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <div className="font-medium">Linux Daemon Host Health &amp; Memory Pressure (PSI)</div>
+                  <div className="font-medium">Host health: memory, load and agent processes</div>
                   <button
                     type="button"
                     onClick={() => void loadHostHealth()}
@@ -2297,14 +2300,29 @@ export const SettingsModal: React.FC = () => {
                           {Math.round(health.memAvailableKiB / 1024)} MiB free
                         </div>
                       </div>
-                      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">PSI some avg10</div>
-                        <div className="text-lg font-mono font-semibold mt-0.5">{health.psiSomeAvg10.toFixed(2)}%</div>
-                      </div>
-                      <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
-                        <div className="text-[10.5px] text-[var(--text-muted)]">PSI full avg10</div>
-                        <div className="text-lg font-mono font-semibold mt-0.5">{health.psiFullAvg10.toFixed(2)}%</div>
-                      </div>
+                      {/* How much of the last ten seconds programs spent waiting for memory. Linux measures it
+                          (when the kernel was started with it); macOS has no such figure. */}
+                      {health.psiUnavailable ? (
+                        <div
+                          data-testid="health-pressure-unavailable"
+                          className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 sm:col-span-2"
+                        >
+                          <div className="text-[10.5px] text-[var(--text-muted)]">Memory pressure</div>
+                          <div className="text-lg font-mono font-semibold mt-0.5 text-[var(--text-muted)]">—</div>
+                          <div className="text-[10px] text-[var(--text-muted)]">Not measured on this computer</div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
+                            <div className="text-[10.5px] text-[var(--text-muted)]">PSI some avg10</div>
+                            <div className="text-lg font-mono font-semibold mt-0.5">{health.psiSomeAvg10.toFixed(2)}%</div>
+                          </div>
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
+                            <div className="text-[10.5px] text-[var(--text-muted)]">PSI full avg10</div>
+                            <div className="text-lg font-mono font-semibold mt-0.5">{health.psiFullAvg10.toFixed(2)}%</div>
+                          </div>
+                        </>
+                      )}
                       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
                         <div className="text-[10.5px] text-[var(--text-muted)]">Load Average</div>
                         <div className="text-lg font-mono font-semibold mt-0.5">
@@ -2407,9 +2425,9 @@ export const SettingsModal: React.FC = () => {
               <div className="space-y-3 text-xs text-[var(--text-secondary)]">
                 <div className="text-base font-semibold text-[var(--text-primary)]">Agent Companion Desktop</div>
                 <p>
-                  Thin, high-resilience Linux desktop workbench talking end-to-end encrypted Noise_IK / Noise_IKpsk1
-                  WebSockets to standalone <code className="font-mono">agentc</code> daemons across local and remote Linux
-                  hosts.
+                  Thin, high-resilience desktop workbench for Linux and macOS, talking end-to-end encrypted Noise_IK /
+                  Noise_IKpsk1 WebSockets to standalone <code className="font-mono">agentc</code> daemons on this and
+                  other computers.
                 </p>
                 <AboutUpdates autoCheck={settings.autoUpdateCheck !== false} onAutoCheck={(v) => updateSettings({ autoUpdateCheck: v })} />
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">

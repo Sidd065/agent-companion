@@ -451,6 +451,7 @@ export interface HostHealth {
   memUsedPct: number;
   psiSomeAvg10: number;
   psiFullAvg10: number;
+  psiUnavailable?: boolean;
   loadAvg1: number;
   loadAvg5: number;
   processes: ManagedProcess[];

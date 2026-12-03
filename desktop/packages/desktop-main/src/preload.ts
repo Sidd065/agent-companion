@@ -97,13 +97,17 @@ export interface DesktopBridge {
   onDeepLink(cb: (url: string) => void): () => void;
   onNotificationClick(cb: (target: { hostId?: string; sessionId?: string }) => void): () => void;
   onWindowFocus(cb: () => void): () => void;
+  /** macOS: the window went into or out of full screen (its buttons are hidden there). */
+  onFullScreenChange(cb: (fullScreen: boolean) => void): () => void;
+  /** An entry of the menu bar that the page carries out: "settings", "new-thread". */
+  onAppCommand(cb: (command: string) => void): () => void;
 }
 
 const bridge: DesktopBridge = {
   isDesktop: true,
   platform: process.platform,
   version: process.env.AGENTC_DESKTOP_VERSION || '0.6.9',
-  hostname: process.env.HOSTNAME || 'linux-desktop',
+  hostname: process.env.HOSTNAME || (process.platform === 'darwin' ? 'mac' : 'linux-desktop'),
   loadHosts: () => ipcRenderer.invoke('store:hosts:load'),
   saveHosts: (hosts) => ipcRenderer.invoke('store:hosts:save', hosts),
   loadSettings: () => ipcRenderer.invoke('store:settings:load'),
@@ -164,6 +168,16 @@ const bridge: DesktopBridge = {
     const listener = () => cb();
     ipcRenderer.on('window:focus', listener);
     return () => ipcRenderer.removeListener('window:focus', listener);
+  },
+  onFullScreenChange: (cb) => {
+    const listener = (_: unknown, full: boolean) => cb(Boolean(full));
+    ipcRenderer.on('window:fullScreen', listener);
+    return () => ipcRenderer.removeListener('window:fullScreen', listener);
+  },
+  onAppCommand: (cb) => {
+    const listener = (_: unknown, command: string) => cb(command);
+    ipcRenderer.on('app:command', listener);
+    return () => ipcRenderer.removeListener('app:command', listener);
   },
 };
 

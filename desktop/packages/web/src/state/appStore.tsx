@@ -31,6 +31,7 @@ import type {
 } from '@agentc/protocol';
 import type { DetectedEditor, LocalDaemonStatus } from '../types/desktop.js';
 import { buildProviderUpsertPayload } from '../utils/codexModels.js';
+import { clientPlatform } from '../utils/platform.js';
 import {
   clearWorkspacePinnedTabs,
   computeDraftForHostSwitch,
@@ -1072,7 +1073,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           deviceName: window.agentcDesktop?.hostname
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
-          platform: window.agentcDesktop ? 'linux-desktop' : 'web',
+          platform: clientPlatform(),
           appVersion: window.agentcDesktop?.version ?? '0.6.9',
         },
       );
@@ -1225,7 +1226,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deviceName: window.agentcDesktop?.hostname
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
-        platform: window.agentcDesktop ? 'linux-desktop' : 'web',
+        platform: clientPlatform(),
         appVersion: window.agentcDesktop?.version ?? '0.6.9',
         isLocal,
       });
@@ -1362,6 +1363,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     },
     [callHost],
+  );
+
+  // macOS: "Settings…" and "New Thread" in the menu bar at the top of the screen.
+  useEffect(
+    () =>
+      window.agentcDesktop?.onAppCommand?.((command) => {
+        if (command === 'settings') openSettingsTab('general');
+        else if (command === 'new-thread') openDraft();
+      }),
+    [openSettingsTab, openDraft],
   );
 
   // Right-panel tab management with pure updaters and Ctrl+Shift+T reopen stack (up to 20 tabs)

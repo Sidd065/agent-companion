@@ -10,12 +10,15 @@ import {
   type WebContents,
 } from 'electron';
 import {
+  applicationMenuModel,
   buildContextMenuModel,
   isAppDocument,
   isExternalUrl,
   pickDefaultSpellLanguage,
   sanitizeAppMenu,
   spellLanguageChoices,
+  type AppMenuCommand,
+  type AppMenuEntry,
   type AppMenuItem,
 } from './shell-policy.js';
 
@@ -243,51 +246,23 @@ export function ensureSpellcheckLanguage(ses: Session): void {
 }
 
 /**
- * Replaces Electron's default menu. The menu bar stays hidden, but its
- * shortcuts are live, and two of the defaults are harmful here: Ctrl+W closes
- * the window (in a terminal it means "delete the previous word") and Ctrl+R
- * reloads the app in the middle of whatever the user was doing.
+ * Replaces Electron's default menu with the app's own (see applicationMenuModel for what is in it and why).
+ * `onCommand` is told about the entries that are the app's business: quitting, and on macOS opening Settings
+ * and starting a thread from the menu.
  */
-export function installApplicationMenu(opts: { onQuit: () => void }): void {
-  const template: MenuItemConstructorOptions[] = [
-    {
-      label: 'File',
-      submenu: [
-        { role: 'close', label: 'Close Window', accelerator: 'CmdOrCtrl+Shift+W' },
-        { label: 'Quit', accelerator: 'CmdOrCtrl+Q', click: opts.onQuit },
-      ],
-    },
-    {
-      label: 'Edit',
-      submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
-        { type: 'separator' },
-        { role: 'cut' },
-        { role: 'copy' },
-        { role: 'paste' },
-        { role: 'selectAll' },
-      ],
-    },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload', accelerator: 'CmdOrCtrl+Shift+R' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
-        { role: 'resetZoom' },
-        { role: 'zoomIn' },
-        // Ctrl+= without Shift, which is what most keyboards send for "zoom in".
-        { role: 'zoomIn', accelerator: 'CmdOrCtrl+=', visible: false },
-        { role: 'zoomOut' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' },
-      ],
-    },
-    {
-      label: 'Window',
-      submenu: [{ role: 'minimize' }],
-    },
-  ];
-  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+export function installApplicationMenu(opts: { onCommand: (command: AppMenuCommand) => void }): void {
+  const toTemplate = (entries: AppMenuEntry[]): MenuItemConstructorOptions[] =>
+    entries.map((e): MenuItemConstructorOptions => {
+      if (e.type === 'separator') return { type: 'separator' };
+      const item: MenuItemConstructorOptions = {};
+      if (e.role) item.role = e.role as MenuItemConstructorOptions['role'];
+      if (e.label) item.label = e.label;
+      if (e.accelerator) item.accelerator = e.accelerator;
+      if (e.visible === false) item.visible = false;
+      if (e.submenu) item.submenu = toTemplate(e.submenu);
+      const command = e.command;
+      if (command) item.click = () => opts.onCommand(command);
+      return item;
+    });
+  Menu.setApplicationMenu(Menu.buildFromTemplate(toTemplate(applicationMenuModel(process.platform, app.name))));
 }

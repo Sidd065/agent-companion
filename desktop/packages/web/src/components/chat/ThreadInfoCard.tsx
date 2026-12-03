@@ -231,7 +231,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
       const ok = await window.agentcDesktop.openInEditor(editorId, cwd);
       if (!ok) pushToast({ text: 'Could not launch editor', level: 'error' });
     } else {
-      pushToast({ text: `Editor launch requires Linux desktop app (${cwd})`, level: 'info' });
+      pushToast({ text: `Opening an editor needs the desktop app (${cwd})`, level: 'info' });
     }
   };
 

@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -107,8 +108,18 @@ func TestHost(t *testing.T) {
 	if h.LoadAvg1 < 0 || h.LoadAvg1 > 4096 || h.LoadAvg5 < 0 || h.LoadAvg5 > 4096 {
 		t.Fatalf("load averages = %v, %v", h.LoadAvg1, h.LoadAvg5)
 	}
-	t.Logf("memory %d MiB, available %d MiB, load %.2f %.2f, pressure %.2f %.2f",
-		h.MemTotalKiB/1024, h.MemAvailableKiB/1024, h.LoadAvg1, h.LoadAvg5, h.PSISomeAvg10, h.PSIFullAvg10)
+	// macOS has no such figure; a Linux kernel may or may not (it is a start-up option).
+	if runtime.GOOS == "darwin" && h.PSIKnown {
+		t.Fatal("memory pressure reported as measured on macOS")
+	}
+	if _, err := os.Stat("/proc/pressure/memory"); (err == nil) != h.PSIKnown {
+		t.Fatalf("PSIKnown = %v, but reading /proc/pressure/memory gives: %v", h.PSIKnown, err)
+	}
+	if !h.PSIKnown && (h.PSISomeAvg10 != 0 || h.PSIFullAvg10 != 0) {
+		t.Fatalf("pressure figures %v %v without a measurement", h.PSISomeAvg10, h.PSIFullAvg10)
+	}
+	t.Logf("memory %d MiB, available %d MiB, load %.2f %.2f, pressure %.2f %.2f (measured: %v)",
+		h.MemTotalKiB/1024, h.MemAvailableKiB/1024, h.LoadAvg1, h.LoadAvg5, h.PSISomeAvg10, h.PSIFullAvg10, h.PSIKnown)
 }
 
 // What macOS hands back, read on any system.

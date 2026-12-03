@@ -209,7 +209,7 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
         <h1 className="text-xl font-semibold mb-2">Welcome to Agent Companion</h1>
         <p className="text-sm text-[var(--text-secondary)] max-w-md mb-6">
           Connect to your local <code className="font-mono">agentc</code> daemon with one click, or paste a pairing link
-          from <code className="font-mono">agentc pair</code> on any remote Linux host.
+          from <code className="font-mono">agentc pair</code> on any other computer that runs it.
         </p>
         <button
           type="button"

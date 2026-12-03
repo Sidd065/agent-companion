@@ -30,6 +30,23 @@ describe('terminal copy and paste keys', () => {
     expect(terminalClipboardAction(key('C', { ctrl: true, shift: true, alt: true }))).toBeNull();
     expect(terminalClipboardAction(key('C', { ctrl: true, shift: true }, 'keyup'))).toBeNull();
   });
+
+  it('on a Mac copy and paste are ⌘C and ⌘V, as everywhere else there', () => {
+    expect(terminalClipboardAction(key('c', { meta: true }), true)).toBe('copy');
+    expect(terminalClipboardAction(key('v', { meta: true }), true)).toBe('paste');
+    // Control still goes to the shell: Ctrl+C interrupts on a Mac too.
+    expect(terminalClipboardAction(key('c', { ctrl: true }), true)).toBeNull();
+    expect(terminalClipboardAction(key('v', { ctrl: true }), true)).toBeNull();
+    expect(terminalClipboardAction(key('w', { ctrl: true }), true)).toBeNull();
+    // Other ⌘ keys are the app's shortcuts, not the terminal's.
+    expect(terminalClipboardAction(key('k', { meta: true }), true)).toBeNull();
+    expect(terminalClipboardAction(key('c', { meta: true }, 'keyup'), true)).toBeNull();
+  });
+
+  it('on Linux the same keys with the Super key held do nothing here', () => {
+    expect(terminalClipboardAction(key('c', { meta: true }))).toBeNull();
+    expect(terminalClipboardAction(key('v', { meta: true }))).toBeNull();
+  });
 });
 
 describe('text copied inside the host terminal (OSC 52)', () => {

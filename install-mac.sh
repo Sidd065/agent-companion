@@ -1,17 +1,25 @@
 #!/usr/bin/env bash
 # Agent Companion — macOS installer.
 #
-# Builds the agentc daemon from this checkout, installs it to ~/.local/bin and
-# runs it as a launchd user agent (the macOS stand-in for the Linux systemd
-# user service). Optionally builds the desktop app into /Applications.
+# Builds the agentc daemon from this checkout and has it install itself: the
+# binary into ~/.local/bin and a launchd agent that keeps it running (what the
+# systemd user service is on Linux). Optionally builds the desktop app into
+# /Applications.
 #
 #   ./install-mac.sh                 install / upgrade the daemon
 #   ./install-mac.sh --desktop       also build and install "Agent Companion.app"
 #   ./install-mac.sh --port 9500     use another local port (default 9473)
+#   ./install-mac.sh --force         upgrade even while agents are at work
 #   ./install-mac.sh --uninstall     stop and remove the daemon service and binaries
 #                                    (keeps ~/.config/agentc and ~/.local/state/agentc)
 #
 # Re-running it upgrades in place; the tunnel URL and paired devices are kept.
+# An upgrade restarts the daemon, which ends what its agents are in the middle
+# of: if any are at work it says which and asks first.
+#
+# This script only gathers what is needed (Homebrew packages, a build). The
+# installing is `agentc install`, the same command as on Linux: with a daemon
+# binary from a release, run that directly instead.
 
 set -euo pipefail
 
@@ -24,6 +32,7 @@ DOMAIN="gui/$(id -u)"
 
 WITH_DESKTOP=0
 UNINSTALL=0
+FORCE=0
 PORT=""
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
@@ -35,8 +44,9 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --desktop) WITH_DESKTOP=1 ;;
     --uninstall) UNINSTALL=1 ;;
+    --force) FORCE=1 ;;
     --port) PORT="${2:?--port needs a value}"; shift ;;
-    -h|--help) sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown option: $1 (try --help)" ;;
   esac
   shift
@@ -123,79 +133,23 @@ VERSION="$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$REPO/desktop/package.js
 echo "built agentc ${VERSION:-dev} ($(uname -m))"
 
 # ---------------------------------------------------------------- install
-step "Installing agentc to $BIN_DIR"
-stop_service   # so the binary isn't replaced under a running daemon
-install_args=(install --no-service)
+step "Installing agentc and its launchd service ($LABEL)"
+# agentc puts itself and its links into ~/.local/bin, writes the launchd agent and (re)starts it. Before it
+# restarts a daemon whose agents are at work it says what that would interrupt and asks; it ends with 3 when
+# the answer is no (or there is nobody to ask), and has changed nothing then.
+install_args=(install)
 [[ -n "$PORT" ]] && install_args+=(--port "$PORT")
+[[ $FORCE == 1 ]] && install_args+=(--force)
+set +e
 "$BUILD_DIR/agentc" "${install_args[@]}"
-
-# ---------------------------------------------------------------- launchd
-step "Setting up the launchd service ($LABEL)"
-mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
-
-# launchd starts agents with a bare PATH; give the daemon the one this shell
-# has (Homebrew, the agents' install dirs), with ~/.local/bin first.
-SVC_PATH="$BIN_DIR"
-for d in /opt/homebrew/bin /opt/homebrew/sbin /usr/local/bin $(tr ':' ' ' <<<"$PATH") /usr/bin /bin /usr/sbin /sbin; do
-  [[ -d "$d" && ":$SVC_PATH:" != *":$d:"* ]] && SVC_PATH="$SVC_PATH:$d"
-done
-# Pin TMPDIR so the daemon's local socket is where the desktop app looks for it.
-SVC_TMP="$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null || echo "${TMPDIR:-/tmp/}")"
-
-xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' <<<"$1"; }
-
-cat >"$PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>$LABEL</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$(xml "$BIN_DIR/agentc")</string>
-    <string>serve</string>
-  </array>
-  <key>WorkingDirectory</key>
-  <string>$(xml "$HOME")</string>
-  <key>EnvironmentVariables</key>
-  <dict>
-    <key>PATH</key>
-    <string>$(xml "$SVC_PATH")</string>
-    <key>HOME</key>
-    <string>$(xml "$HOME")</string>
-    <key>TMPDIR</key>
-    <string>$(xml "$SVC_TMP")</string>
-    <key>LANG</key>
-    <string>${LANG:-en_US.UTF-8}</string>
-  </dict>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>KeepAlive</key>
-  <true/>
-  <key>ThrottleInterval</key>
-  <integer>3</integer>
-  <!-- Like systemd KillMode=process: stopping the daemon leaves tmux terminals and
-       the cloudflared tunnel running, so the tunnel URL survives restarts/upgrades. -->
-  <key>AbandonProcessGroup</key>
-  <true/>
-  <key>ExitTimeOut</key>
-  <integer>60</integer>
-  <key>ProcessType</key>
-  <string>Interactive</string>
-  <key>StandardOutPath</key>
-  <string>$(xml "$LOG_DIR/agentc.log")</string>
-  <key>StandardErrorPath</key>
-  <string>$(xml "$LOG_DIR/agentc.log")</string>
-</dict>
-</plist>
-EOF
-plutil -lint "$PLIST" >/dev/null || die "generated plist is invalid: $PLIST"
-echo "wrote $PLIST"
-
-launchctl bootstrap "$DOMAIN" "$PLIST"
-launchctl enable "$DOMAIN/$LABEL" 2>/dev/null || true
-echo "service started (logs: $LOG_DIR/agentc.log)"
+code=$?
+set -e
+if [[ $code -eq 3 ]]; then
+  echo
+  bold "Not upgraded: the running daemon was left as it is."
+  exit 3
+fi
+[[ $code -eq 0 ]] || die "agentc install failed (see above, and $LOG_DIR/agentc.log)"
 
 # ----------------------------------------------------------- PATH in shell
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
@@ -226,21 +180,11 @@ if [[ $WITH_DESKTOP == 1 ]]; then
   [[ -n "$dmg" ]] && echo "shareable disk image: $dmg"
 fi
 
-# ------------------------------------------------------------------ status
-step "Waiting for the daemon"
-# A fresh Cloudflare quick tunnel takes a few seconds to get its public URL.
-for _ in $(seq 1 60); do
-  out="$("$BIN_DIR/agentc" status 2>/dev/null || true)"
-  if grep -qE 'public URL: +https?://|, error' <<<"$out"; then break; fi
-  sleep 0.5
-done
-"$BIN_DIR/agentc" status || warn "agentc isn't answering yet; check $LOG_DIR/agentc.log"
-
 echo
 bold "Agent Companion is installed."
 echo "  Pair a phone or the desktop app:  agentc pair"
 echo "  Status:                           agentc status"
-echo "  Restart the daemon:               launchctl kickstart -k $DOMAIN/$LABEL"
+echo "  Restart the daemon:               agentc install   (says first what a restart would interrupt)"
 echo "  Logs:                             tail -f $LOG_DIR/agentc.log"
 echo "  Uninstall:                        $REPO/install-mac.sh --uninstall"
 [[ $WITH_DESKTOP == 1 ]] && echo "  Desktop app:                      open -a 'Agent Companion'"

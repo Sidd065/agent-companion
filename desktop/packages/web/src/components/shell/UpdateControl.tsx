@@ -6,7 +6,8 @@ import { useEscapeToClose } from '../../utils/escapeStack.js';
 
 /**
  * The app updating itself: a short label in the title bar when a newer version exists, and a dialog that does
- * the whole update on one click: download, check, install (the system asks for the password once), restart.
+ * the whole update on one click: download, check, install (for a Linux package the system asks for the password
+ * once; an AppImage and the Mac app are replaced where they are), restart.
  */
 export const UpdatePill: React.FC = () => {
   const state = useAppUpdate();
@@ -95,7 +96,11 @@ export const UpdateDialog: React.FC<{ state: AppUpdateState; onClose: () => void
             {state.message && <p className="text-[var(--warning)]">{state.message}</p>}
             {state.command && (
               <>
-                <p className="text-[var(--text-secondary)]">Run this in a terminal, then restart the app:</p>
+                <p className="text-[var(--text-secondary)]">
+                  {state.kind === 'mac'
+                    ? 'Run this in a terminal (or open the file from the Finder). It unpacks the new app next to the download: quit this one, drag the new one into Applications over it, and open it.'
+                    : 'Run this in a terminal, then restart the app:'}
+                </p>
                 <div className="flex items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-primary)]">
                   <span className="min-w-0 flex-1 break-all" data-testid="update-command">
                     {state.command}

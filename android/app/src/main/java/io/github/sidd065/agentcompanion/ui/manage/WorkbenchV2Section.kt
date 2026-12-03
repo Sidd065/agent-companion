@@ -392,7 +392,7 @@ fun WorkbenchV2Section(
                 Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Host Health & Memory Pressure (PSI)", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        "RAM ${"%.1f".format(h.memUsedPct)}% (${h.memAvailableKiB / 1024} MiB free) · PSI ${"%.2f".format(h.psiSomeAvg10)}% · Load ${"%.2f".format(h.loadAvg1)}",
+                        hostHealthLine(h),
                         style = MaterialTheme.typography.bodySmall,
                         fontFamily = FontFamily.Monospace,
                         color = if (h.memUsedPct > 85.0) ex.danger else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1050,6 +1050,17 @@ private fun ProvidersCard(
             )
         }
     }
+}
+
+/**
+ * A computer's memory and load in one line. The pressure figure (how much of the last ten seconds programs
+ * spent waiting for memory) is a Linux measurement: a Mac does not have it, and saying "PSI 0.00%" there
+ * would read as "no pressure" when it means "not measured".
+ */
+internal fun hostHealthLine(h: HostHealth): String {
+    val ram = "RAM ${"%.1f".format(h.memUsedPct)}% (${h.memAvailableKiB / 1024} MiB free)"
+    val load = "Load ${"%.2f".format(h.loadAvg1)}"
+    return if (h.psiUnavailable) "$ram · $load" else "$ram · PSI ${"%.2f".format(h.psiSomeAvg10)}% · $load"
 }
 
 fun buildScheduleTogglePayload(t: ScheduledTask, enabled: Boolean): JsonObject = params {
