@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agentc/internal/nettrust"
 )
 
 const (
@@ -87,6 +89,7 @@ func NewBridge(apiKey, upstreamURL string, maxOutputTokens int) (*Bridge, error)
 		client: &http.Client{
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
+				TLSClientConfig:       nettrust.TLSConfig(),
 				DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 				ForceAttemptHTTP2:     true,
 				MaxIdleConns:          32,

@@ -30,6 +30,7 @@ import (
 
 	"agentc/internal/agycli"
 	"agentc/internal/core"
+	"agentc/internal/nettrust"
 	"agentc/internal/providers"
 	"agentc/internal/push"
 	"agentc/internal/qrterm"
@@ -537,6 +538,10 @@ func serve(args []string) int {
 	}
 	listen := &opts.listen
 	apk := &opts.apk
+	// Before the first connection goes out (see nettrust: SSL_CERT_FILE on macOS).
+	if err := nettrust.Install(); err != nil {
+		log.Printf("%v (carrying on with the certificate authorities the system trusts)", err)
+	}
 	resolvedORKey, err := resolveOpenRouterKey(opts.openRouterKey, opts.openRouterKeyFile, cfg, p.home)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "serve: openrouter key file: %v\n", err)
