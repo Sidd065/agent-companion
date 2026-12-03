@@ -59,6 +59,7 @@ let updater: Updater | null = null;
 let rendererReady = false;
 let quitting = false;
 const pendingDeepLinks: string[] = [];
+const pendingCommands: string[] = [];
 
 function extractDeepLink(argv: string[]): string | null {
   for (const a of argv) {
@@ -476,6 +477,10 @@ function registerIpc(): void {
         mainWindow.webContents.send('app:deepLink', next);
       }
     }
+    while (pendingCommands.length > 0) {
+      const next = pendingCommands.shift();
+      if (next && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('app:command', next);
+    }
   });
 }
 
@@ -502,10 +507,9 @@ app.whenReady().then(() => {
       if (!mainWindow || mainWindow.isDestroyed()) mainWindow = createMainWindow();
       mainWindow.show();
       mainWindow.focus();
-      const win = mainWindow;
-      const send = () => win.webContents.send('app:command', command);
-      if (rendererReady) send();
-      else win.webContents.once('did-finish-load', () => setTimeout(send, 600));
+      // A window that was only just opened is told once its page says it is ready (as with pairing links).
+      if (rendererReady) mainWindow.webContents.send('app:command', command);
+      else pendingCommands.push(command);
     },
   });
   installWebviewDefaults();

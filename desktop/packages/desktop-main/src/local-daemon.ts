@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -25,6 +26,16 @@ export function findLocalSocket(): string | null {
     candidates.push(path.join(process.env.XDG_RUNTIME_DIR, 'agentc', 'agentc.sock'));
   }
   const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+  if (process.platform === 'darwin') {
+    // macOS: below the user's own temporary directory, as the system names it. TMPDIR usually says the same,
+    // but an app started from a shell or a tool can carry another one.
+    try {
+      const dir = execFileSync('/usr/bin/getconf', ['DARWIN_USER_TEMP_DIR'], { encoding: 'utf8', timeout: 3000 }).trim();
+      if (dir) candidates.push(path.join(dir, `agentc-${uid}`, 'agentc', 'agentc.sock'));
+    } catch {
+      // the next candidate covers the usual case
+    }
+  }
   candidates.push(path.join(os.tmpdir(), `agentc-${uid}`, 'agentc', 'agentc.sock'));
   candidates.push(path.join('/run/user', String(uid), 'agentc', 'agentc.sock'));
 

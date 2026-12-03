@@ -51,7 +51,13 @@ export function formatEventChord(e: KeyboardEvent, mac = isMacPlatform()): strin
   if (mac && e.ctrlKey) parts.push('ctrl');
   if (e.altKey) parts.push('alt');
   if (e.shiftKey) parts.push('shift');
-  const k = e.key.toLowerCase();
+  let k = e.key.toLowerCase();
+  // On a Mac, Option turns a letter into another character (⌥B types "∫"), so the character says nothing
+  // about which key it was. The key itself does.
+  if (mac && e.altKey && typeof e.code === 'string') {
+    const m = /^(?:Key([A-Z])|Digit(\d))$/.exec(e.code);
+    if (m) k = (m[1] ?? m[2] ?? k).toLowerCase();
+  }
   if (!['control', 'meta', 'alt', 'shift'].includes(k)) {
     const norm = k === '{' ? '[' : k === '}' ? ']' : k === ' ' ? 'space' : k;
     parts.push(norm);

@@ -136,13 +136,14 @@ func runtimeBase(env, userDir, tmp string, uid int) string {
 // userTempDir is the temporary directory the daemon's runtime files go below
 // when there is no better place (no systemd): on macOS, always.
 //
-// macOS gives every user a private one (/var/folders/…/T/) and names it in
-// TMPDIR, but not everywhere: a command started by cron or over some ssh
-// setups has no TMPDIR and would look under /tmp, where the daemon is not. The
-// system is asked for the directory then, so that the daemon is found from
-// wherever the command is run.
+// macOS gives every user a private one (/var/folders/…/T/). TMPDIR usually
+// names it, but not everywhere, and not always that one: a command started by
+// cron or over some ssh setups has no TMPDIR, and a shell or a tool may have
+// set its own. The daemon and the command line have to agree on the place
+// whatever started them, so on macOS the system is asked, not the variable.
+// (Tests and anything else that wants its own place set XDG_RUNTIME_DIR.)
 func userTempDir() string {
-	if runtime.GOOS == "darwin" && os.Getenv("TMPDIR") == "" {
+	if runtime.GOOS == "darwin" {
 		if out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil {
 			if dir := strings.TrimSpace(string(out)); dir != "" {
 				return dir

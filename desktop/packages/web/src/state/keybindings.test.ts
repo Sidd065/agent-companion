@@ -48,6 +48,10 @@ describe('keybindings', () => {
       expect(chord).toBe(`ctrl+${key}`);
       expect(DEFAULT_KEYBINDINGS.some((b) => b.defaultChord === chord), `Ctrl+${key} is a shortcut on a Mac`).toBe(false);
     }
+    // Option changes the character a key types (⌥B is "∫"); the shortcut is still the key.
+    const optionB = { key: '∫', code: 'KeyB', ctrlKey: false, metaKey: true, altKey: true, shiftKey: false } as KeyboardEvent;
+    expect(formatEventChord(optionB, true)).toBe('mod+alt+b');
+    expect(matchChord(optionB, 'mod+alt+b', true)).toBe(true);
     // Control can still be bound by itself there.
     expect(matchChord(press('Tab', { ctrl: true }), 'ctrl+tab', true)).toBe(true);
     expect(formatEventChord(press('K', { ctrl: true, meta: true, shift: true }), true)).toBe('mod+ctrl+shift+k');

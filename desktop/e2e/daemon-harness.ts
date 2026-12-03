@@ -195,44 +195,38 @@ export async function createMockOpenRouterServer(): Promise<MockOpenRouterServer
   const leafCertPath = path.join(certDir, 'leaf.crt');
   const extFilePath = path.join(certDir, 'leaf.ext');
 
+  // The authority and the server's request are described in a file of our own. Which extensions `openssl req`
+  // adds by itself depends on which openssl it is and on its system-wide settings: LibreSSL (what macOS ships)
+  // adds the ones of its default section as well as the ones asked for on the command line, and a certificate
+  // that says the same thing twice is one Go refuses to read.
+  const confPath = path.join(certDir, 'openssl.cnf');
+  fs.writeFileSync(
+    confPath,
+    [
+      '[req]',
+      'distinguished_name = dn',
+      'prompt = no',
+      '[dn]',
+      'CN = AgentcE2ERootCA',
+      '[v3_ca]',
+      'basicConstraints = critical,CA:TRUE',
+      'keyUsage = critical,keyCertSign,cRLSign',
+      'subjectKeyIdentifier = hash',
+      '[leaf_dn]',
+      'CN = openrouter.ai',
+      '',
+    ].join('\n'),
+  );
+
   execFileSync(
     'openssl',
-    [
-      'req',
-      '-x509',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      caKeyPath,
-      '-out',
-      caCertPath,
-      '-days',
-      '2',
-      '-subj',
-      '/CN=AgentcE2ERootCA',
-      '-addext',
-      'basicConstraints=critical,CA:TRUE',
-      '-addext',
-      'keyUsage=critical,keyCertSign,cRLSign',
-    ],
+    ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', caKeyPath, '-out', caCertPath, '-days', '2', '-config', confPath, '-extensions', 'v3_ca'],
     { stdio: 'pipe' },
   );
 
   execFileSync(
     'openssl',
-    [
-      'req',
-      '-newkey',
-      'rsa:2048',
-      '-nodes',
-      '-keyout',
-      leafKeyPath,
-      '-out',
-      leafCsrPath,
-      '-subj',
-      '/CN=openrouter.ai',
-    ],
+    ['req', '-new', '-newkey', 'rsa:2048', '-nodes', '-keyout', leafKeyPath, '-out', leafCsrPath, '-config', confPath, '-subj', '/CN=openrouter.ai'],
     { stdio: 'pipe' },
   );
 

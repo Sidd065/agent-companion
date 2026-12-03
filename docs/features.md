@@ -143,6 +143,7 @@ What is done differently there:
 | Copy and paste in a terminal | Ctrl+Shift+C / Ctrl+Shift+V, a middle click | ⌘C / ⌘V |
 | The menu bar | hidden | at the top of the screen, as for every Mac program |
 | "Keep running when the window is closed" | in the system tray | in the Dock |
+| ⌘W / Ctrl+W | closes a tab of the side panel, then the terminal drawer | the same, and with nothing left to close, the window (the app stays in the Dock) |
 | Memory pressure in the health view | PSI figures | not measured by macOS; the view says so |
 | "Open in editor" (Advanced) | the editor's command | the editor by its name |
 | Deleting a file from the Files panel | to the trash | to the Trash (`~/.Trash`); a file on another disk is deleted for good, after asking a second time |

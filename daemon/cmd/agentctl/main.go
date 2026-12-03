@@ -236,8 +236,8 @@ func defaultSock() string {
 		rt = fmt.Sprintf("/run/user/%d", os.Getuid())
 		if st, err := os.Stat(filepath.Join(rt, "agentc")); err != nil || !st.IsDir() {
 			tmp := os.TempDir()
-			// macOS: the user's own temporary directory, also where TMPDIR is not set (see userTempDir in agentc).
-			if runtime.GOOS == "darwin" && os.Getenv("TMPDIR") == "" {
+			// macOS: the user's own temporary directory, whatever TMPDIR says (see userTempDir in agentc).
+			if runtime.GOOS == "darwin" {
 				if out, err := exec.Command("/usr/bin/getconf", "DARWIN_USER_TEMP_DIR").Output(); err == nil && strings.TrimSpace(string(out)) != "" {
 					tmp = strings.TrimSpace(string(out))
 				}

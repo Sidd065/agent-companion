@@ -23,6 +23,7 @@ import {
 import type { SearchHit, SessionSummary, TerminalInfo } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { matchesClientSearch, plainInlineTitle } from '../../utils/sessionHelpers.js';
 
 interface PaletteAction {
@@ -326,6 +327,9 @@ export const CommandPalette: React.FC = () => {
     updateSettings,
     upsertHostTerminal,
   ]);
+
+  // Escape closes it whether or not its field has the keyboard yet (it gets it a moment after opening).
+  useEscapeToClose(commandPaletteOpen, () => setCommandPaletteOpen(false));
 
   if (!commandPaletteOpen) return null;
 

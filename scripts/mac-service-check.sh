@@ -100,6 +100,9 @@ step "Found from anywhere"
 # user's own temporary directory, which such a command would not find under /tmp.
 env -u TMPDIR "$AGENTC" status > "$WORK/no-tmpdir.txt" 2>&1 && ok "'agentc status' without TMPDIR finds the daemon" || { bad "'agentc status' without TMPDIR: $(head -2 "$WORK/no-tmpdir.txt")"; }
 env -i HOME="$HOME" PATH="/usr/bin:/bin" "$AGENTC" status > "$WORK/bare.txt" 2>&1 && ok "'agentc status' from a bare environment finds the daemon" || bad "'agentc status' from a bare environment: $(head -2 "$WORK/bare.txt")"
+# And a shell, or a tool, that has set a temporary directory of its own.
+mkdir -p "$WORK/own-tmp"
+TMPDIR="$WORK/own-tmp" "$AGENTC" status > "$WORK/own-tmp.txt" 2>&1 && ok "'agentc status' with another TMPDIR finds the daemon" || bad "'agentc status' with another TMPDIR: $(head -2 "$WORK/own-tmp.txt")"
 
 step "What the daemon knows about this Mac"
 sock="$(getconf DARWIN_USER_TEMP_DIR)agentc-$(id -u)/agentc/agentc.sock"

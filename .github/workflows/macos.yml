@@ -110,6 +110,13 @@ jobs:
         run: |
           brew install tmux
           sw_vers; uname -m; node --version; npm --version; tmux -V
+          # Which openssl the tests make their certificates with, and whether it says things twice when asked
+          # for an extension its own settings already add (see e2e/daemon-harness.ts).
+          command -v openssl; openssl version
+          d="$(mktemp -d)"
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout "$d/k" -out "$d/c" -days 2 -subj /CN=x -addext 'basicConstraints=critical,CA:TRUE' 2>/dev/null \
+            && echo "basicConstraints in a certificate made with -addext: $(openssl x509 -in "$d/c" -noout -text | grep -c 'Basic Constraints')" \
+            || echo "this openssl has no -addext"
       - name: Install
         working-directory: desktop
         run: npm ci --no-audit --no-fund

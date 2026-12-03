@@ -31,7 +31,7 @@ import type {
 } from '@agentc/protocol';
 import type { DetectedEditor, LocalDaemonStatus } from '../types/desktop.js';
 import { buildProviderUpsertPayload } from '../utils/codexModels.js';
-import { clientPlatform } from '../utils/platform.js';
+import { clientPlatform, isMacPlatform } from '../utils/platform.js';
 import {
   clearWorkspacePinnedTabs,
   computeDraftForHostSwitch,
@@ -1544,12 +1544,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [mountSupervisor, pairHostByLink, pushToast, selectSession]);
 
+  const terminalDrawerOpenRef = useRef(terminalDrawerOpen);
+  terminalDrawerOpenRef.current = terminalDrawerOpen;
   const closeActiveTabOrDrawer = useCallback(() => {
     const cur = activeRightTabIdRef.current;
     if (cur) {
       closeRightTab(cur);
-    } else {
+    } else if (terminalDrawerOpenRef.current) {
       setTerminalDrawerOpen(false);
+    } else if (isMacPlatform() && window.agentcDesktop) {
+      // Nothing left to close inside the window. On a Mac the same key (⌘W) then closes the window itself, as
+      // in every program with tabs there; the app stays in the Dock.
+      window.close();
     }
   }, [closeRightTab]);
 
