@@ -196,9 +196,9 @@ export async function createMockOpenRouterServer(): Promise<MockOpenRouterServer
   const extFilePath = path.join(certDir, 'leaf.ext');
 
   // The authority and the server's request are described in a file of our own. Which extensions `openssl req`
-  // adds by itself depends on which openssl it is and on its system-wide settings: LibreSSL (what macOS ships)
-  // adds the ones of its default section as well as the ones asked for on the command line, and a certificate
-  // that says the same thing twice is one Go refuses to read.
+  // adds by itself depends on which openssl it is and on its system-wide settings: OpenSSL 1.1.1 (found on one
+  // of GitHub's Mac images) adds the ones of its default section as well as the ones asked for with -addext,
+  // and a certificate that says the same thing twice is one Go refuses to read. OpenSSL 3 and later do not.
   const confPath = path.join(certDir, 'openssl.cnf');
   fs.writeFileSync(
     confPath,
@@ -212,8 +212,6 @@ export async function createMockOpenRouterServer(): Promise<MockOpenRouterServer
       'basicConstraints = critical,CA:TRUE',
       'keyUsage = critical,keyCertSign,cRLSign',
       'subjectKeyIdentifier = hash',
-      '[leaf_dn]',
-      'CN = openrouter.ai',
       '',
     ].join('\n'),
   );

@@ -417,7 +417,8 @@ cd android
 ```
 
 **On a Mac.** Nobody who works on this has one at hand, so the macOS side is built and tested on GitHub's
-Mac machines by `.github/workflows/macos.yml`, on Apple silicon and on Intel, on every push to `main`: the
+Mac machines by `.github/workflows/macos.yml`, on Apple silicon and on Intel, on every push to `main` and on
+pull requests: the
 daemon's unit and end-to-end tests; `scripts/mac-service-check.sh`, which installs the daemon as a real
 launchd service and takes it through an upgrade, a crash and a stop; the laptop app's unit and end-to-end
 tests; and then the packaged app (its signature, everyday use, the right-click menus, and
