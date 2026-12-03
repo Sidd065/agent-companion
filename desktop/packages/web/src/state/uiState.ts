@@ -29,7 +29,7 @@ export interface PersistedUiState {
 export const DEFAULT_RIGHT_WIDTH = 500;
 export const DEFAULT_TERM_HEIGHT = 250;
 
-const TAB_KINDS: RightTabKind[] = ['diff', 'files', 'side', 'artifacts', 'notes', 'pr', 'git', 'terminal', 'browser'];
+const TAB_KINDS: RightTabKind[] = ['diff', 'files', 'side', 'artifacts', 'activity', 'notes', 'pr', 'git', 'terminal', 'browser'];
 const VIEW_MODES = ['thread', 'draft', 'usage', 'schedules'] as const;
 const DIFF_SCOPES = ['uncommitted', 'latest', 'turn', 'session', 'branch', 'staged'] as const;
 const MAX_TABS = 12;

@@ -123,7 +123,7 @@ func TestParseServeArgsAndOpenRouterKeyPrecedence(t *testing.T) {
 		OpenRouterAPIKey:     "sk-or-from-cfg",
 		OpenRouterAPIKeyFile: cfgKeyFile,
 	}
-	opts, err := parseServeArgs(cfg, "/x/app.apk", []string{
+	opts, err := parseServeArgs(cfg, []string{
 		"-listen", "127.0.0.1:19473",
 		"-openrouter-api-key", "sk-or-from-flag",
 		"-openrouter-api-key-file", keyFile,

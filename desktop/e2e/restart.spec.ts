@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { appToLaunch } from './app';
 import { createHermeticDaemon, makeE2ETempDir, type HermeticDaemon } from './daemon-harness';
 
 /**
@@ -11,8 +12,6 @@ import { createHermeticDaemon, makeE2ETempDir, type HermeticDaemon } from './dae
  * again, as a note in the thread, and the agent itself is told with the next message.
  */
 
-const DESKTOP_ROOT = path.resolve(__dirname, '..');
-const MAIN_ENTRY = path.join(DESKTOP_ROOT, 'packages/desktop-main/dist/main.cjs');
 
 let daemon: HermeticDaemon;
 let configDir: string;
@@ -39,7 +38,7 @@ test.describe.serial('When the daemon restarts under a thread at work', () => {
     daemon = await createHermeticDaemon('restart');
     await daemon.start();
     app = await electron.launch({
-      args: [MAIN_ENTRY, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
+      ...appToLaunch(),
       env: { ...process.env, AGENTC_DESKTOP_TEST: '1', AGENTC_DESKTOP_CONFIG_DIR: configDir, AGENTC_LOCAL_SOCK: daemon.socketPath },
     });
     page = await app.firstWindow();

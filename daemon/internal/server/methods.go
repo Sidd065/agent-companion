@@ -667,7 +667,9 @@ func (s *Server) registerMethods() {
 	// ---- files ----
 	m["fs.home"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		info := s.fs().HomeInfo()
-		var recent []string
+		// Never null: a daemon with no sessions yet answers with an empty list. A client that expected a list
+		// and got null showed a new user an empty folder picker.
+		recent := []string{}
 		seen := map[string]bool{}
 		for _, sm := range s.Mgr.List(ctx, false) {
 			if sm.Cwd != "" && !seen[sm.Cwd] && len(recent) < 12 {

@@ -39,6 +39,7 @@ import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
 import io.github.sidd065.agentcompanion.ui.terminal.TerminalTextScreen
 import io.github.sidd065.agentcompanion.ui.theme.AppTheme
+import kotlinx.coroutines.test.StandardTestDispatcher
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
@@ -52,8 +53,29 @@ import java.io.FileOutputStream
  */
 abstract class PhoneScreenTestBase {
 
+    /**
+     * The screens' coroutines run on the test's thread, one after the other, as they run on the main thread of
+     * a phone. By default an answer from the daemon carries on right on the network thread it arrived on and
+     * writes the screen's state from there, which no phone does: a sheet that was being put together at that
+     * very moment could miss the change for good. (Seen with the folder picker in the first test of a run, when
+     * everything is slow: the folders were listed and "Use this folder" stayed disabled.)
+     */
+    private val screenDispatcher = StandardTestDispatcher()
+
     @get:Rule
-    val composeRule = createAndroidComposeRule<ComponentActivity>()
+    val composeRule = createAndroidComposeRule<ComponentActivity>(effectContext = screenDispatcher)
+
+    /**
+     * Lets the screens' coroutines do whatever is ready for them (an effect that was just started, an answer
+     * from the daemon) and waits for the screen to come to rest. Use it wherever a test would wait for idle:
+     * with the coroutines on the test's own thread, nothing of theirs happens unless the test says so.
+     */
+    protected fun settle() {
+        repeat(3) {
+            screenDispatcher.scheduler.runCurrent()
+            composeRule.waitForIdle()
+        }
+    }
 
     internal abstract val daemon: TestDaemon
 
@@ -122,9 +144,9 @@ abstract class PhoneScreenTestBase {
      * in windows of their own, which a capture of the activity's content does not include.
      */
     protected fun saveShot(name: String): Bitmap {
-        composeRule.waitForIdle()
+        settle()
         Thread.sleep(700) // sheets, menus and dialogs slide or fade in
-        composeRule.waitForIdle()
+        settle()
         val windows = composeRule.runOnUiThread<List<View>> { WindowInspector.getGlobalWindowViews().filter { it.width > 0 && it.height > 0 } }
         val base = windows.first()
         val bmp = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
@@ -158,16 +180,19 @@ abstract class PhoneScreenTestBase {
      * Waits for [cond]. Work the app queues for its main thread (an answer from the daemon resuming a coroutine,
      * a navigation) only runs when the test lets it, so every round starts by doing that.
      */
-    protected fun waitFor(what: String, timeoutMs: Long = 20_000, cond: () -> Boolean) {
+    protected fun waitFor(what: String, timeoutMs: Long = 20_000, passTime: Boolean = false, cond: () -> Boolean) {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (true) {
-            composeRule.waitForIdle()
+            settle()
             if (cond()) return
             if (System.currentTimeMillis() > deadline) {
                 runCatching { saveShot("FAILED-" + what.replace(Regex("[^A-Za-z0-9]+"), "-") + ".png") }
                 throw AssertionError("gave up waiting for: $what\non screen: ${textsOnScreen()}")
             }
             Thread.sleep(40)
+            // A timer a screen runs for itself ("try again in a second") counts on the test's own clock, which
+            // only moves when told to. [passTime] lets it move with the time really spent waiting.
+            if (passTime) composeRule.mainClock.advanceTimeBy(40)
         }
     }
 
@@ -184,6 +209,13 @@ abstract class PhoneScreenTestBase {
     protected fun findTerminalText(v: View = composeRule.activity.window.decorView): TextView? {
         if (v is TextView && v.isTextSelectable && v.text.isNotEmpty()) return v
         if (v is ViewGroup) for (i in 0 until v.childCount) findTerminalText(v.getChildAt(i))?.let { return it }
+        return null
+    }
+
+    /** The first view of [type] on the screen. */
+    protected fun <T : View> findView(type: Class<T>, v: View = composeRule.activity.window.decorView): T? {
+        if (type.isInstance(v)) return type.cast(v)
+        if (v is ViewGroup) for (i in 0 until v.childCount) findView(type, v.getChildAt(i))?.let { return it }
         return null
     }
 

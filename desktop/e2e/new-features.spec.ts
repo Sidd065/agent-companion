@@ -31,6 +31,9 @@ test.describe('v0.6.2 new features E2E + visual verification', () => {
   test('verifies agy Gemini auth UI, pre-prompt model picker, and full-text sidebar search', async () => {
     fs.mkdirSync(OUT_DIR, { recursive: true });
     configDir = makeE2ETempDir('newfeat-cfg');
+    // These tests cover the developer workbench (source control, worktrees, pull requests), which is
+    // off unless switched on in Settings → General → Advanced.
+    fs.writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({ advancedWorkbench: true }));
 
     // 1. Create a hermetic fake `agy` binary that requires GEMINI_API_KEY when modelProvider="gemini".
     const fakeAgy = path.join(host.rootDir, 'fake-agy');
@@ -146,8 +149,9 @@ test.describe('v0.6.2 new features E2E + visual verification', () => {
     await win.getByTestId('new-thread-btn').click();
     await expect(win.getByTestId('draft-view')).toBeVisible();
     await win.getByTestId('model-picker-btn').click();
-    // Click Antigravity (agy) in the provider rail
-    await win.getByRole('button', { name: /Antigravity/i }).first().click();
+    // Click Antigravity (agy) in the provider rail. (By its own id: the button that opens the picker is also
+    // named "Antigravity …" once its label has loaded, and a click on that one closes the picker again.)
+    await win.getByTestId('model-picker-agent-agy').click();
     await expect(win.getByText('Gemini 4 Neon (XHigh)', { exact: true })).toBeVisible({ timeout: 10000 });
     await expect(win.getByText('Gemini 3.8 Flash (High)')).toBeVisible();
     await win.screenshot({ path: path.join(OUT_DIR, 'desktop_preprompt_model_picker.png') });

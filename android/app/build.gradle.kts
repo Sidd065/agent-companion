@@ -4,9 +4,9 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-// A build to try before a release can carry its own version: -PappVersionCode=21 -PappVersionName=0.6.8-rc1
-val appVersionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 21
-val appVersionName = (findProperty("appVersionName") as String?) ?: "0.6.8"
+// A build to try before a release can carry its own version: -PappVersionCode=22 -PappVersionName=0.6.9-rc1
+val appVersionCode = (findProperty("appVersionCode") as String?)?.toInt() ?: 22
+val appVersionName = (findProperty("appVersionName") as String?) ?: "0.6.9"
 
 android {
     namespace = "io.github.sidd065.agentcompanion"

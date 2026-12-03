@@ -432,6 +432,12 @@ func (s *Server) serveTerm(conn *secure.Conn) {
 
 // ---- pairing landing page (exists only while a pairing code is open) ----
 
+// LatestAPKURL is where the pairing page sends a phone for the app: the newest
+// release. A copy kept beside the daemon was offered before; nothing kept it up
+// to date, so new phones were handed an old app. A file given with `serve -apk`
+// is still offered instead (for a network that cannot reach GitHub).
+const LatestAPKURL = "https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk"
+
 var pairTmpl = template.Must(template.New("p").Parse(`<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title>Pair with {{.Host}}</title>
@@ -442,7 +448,7 @@ a.sec{background:#26282e;color:#e9e9ec}.muted{color:#9a9ca5;font-size:14px;line-
 <p class="muted">This link pairs the Agent Companion app with the agentc daemon on <b>{{.Host}}</b>. It works once and expires in a few minutes.
 Fingerprint: <code>{{.Fingerprint}}</code></p>
 <a class="btn" id="open" href="#">Open in Agent Companion</a>
-{{if .APK}}<a class="btn sec" href="/p/{{.ID}}/app.apk">Download the Android app ({{.APKSize}})</a>{{end}}
+{{if .APK}}<a class="btn sec" href="/p/{{.ID}}/app.apk">Download the Android app ({{.APKSize}})</a>{{else}}<a class="btn sec" rel="noreferrer" href="{{.LatestAPK}}">Download the Android app (latest release)</a>{{end}}
 <p class="muted">If the app doesn't open, install it first, then scan the QR code from inside the app.</p>
 <script>
 var h=location.hash.replace(/^#/,'');var q=new URLSearchParams(h);
@@ -456,7 +462,7 @@ func (s *Server) handlePairPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	data := map[string]any{"Host": s.hostName(), "ID": id, "Fingerprint": secure.Fingerprint(s.Identity.Key.Public)}
+	data := map[string]any{"Host": s.hostName(), "ID": id, "Fingerprint": secure.Fingerprint(s.Identity.Key.Public), "LatestAPK": LatestAPKURL}
 	if a := s.apkInfo(); a != nil {
 		data["APK"] = true
 		data["APKSize"] = fmt.Sprintf("%.1f MB", float64(a["size"].(int64))/1e6)

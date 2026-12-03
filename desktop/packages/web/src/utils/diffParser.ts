@@ -1,4 +1,5 @@
 import type { ToolCall } from '@agentc/protocol';
+import { commandResult } from './toolOutput.js';
 
 export interface ParsedDiffLine {
   type: 'ctx' | 'add' | 'del' | 'hunk';
@@ -171,6 +172,9 @@ export function extractToolInlineDiffs(tool?: ToolCall | null): InlineToolDiff[]
 export function extractToolOutputText(tool?: ToolCall | null): string {
   if (!tool) return '';
   if (tool.output != null) {
+    // What a command printed is text; as JSON its line breaks would show as "\n".
+    const cmd = commandResult(tool);
+    if (cmd) return cmd.text;
     return stringifyToolValue(tool.output);
   }
   if (tool.content == null) {

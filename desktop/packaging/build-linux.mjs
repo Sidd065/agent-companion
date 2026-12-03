@@ -23,13 +23,19 @@ fs.copyFileSync(path.join(mainDist, 'main.cjs'), path.join(stageDir, 'main.cjs')
 fs.copyFileSync(path.join(mainDist, 'preload.cjs'), path.join(stageDir, 'preload.cjs'));
 
 const rootPkg = JSON.parse(fs.readFileSync(path.join(desktopRoot, 'package.json'), 'utf8'));
+// A build to try before a release can carry its own version (AGENTC_PACKAGE_VERSION=0.6.9-rc1): the app then
+// knows that the release proper is newer, and offers it as an update.
+const packageVersion = process.env.AGENTC_PACKAGE_VERSION || rootPkg.version || '0.6.1';
+if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(packageVersion)) {
+  throw new Error(`Not a version: ${packageVersion}`);
+}
 fs.writeFileSync(
   path.join(stageDir, 'package.json'),
   JSON.stringify(
     {
       name: 'agent-companion',
       productName: 'Agent Companion',
-      version: rootPkg.version || '0.6.1',
+      version: packageVersion,
       description: 'End-to-end encrypted Linux desktop workbench for agentc coding agents',
       desktopName: 'agent-companion.desktop',
       author: { name: 'Sidd065', email: '78248734+Sidd065@users.noreply.github.com' },

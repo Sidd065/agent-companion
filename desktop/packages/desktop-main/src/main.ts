@@ -40,6 +40,11 @@ if (process.platform === 'linux') {
 }
 
 const isTestMode = Boolean(process.env.AGENTC_DESKTOP_TEST || process.env.AGENTC_DESKTOP_CONFIG_DIR);
+// The version the window shows and reports to the daemon is the one that was packaged (the same one the
+// updater compares), not a number written into the source.
+if (app.isPackaged && !process.env.AGENTC_DESKTOP_VERSION) {
+  process.env.AGENTC_DESKTOP_VERSION = app.getVersion();
+}
 const gotLock = isTestMode ? true : app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();

@@ -9,12 +9,17 @@ data class LiveState(
     val artifacts: List<LiveArtifact> = emptyList(),
     val subagents: List<LiveSubagent> = emptyList(),
     val messages: List<LiveMessage> = emptyList(),
+    /**
+     * Prompts the agent has scheduled for itself and that are still to come ("*\/10 * * * *: check the deploy").
+     * They live in the agent's process and end with it (agentc 0.6.9+).
+     */
+    val schedules: List<String> = emptyList(),
     val hook: String? = null,
     val running: Boolean = false,
 ) {
     val reviewable: List<LiveArtifact> get() = artifacts.filter { it.needsReview }
     val activeAgents: List<LiveSubagent> get() = subagents.filter { it.isWorking(running) }
-    val isEmpty: Boolean get() = tasks.isEmpty() && artifacts.isEmpty() && subagents.isEmpty() && messages.isEmpty() && hook.isNullOrBlank()
+    val isEmpty: Boolean get() = tasks.isEmpty() && artifacts.isEmpty() && subagents.isEmpty() && messages.isEmpty() && schedules.isEmpty() && hook.isNullOrBlank()
 }
 
 /** A background shell command. */

@@ -141,6 +141,9 @@ internal class TestDaemon private constructor(
         if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
     }
 
+    /** The end of the daemon's own log, for a failing test to show. */
+    fun logTail(chars: Int = 3000): String = runCatching { File(tmp, "daemon.log").readText().takeLast(chars) }.getOrDefault("(no log)")
+
     /** The computer is reachable again, at the same address. */
     fun comeBack() {
         val sock = File(tmp, "rt/agentc/agentc.sock")

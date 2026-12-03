@@ -31,6 +31,9 @@ type Live struct {
 	Artifacts []ArtifactInfo `json:"artifacts"`
 	Subagents []Subagent     `json:"subagents"`
 	Messages  []AgentMessage `json:"messages"`
+	// Schedules are prompts the agent has scheduled for itself and that are
+	// still to come (see pendingSchedules). They live in its process.
+	Schedules []string `json:"schedules,omitempty"`
 	Hook      string         `json:"hook,omitempty"`
 	Running   bool           `json:"running"` // agy process is up (tasks are only known then)
 }

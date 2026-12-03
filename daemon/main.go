@@ -107,13 +107,28 @@ func getPaths() paths {
 	p.config = envOr("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	p.config = filepath.Join(p.config, "agentc")
 	p.state = filepath.Join(envOr("XDG_STATE_HOME", filepath.Join(home, ".local", "state")), "agentc")
-	rt := os.Getenv("XDG_RUNTIME_DIR")
-	if rt == "" {
-		rt = filepath.Join(os.TempDir(), fmt.Sprintf("agentc-%d", os.Getuid()))
-	}
+	rt := runtimeBase(os.Getenv("XDG_RUNTIME_DIR"), fmt.Sprintf("/run/user/%d", os.Getuid()), os.TempDir(), os.Getuid())
 	p.runtime = filepath.Join(rt, "agentc")
 	p.share = filepath.Join(envOr("XDG_DATA_HOME", filepath.Join(home, ".local", "share")), "agentc")
 	return p
+}
+
+// runtimeBase returns the directory this user's runtime files live in: the
+// daemon's socket and its tmux server are below it. The service always has
+// $XDG_RUNTIME_DIR. A command sent over ssh may come without it while systemd
+// still answers (it finds the user's bus by itself). The command line then
+// looked for the socket under the temporary directory: it called a running
+// daemon "not running", and `install` restarted it without seeing what that
+// would interrupt. userDir is where systemd keeps that directory
+// (/run/user/<uid>); it is used when it is there.
+func runtimeBase(env, userDir, tmp string, uid int) string {
+	if env != "" {
+		return env
+	}
+	if st, err := os.Stat(userDir); err == nil && st.IsDir() && syscall.Access(userDir, 2 /* may write */) == nil {
+		return userDir
+	}
+	return filepath.Join(tmp, fmt.Sprintf("agentc-%d", uid))
 }
 
 func envOr(k, def string) string {
@@ -127,7 +142,6 @@ func (p paths) configFile() string  { return filepath.Join(p.config, "config.jso
 func (p paths) tmuxSock() string    { return filepath.Join(p.runtime, "tmux.sock") }
 func (p paths) tmuxConf() string    { return filepath.Join(p.config, "tmux.conf") }
 func (p paths) localSock() string   { return filepath.Join(p.runtime, "agentc.sock") }
-func (p paths) apk() string         { return filepath.Join(p.share, "agent-companion.apk") }
 func (p paths) identity() string    { return filepath.Join(p.state, "identity.json") }
 func (p paths) devices() string     { return filepath.Join(p.state, "devices.json") }
 func (p paths) tunnelState() string { return filepath.Join(p.state, "tunnel.json") }
@@ -493,11 +507,11 @@ type serveOptions struct {
 	codexPath           string
 }
 
-func parseServeArgs(cfg Config, defaultAPK string, args []string) (serveOptions, error) {
+func parseServeArgs(cfg Config, args []string) (serveOptions, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	var opts serveOptions
 	fs.StringVar(&opts.listen, "listen", cfg.listenAddr(), "local listen address (cloudflared connects here)")
-	fs.StringVar(&opts.apk, "apk", defaultAPK, "companion APK offered on pairing pages")
+	fs.StringVar(&opts.apk, "apk", "", "an APK file to offer on pairing pages instead of the latest release (for a network that cannot reach GitHub)")
 	fs.StringVar(&opts.openRouterKey, "openrouter-api-key", "", "OpenRouter API key (held in daemon memory)")
 	fs.StringVar(&opts.openRouterKeyFile, "openrouter-api-key-file", "", "path to file containing OpenRouter API key")
 	fs.StringVar(&opts.geminiKey, "gemini-api-key", "", "Gemini API key for agy modelProvider=gemini (held in daemon memory)")
@@ -514,7 +528,7 @@ func parseServeArgs(cfg Config, defaultAPK string, args []string) (serveOptions,
 func serve(args []string) int {
 	p := getPaths()
 	cfg := loadConfig(p)
-	opts, err := parseServeArgs(cfg, p.apk(), args)
+	opts, err := parseServeArgs(cfg, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

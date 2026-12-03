@@ -106,7 +106,7 @@ val localCommands = listOf(
     CmdEntry("files", "Browse this session's folder", true),
     CmdEntry("terminal", "Continue this conversation in the agent's terminal UI", true),
     CmdEntry("btw", "Ask a side question without adding it to the conversation", true),
-    CmdEntry("tasks", "Background shells and subagents", true),
+    CmdEntry("tasks", "Background commands and subagents", true),
     CmdEntry("status", "Model, mode, folder, usage and IDs of this session", true),
     CmdEntry("permissions", "Permission rules that apply here (Claude Code)", true),
     CmdEntry("memory", "Open or create the CLAUDE.md memory files (Claude Code)", true),

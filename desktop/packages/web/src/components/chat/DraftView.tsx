@@ -36,7 +36,10 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
     setPairModalOpen,
     setComposerPrefill,
     pushToast,
+    settings,
   } = useApp();
+  /** Threads in a new worktree belong to the developer workbench (Settings → General → Advanced). */
+  const advanced = settings.advancedWorkbench === true;
 
   const targetHost = activeHost ?? hosts[draft.hostId] ?? hostList[0] ?? null;
   const targetHostId = targetHost?.creds.id ?? '';
@@ -158,6 +161,8 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
     const resolvedMode = coerceSupportedMode(draft.mode, draft.skipPermissions, modes);
     const isFull = isFullAccessMode(resolvedMode.id);
     const effortVal = draft.thought !== undefined ? draft.thought : '';
+    // A choice remembered from when the workbench was on does not create worktrees behind the user's back.
+    const useWorktree = advanced && draft.useWorktree;
 
     const res = await callHost<{ session?: SessionSummary } | SessionSummary>(targetHostId, 'session.create', {
       agent: agentToUse,
@@ -175,9 +180,9 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
         thought: effortVal || undefined,
         skipPermissions: isFull,
       },
-      useWorktree: draft.useWorktree,
-      baseBranch: draft.useWorktree ? draft.baseBranch || undefined : undefined,
-      branchName: draft.useWorktree ? draft.branchName.trim() || undefined : undefined,
+      useWorktree: useWorktree,
+      baseBranch: useWorktree ? draft.baseBranch || undefined : undefined,
+      branchName: useWorktree ? draft.branchName.trim() || undefined : undefined,
       prompt: {
         text,
         attachments: attachments.map((a) => ({
@@ -284,7 +289,7 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
                             cwd: pr.path,
                             agent: pr.defaultAgent || prev.agent,
                             model: pr.defaultModel || prev.model,
-                            useWorktree: pr.defaultCheckout === 'worktree',
+                            useWorktree: advanced && pr.defaultCheckout === 'worktree',
                           }));
                         } else {
                           setDraft((prev) => ({ ...prev, projectId: undefined }));
@@ -312,7 +317,8 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
               </div>
             </div>
 
-            {/* Checkout Mode: Local vs New Worktree */}
+            {/* Checkout Mode: Local vs New Worktree (developer workbench only) */}
+            {advanced && (
             <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-[var(--border)]">
               <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--bg-base)] p-0.5 text-xs">
                 <button
@@ -371,6 +377,7 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Starter Prompt Chips */}

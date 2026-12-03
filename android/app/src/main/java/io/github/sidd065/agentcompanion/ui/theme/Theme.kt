@@ -141,6 +141,7 @@ fun AppTheme(theme: String = "system", dynamic: Boolean = false, textScale: Floa
         bodyLarge = base.bodyLarge.s(), bodyMedium = base.bodyMedium.s(), bodySmall = base.bodySmall.s(),
         labelLarge = base.labelLarge, labelMedium = base.labelMedium, labelSmall = base.labelSmall,
     )
+    ThemedSystemBars(dark)
     CompositionLocalProvider(LocalExtra provides extra) {
         MaterialTheme(colorScheme = colors, typography = typography, content = content)
     }

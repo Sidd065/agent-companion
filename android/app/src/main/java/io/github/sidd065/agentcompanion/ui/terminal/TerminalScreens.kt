@@ -71,6 +71,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,6 +102,7 @@ import io.github.sidd065.agentcompanion.ui.resolveEffectiveHostId
 import io.github.sidd065.agentcompanion.ui.sessions.ConnectionBanner
 import io.github.sidd065.agentcompanion.ui.sessions.DirectoryPicker
 import io.github.sidd065.agentcompanion.ui.sessions.termStateLabel
+import io.github.sidd065.agentcompanion.ui.theme.DarkScreenStatusBar
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -134,7 +136,8 @@ fun TerminalsScreen() {
     Scaffold(
         topBar = { TopAppBar(title = { Text("Terminals") }) },
         bottomBar = { BottomTabs(nav) },
-        floatingActionButton = { ExtendedFloatingActionButton(onClick = { creating = true }, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New terminal") }) },
+        // The button's text is left out of what a screen reader is told; the icon carries the name.
+        floatingActionButton = { ExtendedFloatingActionButton(onClick = { creating = true }, icon = { Icon(Icons.Outlined.Add, "New terminal") }, text = { Text("New terminal") }) },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             conns.forEach { ConnectionBanner(it) }
@@ -350,6 +353,21 @@ fun TerminalScreen(termId: String) {
     val mods = remember { Modifiers() }
     val state by remote.state.collectAsState()
     val exited by remote.exited.collectAsState()
+    // A terminal that lost its connection (the network changed, the phone slept, the daemon restarted) attaches
+    // again by itself: once the computer is reachable, then after growing pauses. The program kept running on
+    // the computer all along. Not when the program has ended or the terminal is gone from the list.
+    val hostState by conn.rpc.state.collectAsState()
+    var lostTries by remember(termId) { mutableIntStateOf(0) }
+    val lost = (state == "error" || (state == "closed" && !exited)) && term != null
+    LaunchedEffect(state, lost, hostState is io.github.sidd065.agentcompanion.net.ConnState.Connected) {
+        if (state == "connected") {
+            lostTries = 0
+        } else if (lost && hostState is io.github.sidd065.agentcompanion.net.ConnState.Connected) {
+            kotlinx.coroutines.delay(minOf(15_000L, 500L shl lostTries.coerceAtMost(5)))
+            lostTries++
+            generation++
+        }
+    }
     // A finished program needs no keyboard.
     LaunchedEffect(exited) {
         if (exited) remote.view?.let { v -> ctx.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(v.windowToken, 0) }
@@ -373,9 +391,13 @@ fun TerminalScreen(termId: String) {
         }
     }
 
+    // The terminal view is created once per connection; it calls whatever selectText is by then.
+    val openSelectText by rememberUpdatedState { selectText() }
+
     DisposableEffect(remote) {
         onDispose { remote.close() }
     }
+    DarkScreenStatusBar()
     fun px(sp: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp.toFloat(), ctx.resources.displayMetrics).toInt()
 
     Scaffold(
@@ -394,7 +416,13 @@ fun TerminalScreen(termId: String) {
                         Text(term?.name ?: termName.ifBlank { "Terminal" }, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Text(
                             listOfNotNull(
-                                when (state) { "connecting" -> "connecting…"; "connected" -> "live"; "closed" -> if (exited) "exited" else "detached"; else -> remote.error ?: "error" },
+                                when {
+                                    state == "connecting" -> "connecting…"
+                                    state == "connected" -> "live"
+                                    lost -> "reconnecting…"
+                                    state == "closed" -> if (exited) "exited" else "detached"
+                                    else -> remote.error ?: "error"
+                                },
                                 term?.state?.takeIf { it.isNotBlank() }?.let { termStateLabel(it) },
                                 term?.cwd?.let { shortPath(it, home) },
                             ).joinToString(" · "),
@@ -452,6 +480,12 @@ fun TerminalScreen(termId: String) {
                                 isFocusableInTouchMode = true
                                 keepScreenOn = true
                                 remote.view = this
+                                // The long-press menu ends in an entry the terminal view calls "More…" and
+                                // answers by asking for a context menu, which nothing here ever built: the
+                                // entry did nothing. It is named "Select text…" now (strings.xml) and opens
+                                // the page where the text stands still. No menu is built; being asked for
+                                // one is the tap.
+                                setOnCreateContextMenuListener { _, _, _ -> openSelectText() }
                                 attachSession(remote.session)
                                 setBackgroundColor(android.graphics.Color.rgb(12, 13, 16))
                                 post { requestFocus() }
@@ -464,15 +498,16 @@ fun TerminalScreen(termId: String) {
                         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 when {
-                                    state == "error" -> remote.error ?: "Disconnected"
                                     exited -> "${termName.ifBlank { "The program" }} exited"
+                                    lost -> "Connection lost. Reconnecting… The program keeps running."
+                                    state == "error" -> remote.error ?: "Disconnected"
                                     else -> "Detached"
                                 },
                                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f, fill = false),
                             )
                             Spacer(Modifier.width(8.dp))
                             if (exited) TextButton(onClick = { nav.popBackStack() }) { Text("Close") }
-                            else if (term != null) TextButton(onClick = { generation++ }) { Text("Reconnect") }
+                            else if (term != null) TextButton(onClick = { generation++ }) { Text(if (lost) "Now" else "Reconnect") }
                         }
                     }
                 }

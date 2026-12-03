@@ -63,7 +63,6 @@ import io.github.sidd065.agentcompanion.ui.sessions.DirectoryPicker
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 /** A Claude Code model as listed by the daemon (claude.catalog). */
@@ -148,13 +147,14 @@ fun ClaudeFlagsSheet(conn: HostConnection?, onDismiss: () -> Unit) {
         if (conn != null) {
             runCatching {
                 val cat = conn.rpc.call("claude.catalog", timeoutMs = 120_000).jsonObject
-                models = cat["models"]?.jsonArray?.mapNotNull { m ->
+                // "as?": a list the daemon has nothing for may arrive as null, which is not a list.
+                models = (cat["models"] as? JsonArray)?.mapNotNull { m ->
                     val o = m.jsonObject
                     val v = o.str("value") ?: return@mapNotNull null
                     ClaudeModelChoice(v, o.str("displayName") ?: v, o.str("description").orEmpty(),
                         (o["supportedEffortLevels"] as? JsonArray)?.mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } ?: emptyList())
                 } ?: emptyList()
-                agents = cat["agents"]?.jsonArray?.mapNotNull { a -> a.jsonObject.str("name")?.let { it to a.jsonObject.str("description").orEmpty() } } ?: emptyList()
+                agents = (cat["agents"] as? JsonArray)?.mapNotNull { a -> a.jsonObject.str("name")?.let { it to a.jsonObject.str("description").orEmpty() } } ?: emptyList()
             }
         }
     }

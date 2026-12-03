@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
-import { createHermeticDaemon, makeE2ETempDir, type HermeticDaemon } from './daemon-harness';
+import { appToLaunch } from './app';
+import { createHermeticDaemon, ensureGoBinaries, makeE2ETempDir, type HermeticDaemon } from './daemon-harness';
 
 /**
  * Everyday use, from the user's side of the screen.
@@ -13,8 +14,6 @@ import { createHermeticDaemon, makeE2ETempDir, type HermeticDaemon } from './dae
  * the keys you press do what they do in every other desktop program.
  */
 
-const DESKTOP_ROOT = path.resolve(__dirname, '..');
-const MAIN_ENTRY = path.join(DESKTOP_ROOT, 'packages/desktop-main/dist/main.cjs');
 
 let daemon: HermeticDaemon;
 let configDir: string;
@@ -25,7 +24,7 @@ let page: Page;
 
 async function launch(): Promise<void> {
   app = await electron.launch({
-    args: [MAIN_ENTRY, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'],
+    ...appToLaunch(),
     env: {
       ...process.env,
       AGENTC_DESKTOP_TEST: '1',
@@ -128,6 +127,22 @@ test.describe.serial('Everyday use on the desktop', () => {
     await quit();
     await daemon?.cleanup();
     for (const d of [configDir, projectDir, saveDir]) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  test('the app and the daemon under test are the ones asked for', async () => {
+    // A release is checked from its packages (scripts/release-check.sh --packaged). This makes sure the packaged
+    // app and the release's daemon are what the tests below really run, in the version the release claims.
+    const about = await app.evaluate(({ app: a }) => ({ version: a.getVersion(), packaged: a.isPackaged, exe: a.getPath('exe') }));
+    const daemonVersion = execFileSync(ensureGoBinaries().agentcBin, ['version'], { encoding: 'utf8' }).trim().replace(/^agentc /, '');
+    console.log(`app under test: ${JSON.stringify(about)}; daemon under test: ${daemonVersion}`);
+    const wantApp = process.env.AGENTC_E2E_APP;
+    expect(about.packaged).toBe(Boolean(wantApp));
+    if (wantApp) expect(fs.realpathSync(about.exe)).toBe(fs.realpathSync(wantApp));
+    const wantVersion = process.env.AGENTC_E2E_VERSION;
+    if (wantVersion) {
+      expect(about.version).toBe(wantVersion);
+      expect(daemonVersion).toBe(wantVersion);
+    }
   });
 
   test('an unsent message stays with its thread through switching, other views and a restart', async () => {

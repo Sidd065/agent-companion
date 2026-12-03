@@ -157,6 +157,40 @@ describe('texts for the user', () => {
     expect(notesExcerpt('short')).toBe('short');
   });
 
+  it('shows release notes as reading text, not as Markdown source', () => {
+    const notes = [
+      "## What's New in v0.6.9",
+      '',
+      "This release brings **the phone's terminal** up to what a phone needs.",
+      '',
+      "### The phone's terminal (Phone, daemon)",
+      '- **Links.** The chain icon lists every link.',
+      '- Run `agentc status` first; see [the list](https://example.com/list) and `agent-companion_0.6.9_amd64.deb`.',
+      '',
+      '```sh',
+      'scripts/release-check.sh --quick',
+      '```',
+      '',
+      '',
+      'A file such as __init__.py and 2 * 3 * 4 are left alone.',
+    ].join('\n');
+    expect(notesExcerpt(notes)).toBe(
+      [
+        "This release brings the phone's terminal up to what a phone needs.",
+        '',
+        "The phone's terminal (Phone, daemon)",
+        '• Links. The chain icon lists every link.',
+        '• Run agentc status first; see the list and agent-companion_0.6.9_amd64.deb.',
+        '',
+        'scripts/release-check.sh --quick',
+        '',
+        'A file such as __init__.py and 2 * 3 * 4 are left alone.',
+      ].join('\n'),
+    );
+    // Notes that do not start with a heading keep their first line.
+    expect(notesExcerpt('Fixes a crash.\n\n## Details\nMore.')).toBe('Fixes a crash.\n\nDetails\nMore.');
+  });
+
   it('gives a command that survives spaces and quotes in the path', () => {
     expect(manualInstallCommand('deb', '/home/u/.config/Agent Companion/updates/agent-companion_0.6.8_amd64.deb')).toBe(
       "sudo dpkg -i '/home/u/.config/Agent Companion/updates/agent-companion_0.6.8_amd64.deb'",

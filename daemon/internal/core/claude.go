@@ -501,8 +501,12 @@ func (m *Manager) claudeLive(s *Session) *Live {
 	s.mu.Lock()
 	tasks := append([]claude.Task(nil), s.tasks...)
 	running := s.proc != nil
+	var schedules []string
+	if running && s.isClaude() {
+		schedules = pendingSchedules(s.tr.Items, s.procSince, now())
+	}
 	s.mu.Unlock()
-	live := &Live{Running: running, Tasks: []Task{}, Artifacts: []ArtifactInfo{}, Subagents: []Subagent{}, Messages: []AgentMessage{}}
+	live := &Live{Running: running, Tasks: []Task{}, Artifacts: []ArtifactInfo{}, Subagents: []Subagent{}, Messages: []AgentMessage{}, Schedules: schedules}
 	for _, t := range tasks {
 		upd := t.Start
 		if t.End > upd {

@@ -798,15 +798,18 @@ export const Sidebar: React.FC = () => {
 
       {/* Bottom quick-bar matching T3 */}
       <div className="px-2.5 py-2 border-t border-[var(--border)] flex items-center justify-between text-xs text-[var(--text-secondary)]">
-        <button
-          type="button"
-          onClick={() => openRightTab({ id: 'git', kind: 'git', title: 'Source Control' })}
-          className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
-          title="Source Control"
-        >
-          <GitBranch className="w-3.5 h-3.5" />
-          <span>Git</span>
-        </button>
+        {settings.advancedWorkbench && (
+          <button
+            type="button"
+            data-testid="sidebar-git-btn"
+            onClick={() => openRightTab({ id: 'git', kind: 'git', title: 'Source Control' })}
+            className="flex items-center gap-1.5 px-2 py-1 rounded hover:bg-[var(--bg-hover)] cursor-pointer"
+            title="Source Control"
+          >
+            <GitBranch className="w-3.5 h-3.5" />
+            <span>Git</span>
+          </button>
+        )}
         <button
           type="button"
           data-testid="sidebar-health-btn"

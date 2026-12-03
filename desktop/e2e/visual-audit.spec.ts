@@ -198,6 +198,9 @@ test.describe('Desktop Visual & UX Audit', () => {
 
   test('captures all views, themes, compact sizes, media, and interactive states', async () => {
     configDir = makeE2ETempDir('vis-cfg');
+    // These tests cover the developer workbench (source control, worktrees, pull requests), which is
+    // off unless switched on in Settings → General → Advanced.
+    fs.writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({ advancedWorkbench: true }));
     const repoDir = path.join(hostLocal.homeDir, 'duckvideo-pipeline');
     fs.mkdirSync(path.join(repoDir, 'src'), { recursive: true });
     fs.mkdirSync(path.join(repoDir, 'docs'), { recursive: true });

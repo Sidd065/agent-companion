@@ -398,6 +398,12 @@ func TestCodexProtocolV2AndSecretRedaction(t *testing.T) {
 }
 
 func TestCodexOpenRouterLiveBYOK(t *testing.T) {
+	// This test talks to the real OpenRouter with the key in the repository
+	// root and so costs money. It runs only when asked for by name, never as
+	// part of a plain `go test ./...`.
+	if os.Getenv("OPENROUTER_ITEST") == "" {
+		t.Skip("set OPENROUTER_ITEST=1 to run against the real OpenRouter (it spends the key in .open_router_api_key)")
+	}
 	if testing.Short() {
 		t.Skip("skipping live OpenRouter BYOK E2E in -short mode")
 	}

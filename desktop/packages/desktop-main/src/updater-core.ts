@@ -126,9 +126,32 @@ export function detectInstallKind(env: { APPIMAGE?: string }, execPath: string):
   return 'unknown';
 }
 
-/** The start of the release notes, for a dialog: whole paragraphs up to about `max` characters. */
+/**
+ * Release notes are written in Markdown for the release page. The update dialog shows them as plain text, where
+ * the marks would only be in the way ("## What's New", "**Links.**", "`agentc status`"): this leaves the words.
+ * A heading at the very top is dropped; the dialog has its own ("Agent Companion 0.6.9 is available").
+ */
+export function plainNotes(markdown: string): string {
+  const lines = markdown.replace(/\r/g, '').trim().split('\n');
+  if (/^#{1,6}\s/.test(lines[0] ?? '')) lines.shift();
+  return lines
+    .filter((line) => !/^\s*```/.test(line))
+    .map((line) =>
+      line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^(\s*)[-*]\s+/, '$1• ')
+        .replace(/\[([^\]]+)\]\((?:[^()\s]+)\)/g, '$1')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/`([^`]+)`/g, '$1'),
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/** The start of the release notes, for a dialog: readable text, whole paragraphs up to about `max` characters. */
 export function notesExcerpt(notes: string, max = 1400): string {
-  const text = notes.replace(/\r/g, '').trim();
+  const text = plainNotes(notes);
   if (text.length <= max) return text;
   const cut = text.lastIndexOf('\n\n', max);
   return `${text.slice(0, cut > max / 2 ? cut : max).trimEnd()}\n\n…`;

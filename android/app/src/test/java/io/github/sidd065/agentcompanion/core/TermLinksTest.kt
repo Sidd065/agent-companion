@@ -49,6 +49,62 @@ class TermLinksTest {
         }
     }
 
+    /**
+     * Seen on a real phone, 52 columns wide, against a 0.6.6 daemon: two of four links were missing from the
+     * list. The row's edge had fallen inside their "https://", so neither row held anything that reads as a link.
+     */
+    @Test
+    fun aRowBreakInsideTheScheme_isPutBackTogether() {
+        val rows = """
+            Report at http://127.0.0.1:19573/healthz and also ht
+            tps://www.iana.org/help/example-domains
+            A very long address that wraps across the line: http
+            s://example.org/a/really/long/path/that/keeps/going/
+            and/going/until/it/wraps/around/the/screen/edge/inde
+            x.html?x=1&y=2
+            line five: the quick brown fox
+        """.trimIndent()
+        val iana = "https://www.iana.org/help/example-domains"
+        val org = "https://example.org/a/really/long/path/that/keeps/going/and/going/until/it/wraps/around/the/screen/edge/index.html?x=1&y=2"
+        for (width in listOf(52, 0)) {
+            val t = TermLinks.parse(rows, width)
+            assertEquals("width=$width", listOf("http://127.0.0.1:19573/healthz", iana, org), urls(t))
+            assertTrue(t.links[0].exact)
+            assertFalse("pieced together from rows, so not certain", t.links[1].exact)
+            assertEquals(iana, shown(t, t.links[1]))
+            assertEquals(2, t.links[1].ranges.size)
+            assertEquals(org, shown(t, t.links[2]))
+            assertEquals(4, t.links[2].ranges.size)
+        }
+    }
+
+    @Test
+    fun aRowBreakAnywhereInTheScheme_isPutBackTogether() {
+        val url = "https://example.com/docs/getting-started"
+        for (cut in 1..8) { // "h" | "ttps://...", ... , "https://" | "example.com/..."
+            val lead = "x".repeat(29 - cut) + " " // the row is 30 columns, full to the edge
+            val t = TermLinks.parse(lead + url.take(cut) + "\n" + url.drop(cut) + "\nplain words after it\n", 30)
+            assertEquals("cut after ${url.take(cut)}", listOf(url), urls(t))
+            assertFalse(t.links[0].exact)
+        }
+        // The same with "http://".
+        val plainUrl = "http://localhost:3000/status"
+        val t = TermLinks.parse("see the page that is at htt\n" + "p://localhost:3000/status\n", 27)
+        assertEquals(listOf(plainUrl), urls(t))
+    }
+
+    @Test
+    fun wordsThatOnlyLookLikeTheStartOfAScheme_areNotLinks() {
+        // "with" at the edge ends in an h; "ttps" is not the rest of anything.
+        assertEquals(emptyList<String>(), urls(TermLinks.parse("the tool was run together with\nttps://example.com as its name\n", 30)))
+        // A lone h, and no "ttp(s)://" after it.
+        assertEquals(emptyList<String>(), urls(TermLinks.parse("see the column that is named h\nttp is a protocol, they say.\n", 30)))
+        // "https://" named in a sentence at the edge, and then prose.
+        assertEquals(emptyList<String>(), urls(TermLinks.parse("the address begins with https://\nand then the name of the site.\n", 32)))
+        // Not a full row: nothing was cut.
+        assertEquals(emptyList<String>(), urls(TermLinks.parse("short ht\ntps://example.com/x was cut by hand\n", 40)))
+    }
+
     @Test
     fun olderDaemon_indentedLink_isPutBackTogether() {
         val rows = "indented:\n" +

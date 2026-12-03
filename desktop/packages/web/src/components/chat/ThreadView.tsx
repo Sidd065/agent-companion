@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Loader2, Search, X } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
+import { ActivityStrip } from './ActivityStrip.js';
 import { ClaudeLimitBanner } from './ClaudeLimitBanner.js';
 import { Composer } from './Composer.js';
 import { ThreadInfoCard } from './ThreadInfoCard.js';
@@ -155,6 +156,8 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
         activeMatchIdx={activeMatchIdx}
         onMatchCountChange={setMatchCount}
       />
+
+      <ActivityStrip hostId={activeHost.creds.id} session={activeSession} />
 
       <Composer
         mode="thread"

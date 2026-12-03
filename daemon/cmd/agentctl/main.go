@@ -229,7 +229,12 @@ func localPairLink(sock, url string) (string, error) {
 func defaultSock() string {
 	rt := os.Getenv("XDG_RUNTIME_DIR")
 	if rt == "" {
-		rt = filepath.Join(os.TempDir(), fmt.Sprintf("agentc-%d", os.Getuid()))
+		// A command sent over ssh may come without the variable; the daemon's
+		// service has it, and systemd keeps it here (see runtimeBase in agentc).
+		rt = fmt.Sprintf("/run/user/%d", os.Getuid())
+		if st, err := os.Stat(filepath.Join(rt, "agentc")); err != nil || !st.IsDir() {
+			rt = filepath.Join(os.TempDir(), fmt.Sprintf("agentc-%d", os.Getuid()))
+		}
 	}
 	return filepath.Join(rt, "agentc", "agentc.sock")
 }

@@ -462,6 +462,13 @@ func TestRestartIsReportedToTheThreadTheUserAndTheAgent(t *testing.T) {
 		len(risk[0].Schedules) != 1 || risk[0].Schedules[0] != "*/10 * * * *: Check the deploy and report" {
 		t.Fatalf("at risk: %+v", risk)
 	}
+	// The apps can show the schedule in the thread itself.
+	if live, err := mgr.LiveState(context.Background(), id); err != nil || len(live.Schedules) != 1 || live.Schedules[0] != "*/10 * * * *: Check the deploy and report" {
+		t.Fatalf("live state: %+v, %v", live, err)
+	}
+	if live, _ := mgr.LiveState(context.Background(), quiet.ID()); live == nil || len(live.Schedules) != 0 {
+		t.Fatalf("live state of the quiet thread: %+v", live)
+	}
 	// What it holds is in the saved file too, in case the daemon dies without a word.
 	mgr.saveSession(s)
 	if held := savedMeta(t, cfg.StateDir, id).Held; held == nil || len(held.Schedules) != 1 || len(held.Tasks) != 1 {

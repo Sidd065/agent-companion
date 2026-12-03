@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   FileCode2,
   FileDiff,
   FileText,
@@ -15,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp, type RightTabKind } from '../../state/appStore.js';
+import { ActivityPanel } from './ActivityPanel.js';
 import { ArtifactsPanel } from './ArtifactsPanel.js';
 import { BrowserPanel } from './BrowserPanel.js';
 import { DiffPanel } from './DiffPanel.js';
@@ -25,6 +27,9 @@ import { SideChatPanel } from './SideChatPanel.js';
 import { SourceControlPanel } from './SourceControlPanel.js';
 import { TerminalPanel } from './TerminalPanel.js';
 
+/** Tabs that belong to the developer workbench (Settings → General → Advanced). */
+const WORKBENCH_TABS = new Set<RightTabKind>(['git', 'pr', 'browser']);
+
 const TAB_CHOICES: Array<{ kind: RightTabKind; title: string; icon: React.FC<{ className?: string }> }> = [
   { kind: 'diff', title: 'Diff', icon: FileDiff },
   { kind: 'files', title: 'Files', icon: FileCode2 },
@@ -33,6 +38,7 @@ const TAB_CHOICES: Array<{ kind: RightTabKind; title: string; icon: React.FC<{ c
   { kind: 'notes', title: 'Notes', icon: StickyNote },
   { kind: 'side', title: 'Side Chat', icon: MessageSquare },
   { kind: 'artifacts', title: 'Artifacts', icon: FileText },
+  { kind: 'activity', title: 'Activity', icon: Activity },
   { kind: 'terminal', title: 'Terminal', icon: TerminalSquare },
   { kind: 'browser', title: 'Preview', icon: Globe },
 ];
@@ -47,7 +53,9 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
     setRightPanelOpen,
     rightPanelMaximized,
     setRightPanelMaximized,
+    settings,
   } = useApp();
+  const tabChoices = TAB_CHOICES.filter((ch) => settings.advancedWorkbench || !WORKBENCH_TABS.has(ch.kind));
 
   const [pickerOpen, setPickerOpen] = useState(false);
   const pickerRef = useRef<HTMLDivElement>(null);
@@ -138,12 +146,13 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
                 data-testid="right-panel-tab-menu"
                 className="absolute right-0 sm:left-0 sm:right-auto top-full mt-1.5 z-50 w-48 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1 shadow-2xl"
               >
-                {TAB_CHOICES.map((ch) => {
+                {tabChoices.map((ch) => {
                   const Icon = ch.icon;
                   return (
                     <button
                       key={ch.kind}
                       type="button"
+                      data-testid="right-panel-tab-choice"
                       onClick={() => {
                         setPickerOpen(false);
                         openRightTab({
@@ -193,7 +202,7 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
           <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 text-xs text-[var(--text-muted)]">
             <div>Choose a workbench panel:</div>
             <div className="flex flex-wrap justify-center gap-1.5 max-w-xs">
-              {TAB_CHOICES.map((ch) => (
+              {tabChoices.map((ch) => (
                 <button
                   key={ch.kind}
                   type="button"
@@ -221,6 +230,8 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
           <SideChatPanel />
         ) : activeTab.kind === 'artifacts' ? (
           <ArtifactsPanel tab={activeTab} />
+        ) : activeTab.kind === 'activity' ? (
+          <ActivityPanel tab={activeTab} />
         ) : activeTab.kind === 'pr' ? (
           <PullRequestPanel />
         ) : activeTab.kind === 'git' ? (

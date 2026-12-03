@@ -519,12 +519,17 @@ func (c *Catalog) EnsureModel(slug string) (wasAdded bool, catalogPath string, e
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	known := map[string]bool{}
-	for _, m := range c.openRouterModels {
-		known[m.ModelID] = true
-		known[NormalizeOpenRouterSlug(m.ModelID)] = true
+	// What the written catalog is built from: the list OpenRouter gave, or the
+	// built-in list when there is none. A model counts as present only if it
+	// is in that one. (The built-in list used to count always: a model in it
+	// that OpenRouter no longer lists was then taken for present, never added,
+	// and missing from the catalog Codex was given.)
+	base := c.openRouterModels
+	if len(base) == 0 {
+		base = CuratedOpenRouterFallback()
 	}
-	for _, m := range CuratedOpenRouterFallback() {
+	known := map[string]bool{}
+	for _, m := range base {
 		known[m.ModelID] = true
 		known[NormalizeOpenRouterSlug(m.ModelID)] = true
 	}
@@ -556,10 +561,6 @@ func (c *Catalog) EnsureModel(slug string) (wasAdded bool, catalogPath string, e
 		}
 	}
 
-	base := c.openRouterModels
-	if len(base) == 0 {
-		base = CuratedOpenRouterFallback()
-	}
 	path, err := c.writeCatalogFileLocked(base, c.customModels)
 	return wasAdded, path, err
 }

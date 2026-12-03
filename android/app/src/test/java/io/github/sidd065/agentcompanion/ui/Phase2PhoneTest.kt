@@ -113,7 +113,7 @@ class Phase2PhoneTest : PhoneScreenTestBase() {
             // Tap the newest: it opens in the browser and the list closes.
             assertNull(nextOpenedLink())
             composeRule.onAllNodesWithTag("term-link")[0].performClick()
-            composeRule.waitForIdle()
+            settle()
             assertEquals(DOCS, nextOpenedLink())
             assertEquals(1, dismissed)
         } finally {
@@ -256,7 +256,7 @@ class Phase2PhoneTest : PhoneScreenTestBase() {
             waitFor("links from the bar button") { composeRule.onAllNodesWithTag("term-link").fetchSemanticsNodes().size == 3 }
             shadowOf(app).clearNextStartedActivities()
             composeRule.onAllNodesWithTag("term-link")[1].performClick()
-            composeRule.waitForIdle()
+            settle()
             assertEquals(RELEASE, nextOpenedLink())
             waitFor("the sheet to close") { composeRule.onAllNodesWithTag("term-link").fetchSemanticsNodes().isEmpty() }
 
@@ -265,6 +265,28 @@ class Phase2PhoneTest : PhoneScreenTestBase() {
             saveShot("p2-03b-terminal-menu.png")
             composeRule.onNodeWithText("Select text").performClick()
             waitFor("the select-text page") { findTerminalText() != null }
+        } finally {
+            conn.close()
+        }
+    }
+
+    /**
+     * A long-press in the live terminal opens the terminal view's own menu: Copy, Paste and a third entry it
+     * calls "More…", which asks for a context menu. Nothing built one, so on a real phone the entry did nothing.
+     */
+    @Test
+    fun terminalScreen_theLongPressMenusLastEntry_opensTheSelectTextPage() {
+        val conn = connect()
+        try {
+            assertEquals("Select text…", app.getString(com.termux.view.R.string.text_selection_more))
+            val term = daemon.startTerminal(conn, terminalProgram)
+            composeRule.setContent { Harness { TerminalScreen(term.id) } }
+            waitFor("the terminal view") { findView(com.termux.view.TerminalView::class.java) != null }
+            assertNull("the live terminal, not the page", findTerminalText())
+            // What the entry does when it is tapped.
+            composeRule.runOnUiThread { findView(com.termux.view.TerminalView::class.java)!!.showContextMenu() }
+            waitFor("the select-text page") { findTerminalText() != null }
+            assertTrue(findTerminalText()!!.text.toString().contains("READY"))
         } finally {
             conn.close()
         }

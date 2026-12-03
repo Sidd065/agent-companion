@@ -22,6 +22,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
+  Block,
   SessionDetail,
   SessionSummary,
   ToolCall,
@@ -30,7 +31,15 @@ import type {
 } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
 import { extractToolInlineDiffs, extractToolOutputText } from '../../utils/diffParser.js';
+import {
+  commandResult,
+  formatCount,
+  INPUT_PREVIEW_CHARS,
+  OUTPUT_PREVIEW_CHARS,
+  previewOf,
+} from '../../utils/toolOutput.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
+import { AttachmentImage } from './AttachmentImage.js';
 
 function formatDuration(ms: number): string {
   const sec = Math.max(0, Math.round(ms / 1000));
@@ -60,6 +69,17 @@ const WorkingTimer: React.FC<{ startMs: number }> = React.memo(({ startMs }) => 
     </div>
   );
 });
+
+/** The pictures attached to a user message that the host keeps (and can therefore show). */
+function userImages(item: TranscriptItem): Block[] {
+  return (item.blocks ?? []).filter((b) => b.type === 'image' && typeof b.uri === 'string' && b.uri.startsWith('att:'));
+}
+
+/** Everything else attached to it: files, links, pictures the host did not keep. */
+function userOtherBlocks(item: TranscriptItem): Block[] {
+  const shown = new Set(userImages(item));
+  return (item.blocks ?? []).filter((b) => !shown.has(b));
+}
 
 function stringifyVal(val: unknown): string {
   if (val == null) return '';
@@ -128,14 +148,45 @@ const ToolRow: React.FC<{
   item: TranscriptItem;
   defaultOpen?: boolean;
   onCite: (label: string, content: string) => void;
+  /** Asks the host for the whole item; the thread holds a shortened copy of anything large. */
+  onLoadFull?: (itemId: string) => Promise<TranscriptItem | null>;
 }> = React.memo(
-  ({ item, defaultOpen = false, onCite }) => {
-    const tool = item.tool;
+  ({ item, defaultOpen = false, onCite, onLoadFull }) => {
     const [open, setOpen] = useState(defaultOpen);
+    // The whole item, once asked for (kept only while the thread's copy has not changed since).
+    const [full, setFull] = useState<{ seq: number; item: TranscriptItem } | null>(null);
+    const [showAll, setShowAll] = useState(false);
+    const [loadingFull, setLoadingFull] = useState(false);
+    const [fullError, setFullError] = useState('');
+    const [copied, setCopied] = useState(false);
     useEffect(() => {
       if (defaultOpen) setOpen(true);
     }, [defaultOpen]);
+    const whole = full && full.seq === item.seq ? full.item : null;
+    const tool = (whole ?? item).tool;
     if (!tool) return null;
+    /** The host cut the middle out of this item, and the rest has not been fetched. */
+    const shortened = Boolean(item.trunc) && !whole;
+
+    const loadFull = async (): Promise<TranscriptItem | null> => {
+      if (whole) return whole;
+      if (!onLoadFull) return null;
+      setLoadingFull(true);
+      setFullError('');
+      try {
+        const got = await onLoadFull(item.id);
+        if (got?.tool) {
+          setFull({ seq: item.seq, item: got });
+          return got;
+        }
+        setFullError('The full output is no longer available.');
+      } catch (err) {
+        setFullError(`Could not load the full output: ${(err as Error).message}`);
+      } finally {
+        setLoadingFull(false);
+      }
+      return null;
+    };
 
     const kind = (tool.kind || tool.name || '').toLowerCase();
     const isErr = tool.status === 'failed' || tool.status === 'error';
@@ -149,6 +200,22 @@ const ToolRow: React.FC<{
     const inlineDiffs = isEdit ? extractToolInlineDiffs(tool) : [];
     const outStr = extractToolOutputText(tool);
     const inpStr = stringifyVal(tool.input);
+    const cmdResult = isExec ? commandResult(tool) : null;
+    const outPreview = previewOf(outStr, OUTPUT_PREVIEW_CHARS, showAll);
+    const inPreview = previewOf(inpStr, INPUT_PREVIEW_CHARS, showAll);
+
+    const copyOutput = async () => {
+      // Copy means the whole output, also when the thread shows a shortened copy.
+      const src = shortened ? await loadFull() : null;
+      const text = src?.tool ? extractToolOutputText(src.tool) : outStr;
+      try {
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+      } catch {
+        setFullError('Could not copy to the clipboard.');
+      }
+    };
     const durMs = tool.startTs && tool.endTs ? Math.max(0, tool.endTs - tool.startTs) : 0;
 
     const Icon = isExec ? Terminal : isEdit ? FileEdit : isRead ? FileSearch : Wrench;
@@ -239,13 +306,36 @@ const ToolRow: React.FC<{
                   </div>
                 ))}
               </div>
+            ) : cmd ? (
+              // A command is read as a command line, not as the JSON it travelled in.
+              <pre
+                data-testid="tool-command"
+                className={`${showAll ? 'max-h-[40vh]' : 'max-h-40'} overflow-auto rounded-md border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap break-words`}
+              >
+                $ {cmd}
+              </pre>
             ) : (
               inpStr && (
                 <div>
                   <div className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mb-1">Input</div>
-                  <pre className="max-h-40 overflow-auto rounded-md border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap">
-                    {inpStr.slice(0, 4000)}
+                  <pre
+                    data-testid="tool-input"
+                    className={`${showAll ? 'max-h-[40vh]' : 'max-h-40'} overflow-auto rounded-md border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap`}
+                  >
+                    {inPreview.shown}
                   </pre>
+                  {inPreview.hidden > 0 && (
+                    <div className="mt-1 text-[10.5px] text-[var(--text-muted)]">
+                      Showing the first {formatCount(inPreview.shown.length)} of {formatCount(inpStr.length)} characters.{' '}
+                      <button
+                        type="button"
+                        onClick={() => setShowAll(true)}
+                        className="text-[var(--accent)] hover:underline cursor-pointer"
+                      >
+                        Show all
+                      </button>
+                    </div>
+                  )}
                 </div>
               )
             )}
@@ -253,19 +343,100 @@ const ToolRow: React.FC<{
             {outStr && (
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">Output</span>
-                  <button
-                    type="button"
-                    onClick={() => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``)}
-                    className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
-                  >
-                    <Quote className="w-3 h-3" />
-                    Cite
-                  </button>
+                  <span className="flex items-center gap-2 text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
+                    Output
+                    {cmdResult && cmdResult.exitCode !== null && (
+                      <span
+                        data-testid="tool-exit-code"
+                        className={`rounded border px-1 py-px font-mono normal-case tracking-normal ${
+                          cmdResult.exitCode === 0
+                            ? 'border-[var(--success)]/40 text-[var(--success)]'
+                            : 'border-[var(--danger)]/40 text-[var(--danger)]'
+                        }`}
+                      >
+                        exit {cmdResult.exitCode}
+                      </span>
+                    )}
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      data-testid="tool-copy-output"
+                      onClick={() => void copyOutput()}
+                      disabled={loadingFull}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer disabled:opacity-50"
+                    >
+                      {copied ? <Check className="w-3 h-3 text-[var(--success)]" /> : <Copy className="w-3 h-3" />}
+                      {copied ? 'Copied' : 'Copy'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                    >
+                      <Quote className="w-3 h-3" />
+                      Cite
+                    </button>
+                  </span>
                 </div>
-                <pre className="max-h-56 overflow-auto rounded-md border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap">
-                  {outStr.slice(0, 6000)}
+                <pre
+                  data-testid="tool-output"
+                  className={`${showAll ? 'max-h-[70vh]' : 'max-h-56'} overflow-auto rounded-md border border-[var(--border)] bg-[var(--bg-base)] p-2 font-mono text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap`}
+                >
+                  {outPreview.shown}
                 </pre>
+                {(shortened || outPreview.hidden > 0 || showAll || fullError) && (
+                  <div
+                    data-testid="tool-output-note"
+                    className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-[var(--text-muted)]"
+                  >
+                    {shortened ? (
+                      <>
+                        <span>Shortened to keep the thread light: part of this output is left out.</span>
+                        <button
+                          type="button"
+                          data-testid="tool-show-full"
+                          disabled={loadingFull || !onLoadFull}
+                          onClick={() => void loadFull().then((got) => got && setShowAll(true))}
+                          className="text-[var(--accent)] hover:underline cursor-pointer disabled:opacity-50"
+                        >
+                          {loadingFull ? 'Loading…' : 'Show full output'}
+                        </button>
+                      </>
+                    ) : outPreview.hidden > 0 ? (
+                      <>
+                        <span>
+                          Showing the first {formatCount(outPreview.shown.length)} of {formatCount(outStr.length)} characters.
+                        </span>
+                        {showAll ? (
+                          <span>Copy gives all of it.</span>
+                        ) : (
+                          <button
+                            type="button"
+                            data-testid="tool-show-all"
+                            onClick={() => setShowAll(true)}
+                            className="text-[var(--accent)] hover:underline cursor-pointer"
+                          >
+                            Show all
+                          </button>
+                        )}
+                      </>
+                    ) : showAll && outStr.length > OUTPUT_PREVIEW_CHARS ? (
+                      <>
+                        <span>All {formatCount(outStr.length)} characters.</span>
+                        <button
+                          type="button"
+                          data-testid="tool-show-less"
+                          onClick={() => setShowAll(false)}
+                          className="text-[var(--accent)] hover:underline cursor-pointer"
+                        >
+                          Show less
+                        </button>
+                      </>
+                    ) : null}
+                    {fullError && <span className="text-[var(--danger)]">{fullError}</span>}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -627,6 +798,12 @@ export const Timeline: React.FC<Props> = ({
     [addComposerChip, pushToast],
   );
 
+  /** The whole of an item the thread only holds shortened (large tool input or output). */
+  const loadFullItem = useCallback(
+    (itemId: string) => callHost<TranscriptItem>(hostId, 'session.item', { id: session.id, itemId }),
+    [callHost, hostId, session.id],
+  );
+
   return (
     <div className="relative flex-1 min-h-0 flex">
       {/* Main Scrollable Thread Area */}
@@ -715,11 +892,20 @@ export const Timeline: React.FC<Props> = ({
                             });
                           }
                         })}
-                        {g.userItem.blocks && g.userItem.blocks.length > 0 && (
+                        {/* What was attached: pictures as pictures, anything else by name. */}
+                        {userImages(g.userItem).length > 0 && (
+                          <div className={`flex flex-wrap gap-1.5 ${g.userItem.text ? 'mt-2' : ''}`}>
+                            {userImages(g.userItem).map((b) => (
+                              <AttachmentImage key={b.uri} hostId={hostId} refUri={b.uri!} name={b.name} />
+                            ))}
+                          </div>
+                        )}
+                        {userOtherBlocks(g.userItem).length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
-                            {g.userItem.blocks.map((b, bi) => (
+                            {userOtherBlocks(g.userItem).map((b, bi) => (
                               <span
                                 key={bi}
+                                data-testid="user-attachment-chip"
                                 className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)]"
                               >
                                 {b.name || b.type}
@@ -764,6 +950,7 @@ export const Timeline: React.FC<Props> = ({
                     {hasCompletedTurn && (
                       <button
                         type="button"
+                        data-testid="work-log-toggle"
                         onClick={() =>
                           setExpandedWorkGroups((prev) => ({ ...prev, [g.id]: !workExpanded }))
                         }
@@ -811,6 +998,7 @@ export const Timeline: React.FC<Props> = ({
                                   item={w}
                                   defaultOpen={Boolean(settings.expandToolCalls)}
                                   onCite={handleCite}
+                                  onLoadFull={loadFullItem}
                                 />
                               </div>
                             );

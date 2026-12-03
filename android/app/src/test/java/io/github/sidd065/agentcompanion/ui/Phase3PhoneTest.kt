@@ -143,6 +143,75 @@ class Phase3PhoneTest : PhoneScreenTestBase() {
         }
     }
 
+    /**
+     * A prompt an agent scheduled for itself ("check the deploy every ten minutes") lives in the agent's process
+     * and was invisible in the app. The chat shows it next to the commands running in the background.
+     */
+    @Test
+    fun aPromptTheAgentScheduledForItself_isShownAboveTheMessageBox_andInTheActivitySheet() {
+        val conn = connect()
+        try {
+            val live = io.github.sidd065.agentcompanion.core.AppJson.decodeFromString(
+                io.github.sidd065.agentcompanion.core.LiveState.serializer(),
+                """{"tasks":[],"artifacts":[],"subagents":[],"messages":[],"running":true,"schedules":["*/10 * * * *: Check the deploy and report"]}""",
+            )
+            assertEquals(listOf("*/10 * * * *: Check the deploy and report"), live.schedules)
+            assertTrue(!live.isEmpty)
+            val opened = androidx.compose.runtime.mutableStateOf<String?>(null)
+            composeRule.setContent {
+                Harness {
+                    androidx.compose.foundation.layout.Column {
+                        io.github.sidd065.agentcompanion.ui.chat.ActivityStrip(live, onOpen = { opened.value = it }, onReview = {})
+                        opened.value?.let {
+                            io.github.sidd065.agentcompanion.ui.chat.ActivitySheet(conn, "none", live, initialTab = it, onDismiss = { opened.value = null }, onOpenArtifact = {})
+                        }
+                    }
+                }
+            }
+            composeRule.onNodeWithText("1 scheduled prompt").performClick()
+            waitFor("the activity sheet") { exists("Check the deploy and report") }
+            assertTrue(exists("*/10 * * * *"))
+            assertTrue(exists("scheduled by the agent · ends if its process or the daemon restarts"))
+            saveShot("p3-03-phone-scheduled-prompt.png")
+            // A daemon from before this shows nothing extra.
+            val old = io.github.sidd065.agentcompanion.core.AppJson.decodeFromString(io.github.sidd065.agentcompanion.core.LiveState.serializer(), """{"tasks":[],"running":true}""")
+            assertTrue(old.schedules.isEmpty() && old.isEmpty)
+        } finally {
+            conn.close()
+        }
+    }
+
+    /**
+     * A terminal that lost its connection used to stay dead until "Reconnect" was tapped. On a phone that happens
+     * all the time (the network changes, the phone sleeps), so it attaches again by itself; the program kept
+     * running on the computer.
+     */
+    @Test
+    fun aTerminalAttachesAgainByItself_afterTheConnectionWasLost() {
+        val conn = connect()
+        try {
+            val term = daemon.startTerminal(conn, terminalProgram)
+            composeRule.setContent { Harness { io.github.sidd065.agentcompanion.ui.terminal.TerminalScreen(term.id) } }
+            waitFor("the terminal to be live") { exists("live", substring = true) }
+
+            daemon.goAway()
+            waitFor("the terminal to say that it lost its connection", 40_000) { exists("Connection lost. Reconnecting… The program keeps running.") }
+            assertTrue(exists("reconnecting…", substring = true))
+            saveShot("p3-04-phone-terminal-reconnecting.png")
+
+            bringBack(conn)
+            try {
+                waitFor("the terminal to be live again without a tap", 45_000, passTime = true) { exists("live", substring = true) && !exists("Connection lost", substring = true) }
+            } catch (e: AssertionError) {
+                throw AssertionError(e.message + "\nhost: " + conn.rpc.state.value + "\nterminals: " + conn.terms.value.map { it.id } + "\ndaemon log:\n" + daemon.logTail(), e)
+            }
+            // The same program as before, still showing what it printed.
+            assertTrue(kotlinx.coroutines.runBlocking { conn.captureTerm(term.id) }.text.contains("READY"))
+        } finally {
+            conn.close()
+        }
+    }
+
     @Test
     fun dontSend_givesTheHeldMessageUp_andKeepsTheText() {
         val conn = connect()
@@ -159,7 +228,7 @@ class Phase3PhoneTest : PhoneScreenTestBase() {
             bringBack(conn)
             waitFor("the connection", 60_000) { conn.rpc.state.value is ConnState.Connected }
             Thread.sleep(1500)
-            composeRule.waitForIdle()
+            settle()
             assertTrue("nothing was sent", !exists("FakeACP reply to: I changed my mind"))
             assertEquals(1, composeRule.onAllNodesWithText("I changed my mind").fetchSemanticsNodes().size)
         } finally {

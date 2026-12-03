@@ -147,6 +147,10 @@ export const SettingsModal: React.FC = () => {
     loaded: boolean;
   }>({ hostId: '', configs: [], loaded: false });
   const [providersFetching, setProvidersFetching] = useState(false);
+  // What agy itself says about its set-up (asked after the saved settings are in: it can take seconds, and must
+  // not hold the rest of the page). Until it is in, the Antigravity form cannot be saved over the real values.
+  const [agyInfoPending, setAgyInfoPending] = useState(false);
+  const agyFormTouchedRef = useRef(false);
   const hydratedProvidersHostRef = useRef<string>('');
   const providersTrackerRef = useRef<ProvidersRequestTracker>({ hydrateSeq: 0, configsSeq: 0 });
   const [providerHealth, setProviderHealth] = useState<Record<string, ProviderHealth>>({});
@@ -199,6 +203,7 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     resetProvidersRequestTracker(providersTrackerRef.current);
     setProvidersFetching(false);
+    setAgyInfoPending(false);
     if (settingsModalOpen) {
       hydratedProvidersHostRef.current = '';
       setProvidersState({ hostId: '', configs: [], loaded: false });
@@ -231,6 +236,11 @@ export const SettingsModal: React.FC = () => {
   const providerConfigs = providersState.hostId === hostId ? providersState.configs : [];
   const providersReadyForHost = providersState.hostId === hostId && providersState.loaded;
   const providersLoading = Boolean(hostId) && (!providersReadyForHost || providersFetching);
+  // The computer this page is showing now. Saving on one computer and then picking another in the selector
+  // leaves the first one's follow-up ("read the settings again") still on its way: when it arrives it must not
+  // put the first computer's settings on a page that shows the second, nor cancel the second one's loading.
+  const shownHostRef = useRef(hostId);
+  shownHostRef.current = hostId;
   const codexCatalog = hostId ? providerCatalogs[providerCatalogKey(hostId, 'codex')] : undefined;
   const codexCfg = useMemo(() => providerConfigs.find((c) => c.id === 'codex'), [providerConfigs]);
   const agyCatalog = hostId ? providerCatalogs[providerCatalogKey(hostId, 'agy')] : undefined;
@@ -243,6 +253,7 @@ export const SettingsModal: React.FC = () => {
       prevSettingsHostRef.current = hostId;
       resetProvidersRequestTracker(providersTrackerRef.current);
       setProvidersFetching(false);
+      setAgyInfoPending(false);
       setCodexApiKeyInput('');
       setAgyGeminiApiKeyInput('');
       setClaudeTokenInput('');
@@ -257,12 +268,15 @@ export const SettingsModal: React.FC = () => {
   const hydrateProvidersForHost = useCallback(
     async (targetHostId?: string) => {
       const hId = targetHostId ?? hostId;
-      if (!hId) return;
+      if (!hId || hId !== shownHostRef.current) return;
       const seq = beginHydrateProvidersSeq(providersTrackerRef.current);
       setProvidersFetching(true);
+      setAgyInfoPending(true);
+      agyFormTouchedRef.current = false;
+      let savedGeminiBaseUrl = '';
       try {
         const res = await callHost<{ configs?: ProviderConfig[] }>(hId, 'providers.list', {});
-        if (!isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) return;
+        if (!isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq) || hId !== shownHostRef.current) return;
         const cfgs = Array.isArray(res?.configs) ? res.configs : [];
         setProvidersState({ hostId: hId, configs: cfgs, loaded: true });
         hydratedProvidersHostRef.current = hId;
@@ -273,18 +287,8 @@ export const SettingsModal: React.FC = () => {
         const ag = cfgs.find((c) => c.id === 'agy');
         setAgyEnabled(ag?.enabled ?? true);
         setAgyDefaultModelInput(ag?.defaultModel ?? '');
-        setAgyGeminiBaseUrlInput(ag?.env?.GOOGLE_GEMINI_BASE_URL ?? '');
-        try {
-          const info = await callHost<{ modelProvider?: string; geminiBaseUrl?: string }>(hId, 'agy.info', {});
-          if (isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) {
-            setAgyModelProvider(info?.modelProvider === 'gemini' ? 'gemini' : '');
-            if (!ag?.env?.GOOGLE_GEMINI_BASE_URL && info?.geminiBaseUrl) {
-              setAgyGeminiBaseUrlInput(info.geminiBaseUrl);
-            }
-          }
-        } catch {
-          // ignore if agy not installed on host
-        }
+        savedGeminiBaseUrl = ag?.env?.GOOGLE_GEMINI_BASE_URL ?? '';
+        setAgyGeminiBaseUrlInput(savedGeminiBaseUrl);
       } catch {
         if (!isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) return;
         setProvidersState({ hostId: hId, configs: [], loaded: true });
@@ -294,6 +298,23 @@ export const SettingsModal: React.FC = () => {
           setProvidersFetching(false);
         }
       }
+      // What agy says about itself. The host has to ask agy, which can take seconds (or fail when agy is not
+      // set up): the saved settings above are usable in the meantime, only the Antigravity form waits for it.
+      try {
+        const info = await callHost<{ modelProvider?: string; geminiBaseUrl?: string }>(hId, 'agy.info', {});
+        if (isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq) && !agyFormTouchedRef.current) {
+          setAgyModelProvider(info?.modelProvider === 'gemini' ? 'gemini' : '');
+          if (!savedGeminiBaseUrl && info?.geminiBaseUrl) {
+            setAgyGeminiBaseUrlInput(info.geminiBaseUrl);
+          }
+        }
+      } catch {
+        // ignore if agy not installed on host
+      } finally {
+        if (isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) {
+          setAgyInfoPending(false);
+        }
+      }
     },
     [hostId, callHost],
   );
@@ -301,11 +322,11 @@ export const SettingsModal: React.FC = () => {
   const refreshProviderConfigsOnly = useCallback(
     async (targetHostId?: string) => {
       const hId = targetHostId ?? hostId;
-      if (!hId) return;
+      if (!hId || hId !== shownHostRef.current) return;
       const token = beginRefreshConfigsOnlySeq(providersTrackerRef.current);
       try {
         const res = await callHost<{ configs?: ProviderConfig[] }>(hId, 'providers.list', {});
-        if (!isCurrentRefreshConfigsOnlySeq(providersTrackerRef.current, token)) return;
+        if (!isCurrentRefreshConfigsOnlySeq(providersTrackerRef.current, token) || hId !== shownHostRef.current) return;
         const cfgs = Array.isArray(res?.configs) ? res.configs : [];
         setProvidersState({ hostId: hId, configs: cfgs, loaded: true });
       } catch {
@@ -942,6 +963,26 @@ export const SettingsModal: React.FC = () => {
                     />
                   </label>
                 ))}
+
+                <label
+                  data-testid="advanced-workbench-row"
+                  className="flex items-center justify-between gap-4 rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 cursor-pointer"
+                >
+                  <div>
+                    <div className="font-medium">Advanced: developer workbench</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Source control (commit, push, branches, stashes, worktrees), pull requests and issues, threads in a new worktree,
+                      the browser preview and "Open in editor". Off, the app shows what you need to work with your agents: threads,
+                      what they change, files and terminals.
+                    </div>
+                  </div>
+                  <input
+                    type="checkbox"
+                    data-testid="advanced-workbench-toggle"
+                    checked={settings.advancedWorkbench === true}
+                    onChange={(e) => updateSettings({ advancedWorkbench: e.target.checked })}
+                  />
+                </label>
 
                 {settings.notificationsEnabled && (
                   <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3.5 space-y-2.5">
@@ -1648,7 +1689,10 @@ export const SettingsModal: React.FC = () => {
                         <button
                           type="button"
                           data-testid="agy-provider-oauth-btn"
-                          onClick={() => setAgyModelProvider('')}
+                          onClick={() => {
+                            agyFormTouchedRef.current = true;
+                            setAgyModelProvider('');
+                          }}
                           className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
                             agyModelProvider !== 'gemini'
                               ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
@@ -1660,7 +1704,10 @@ export const SettingsModal: React.FC = () => {
                         <button
                           type="button"
                           data-testid="agy-provider-gemini-btn"
-                          onClick={() => setAgyModelProvider('gemini')}
+                          onClick={() => {
+                            agyFormTouchedRef.current = true;
+                            setAgyModelProvider('gemini');
+                          }}
                           className={`rounded-md px-2.5 py-1 transition cursor-pointer ${
                             agyModelProvider === 'gemini'
                               ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
@@ -1686,7 +1733,7 @@ export const SettingsModal: React.FC = () => {
                               <button
                                 type="button"
                                 data-testid="agy-clear-key-btn"
-                                disabled={agySaving || providersLoading}
+                                disabled={agySaving || providersLoading || agyInfoPending}
                                 onClick={() => void handleSaveAgy(true)}
                                 className="text-[10.5px] text-[var(--danger)] hover:underline cursor-pointer"
                               >
@@ -1717,7 +1764,10 @@ export const SettingsModal: React.FC = () => {
                           type="text"
                           data-testid="agy-gemini-baseurl-input"
                           value={agyGeminiBaseUrlInput}
-                          onChange={(e) => setAgyGeminiBaseUrlInput(e.target.value)}
+                          onChange={(e) => {
+                            agyFormTouchedRef.current = true;
+                            setAgyGeminiBaseUrlInput(e.target.value);
+                          }}
                           placeholder="GOOGLE_GEMINI_BASE_URL (optional)"
                           className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1.5 font-mono text-xs outline-none focus:border-[var(--accent)]"
                         />
@@ -1742,7 +1792,8 @@ export const SettingsModal: React.FC = () => {
                       <button
                         type="button"
                         data-testid="agy-save-btn"
-                        disabled={agySaving || providersLoading || !hostId}
+                        disabled={agySaving || providersLoading || agyInfoPending || !hostId}
+                        title={agyInfoPending ? 'Waiting for agy to report its current set-up' : undefined}
                         onClick={() => void handleSaveAgy(false)}
                         className="rounded-lg bg-[var(--accent)] px-3.5 py-1.5 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                       >
@@ -2354,7 +2405,7 @@ export const SettingsModal: React.FC = () => {
                 </p>
                 <AboutUpdates autoCheck={settings.autoUpdateCheck !== false} onAutoCheck={(v) => updateSettings({ autoUpdateCheck: v })} />
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.8'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.9'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

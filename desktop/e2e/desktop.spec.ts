@@ -80,6 +80,9 @@ test.describe.serial('Agent Companion Linux Desktop — Full Real-Electron E2E',
 
   test.beforeAll(async () => {
     desktopConfigDir = makeE2ETempDir('desktop-cfg');
+    // These tests cover the developer workbench (source control, worktrees, pull requests), which is
+    // off unless switched on in Settings → General → Advanced.
+    fs.writeFileSync(path.join(desktopConfigDir, 'settings.json'), JSON.stringify({ advancedWorkbench: true }));
     scratchProjectsDir = makeE2ETempDir('projects');
     daemon1 = await createHermeticDaemon('d1');
     daemon2 = await createHermeticDaemon('d2');
@@ -386,6 +389,9 @@ test.describe.serial('Multi-Host Isolation (Host A + Host B) — FilesPanel, Tra
 
   test.beforeAll(async () => {
     cfgDir = makeE2ETempDir('mh-cfg');
+    // These tests cover the developer workbench (source control, worktrees, pull requests), which is
+    // off unless switched on in Settings → General → Advanced.
+    fs.writeFileSync(path.join(cfgDir, 'settings.json'), JSON.stringify({ advancedWorkbench: true }));
     hostA = await createHermeticDaemon('mha');
     hostB = await createHermeticDaemon('mhb', { disableSystemTrash: true });
 
@@ -639,6 +645,9 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
   test.beforeAll(async () => {
     mockOR = await createMockOpenRouterServer();
     cfgDir = makeE2ETempDir('codex-cfg');
+    // These tests cover the developer workbench (source control, worktrees, pull requests), which is
+    // off unless switched on in Settings → General → Advanced.
+    fs.writeFileSync(path.join(cfgDir, 'settings.json'), JSON.stringify({ advancedWorkbench: true }));
     daemonCodex = await createHermeticDaemon('codexd', {
       enableCodex: true,
       mockOpenRouter: {
@@ -715,8 +724,10 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
     // 3. Draft mode: verify dynamic `providers.models` catalog + arbitrary custom `-latest:thinking` slug
     await win.getByTestId('model-picker-btn').click();
     await win.getByRole('button', { name: 'Codex', exact: true }).click();
-    await expect(win.getByText('Google: Gemini 3 Flash Preview')).toBeVisible();
-    await expect(win.getByText('Google: Gemini 2.5 Pro Exp 09')).toBeVisible();
+    // The model in the list, by its exact name: the picker's own button and the "Provider Default (…)" row
+    // also mention the default model.
+    await expect(win.getByText('Google: Gemini 3 Flash Preview', { exact: true })).toBeVisible();
+    await expect(win.getByText('Google: Gemini 2.5 Pro Exp 09', { exact: true })).toBeVisible();
 
     const customSlug = 'openrouter/openai/gpt-5.4-nano-latest:thinking';
     await win.getByTestId('model-search-input').fill(customSlug);
@@ -732,7 +743,8 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
     await expect(win.getByText('Custom', { exact: true }).first()).toBeVisible();
 
     await win.getByRole('button', { name: 'Claude Code', exact: true }).click();
-    await expect(win.getByText('Claude Sonnet 4.5')).toBeVisible();
+    // Claude Code's own models, as the daemon lists them.
+    await expect(win.getByText('Claude Sonnet', { exact: true })).toBeVisible();
     await expect(win.getByText('gpt-5.4-nano-latest:thinking')).toHaveCount(0);
 
     await win.getByRole('button', { name: 'Codex', exact: true }).click();

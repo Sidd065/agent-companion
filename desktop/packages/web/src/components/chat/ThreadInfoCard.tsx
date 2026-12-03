@@ -69,6 +69,8 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     };
   }, [moreOpen]);
 
+  /** The developer workbench is switched on (Settings → General → Advanced). */
+  const advanced = settings.advancedWorkbench === true;
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
   const [scripts, setScripts] = useState<ScriptDef[]>([]);
@@ -97,7 +99,8 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
       ]);
       if (st) {
         setGitStatus(st);
-        if (st.isRepo && st.branch && st.forge === 'github') {
+        // Looking up the branch's pull request asks GitHub: only for the developer workbench.
+        if (advanced && st.isRepo && st.branch && st.forge === 'github') {
           void callHost<{ pr: PullRequest | null }>(hostId, 'pr.forBranch', { path: cwd, branch: st.branch })
             .then((r) => setBranchPR(r?.pr ?? null))
             .catch(() => setBranchPR(null));
@@ -109,7 +112,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     } catch {
       // ignore
     }
-  }, [hostId, cwd, session.projectId, callHost]);
+  }, [hostId, cwd, session.projectId, callHost, advanced]);
 
   useEffect(() => {
     void refreshGitAndScripts();
@@ -337,6 +340,8 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
               <button
                 type="button"
                 data-testid="info-branch-btn"
+                disabled={!advanced}
+                title={advanced ? 'Switch or create a branch' : 'The branch this folder is on'}
                 onClick={() => {
                   const next = !branchMenuOpen;
                   setBranchMenuOpen(next);
@@ -352,10 +357,10 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
                     {gitStatus.behind > 0 ? `↓${gitStatus.behind}` : ''}
                   </span>
                 )}
-                <ChevronDown className="w-3 h-3 opacity-60" />
+                {advanced && <ChevronDown className="w-3 h-3 opacity-60" />}
               </button>
 
-              {branchMenuOpen && (
+              {advanced && branchMenuOpen && (
                 <div className="absolute left-0 top-full mt-1 z-30 w-64 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-2 shadow-xl">
                   <div className="flex gap-1 mb-2">
                     <input
@@ -413,7 +418,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           )}
 
           {/* Active Branch PR Badge */}
-          {branchPR && (
+          {advanced && branchPR && (
             <button
               type="button"
               onClick={() => openRightTab({ id: 'pr', kind: 'pr', title: `PR #${branchPR.number}` })}
@@ -442,7 +447,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           ))}
 
           {/* Quick Commit & Push */}
-          {gitStatus?.isRepo && (
+          {advanced && gitStatus?.isRepo && (
             <>
               <button
                 type="button"
@@ -522,7 +527,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           </button>
 
           {/* Open in Editor */}
-          {editors.length > 0 && host?.creds.isLocal && (
+          {advanced && editors.length > 0 && host?.creds.isLocal && (
             <div className="relative">
               <button
                 type="button"

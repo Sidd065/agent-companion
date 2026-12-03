@@ -255,3 +255,41 @@ func TestNormalizeOpenRouterSlugRouterAndMixedCase(t *testing.T) {
 		t.Fatalf("expected handleSetModel to EnsureModel(wireModel=openai/gpt-4.1-mini) in catalog")
 	}
 }
+
+// A model the user asked for must end up in the catalog Codex is given, also
+// when it is in agentc's built-in list but OpenRouter no longer lists it.
+func TestEnsureModelAddsABuiltInModelThatOpenRouterNoLongerLists(t *testing.T) {
+	builtIn := CuratedOpenRouterFallback()[0].ModelID
+	cat := NewCatalog(filepath.Join(t.TempDir(), "catalog.json"), "")
+
+	// Without a list from OpenRouter the built-in list is the catalog: nothing to add.
+	if added, _, err := cat.EnsureModel(builtIn); err != nil || added {
+		t.Fatalf("built-in model with no list from OpenRouter: added=%v err=%v", added, err)
+	}
+	if !cat.HasCatalogSlug(builtIn) {
+		t.Fatalf("%s should be in the catalog built from the built-in list", builtIn)
+	}
+
+	// OpenRouter answers with a list that does not have it.
+	cat.mu.Lock()
+	cat.openRouterModels = []CatalogModel{{ModelID: "vendor/only-on-openrouter", Name: "Only on OpenRouter"}}
+	cat.mu.Unlock()
+	if cat.HasCatalogSlug(builtIn) {
+		t.Fatalf("%s is not in OpenRouter's list, so it is not in the catalog yet", builtIn)
+	}
+	added, path, err := cat.EnsureModel(builtIn)
+	if err != nil || !added {
+		t.Fatalf("EnsureModel must add it: added=%v err=%v", added, err)
+	}
+	if !cat.HasCatalogSlug(builtIn) {
+		t.Fatalf("%s is still missing from the catalog after EnsureModel", builtIn)
+	}
+	written, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(written), builtIn) {
+		t.Fatalf("the written catalog does not contain %s (err=%v)", builtIn, err)
+	}
+	// What OpenRouter does list is present without adding anything.
+	if added, _, err := cat.EnsureModel("vendor/only-on-openrouter"); err != nil || added {
+		t.Fatalf("a model OpenRouter lists: added=%v err=%v", added, err)
+	}
+}

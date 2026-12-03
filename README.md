@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.8_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.8-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.9_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.9-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install)
 
@@ -33,15 +33,17 @@ and terminals of all your computers together.
   packaged as `.deb` (with Ubuntu 24.04 `t64` fallback dependencies) and `.AppImage`, plus `agentc://`
   deep-link handling. Pair with your local `agentc` daemon in one click over its `0600` Unix socket, or
   paste any `agentc pair` link to manage multiple local and remote machines in one unified UI.
-- **Projects & Isolated Git Worktrees**: register local folders, initialize new Git repos, or clone URLs /
-  GitHub `owner/repo` slugs. Start any thread in a fresh isolated Git worktree with auto-run setup scripts.
+- **Projects**: register local folders, initialize new Git repos, or clone URLs / GitHub `owner/repo` slugs,
+  with setup scripts that run for you.
 - **Per-Turn Hidden Git Checkpoints & Diff Review**: every agent turn automatically captures a non-destructive
   Git ref snapshot (`refs/agentc/checkpoints/<session>/<turn>`) using an ephemeral index (never touching your
   staging area). Inspect stacked or split turn/uncommitted/branch/staged diffs, drop inline review comments
   straight into the composer, or revert workspace files with one click (with a safety backup ref).
-- **Full Source Control & GitHub PRs / Issues**: stage, unstage, discard, commit (with AI commit message
-  suggestions), amend, fetch/pull/push (with default-branch push guard), manage branches/worktrees/stashes,
-  browse GitHub PRs & CI checks, check out PRs into fresh worktrees, and start threads from GitHub Issues.
+- **A developer workbench, when you want one** (Settings → General → Advanced, off by default): source
+  control (stage, unstage, discard, commit with suggested messages, amend, fetch/pull/push with a guard on
+  the default branch, branches, worktrees, stashes), GitHub pull requests, checks and issues, threads in a
+  fresh isolated Git worktree, a browser preview and "Open in editor". Without it the app shows what you
+  need to work with your agents: threads, what they changed, files and terminals.
 - **Any Coding Agent + Handoff**: first-class drivers for Claude Code, Antigravity (`agy`), OpenAI
   Codex CLI, and any custom ACP CLI configured in Settings. **Hand off** a thread to another agent when one
   gets stuck or hits a limit: the new agent is given the latest turns in detail, your messages in full, the
@@ -64,6 +66,12 @@ and terminals of all your computers together.
 - **The laptop app updates itself**: it looks for a newer release, and one click downloads it, checks it
   against the release's published checksums, installs it and offers to restart. Settings → About has the
   switch and a "Check now" button.
+- **Read what the agent did, all of it**: a command's output is shown as the text it printed, with its
+  exit code. Where a thread shows only part of a long output it says so, and one click shows or copies all
+  of it. Pictures you attach show in your message; a click enlarges them.
+- **See what runs in the background**: commands an agent left running (a dev server, a watch on a log),
+  its subagents and the prompts it scheduled for itself are listed above the message box and in the
+  Activity panel, with live output and a Stop button.
 - **A restart never loses work silently**: agents run inside the daemon, so restarting it ends the turn
   they are in, the commands they left running in the background and the prompts they scheduled for
   themselves. `agentc install` says what a restart would interrupt and asks first; `agentc status` shows it
@@ -192,6 +200,19 @@ two options:
   The released APK uses the maintainer's Firebase project, so for push on your own computers,
   [build the app](#building-from-source) with your own Firebase project.
 
+### Releasing
+
+1. `scripts/release-check.sh --old-daemon <the previous release's agentc binary>` has to pass.
+2. Set the new version (the `package.json` files, the phone's `build.gradle.kts`, the download links above)
+   and commit as `feat(...): ...; vX.Y.Z`; tag `vX.Y.Z`.
+3. Build: the daemon for `amd64` and `arm64` with `-ldflags "-s -w -X main.version=X.Y.Z"`, the laptop app
+   with `npm run package:linux`, the phone app with `./gradlew assembleRelease`. Publish them with a
+   `SHA256SUMS` file: the laptop app checks its update against it.
+4. Try the packaged files, not only the development build: `scripts/release-check.sh --packaged <the folder
+   with the release's files>` checks them and runs the everyday-use tests against the laptop app from its
+   `.deb` and its AppImage; the phone app goes on a real phone ([ten minutes, with a list](docs/phone-check.md)).
+5. Upgrade the daemons with `agentc install`. It says what the restart would interrupt and asks first.
+
 ### Upgrading
 
 Download the new `agentc-linux-*` binary and run `install` again. It upgrades in place and keeps the tunnel
@@ -319,20 +340,33 @@ your own key, set a release `signingConfig`.
 ### Tests
 
 ```sh
+scripts/release-check.sh            # everything a release has to pass, one after the other (about 15 minutes)
+scripts/release-check.sh --quick    # the everyday-use tests only (about 5 minutes)
+scripts/release-check.sh --packaged DIR   # the files of a release: checksums, versions, the packaged laptop app
+```
+
+The same, by part:
+
+```sh
 cd daemon
-go vet ./... && go test ./...                       # includes Noise interop vectors and pairing tests
-go run ./cmd/agentctl pair --local                  # pair a CLI client through the local socket
-go run ./cmd/agentctl itest                         # end-to-end agy scenarios against a running daemon
-go run ./cmd/agentctl itest claude                  # end-to-end Claude Code scenarios (real turns on Haiku)
-CLAUDE_ITEST=1 go test ./internal/claude -run Live  # the Claude adapter against a real claude
+go vet ./... && go test ./...                       # unit tests; nothing here needs a network or a key
+cd ../e2e && ./run.sh                               # a real daemon driven end to end (tiers 1, 2, 3 and 5)
 
 cd desktop
-npm run typecheck && npm test                       # Protocol, Noise cross-lang vectors, pairing, diff parser, themes
-xvfb-run -a npm run test:e2e                        # Real-Electron Playwright E2E against hermetic agentc + fakeacp
+npm run typecheck && npm test                       # types and unit tests
+npm run build && xvfb-run -a npm run test:e2e       # the real app against real daemons it starts itself
 
 cd android
-./gradlew testDebugUnitTest                         # NoiseTest + ProtocolV2ModelsTest
+./gradlew testDebugUnitTest                         # unit tests and the real screens against a real daemon
 ```
+
+The tests start their own daemons with stand-in agents and never touch a daemon that is running. Three sets
+talk to real services and run only when asked for: `./run.sh --tier 4` and `OPENROUTER_ITEST=1 go test
+./internal/server -run Live` use the OpenRouter key in `.open_router_api_key` (they cost money), and
+`CLAUDE_ITEST=1 go test ./internal/claude -run Live` drives a real `claude`.
+
+What each app can do, side by side, is kept in [docs/features.md](docs/features.md). A change that adds or
+removes something a user can do updates that list in the same commit.
 
 ### Layout
 

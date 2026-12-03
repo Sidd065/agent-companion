@@ -166,6 +166,21 @@ internal fun matchesSessionSearch(query: String, s: SessionSummary, noteText: St
     return terms.all { hay.contains(it) }
 }
 
+/**
+ * The banner's line while a computer is being reached. After several failed tries it adds what is usually
+ * behind that, as the laptop app does.
+ */
+internal fun reconnectingText(label: String, attempt: Int, lastError: String?): String {
+    if (attempt <= 1 && lastError == null) return "Connecting to $label…"
+    val why = lastError?.trim().orEmpty()
+    return buildString {
+        append("Reconnecting to $label…")
+        if (why.isNotEmpty()) append(' ').append(why)
+        // Said once the quick tries are used up, and not on top of a reason that already says it.
+        if (attempt >= 5 && "computer is off" !in why && "tunnel" !in why) append(" The computer may be asleep or offline, or its address may have changed.")
+    }
+}
+
 @Composable
 fun ConnectionBanner(conn: HostConnection) {
     val st by conn.rpc.state.collectAsState()
@@ -173,7 +188,7 @@ fun ConnectionBanner(conn: HostConnection) {
     val ctx = LocalContext.current
     val text = when (val s = st) {
         is ConnState.Connected -> return
-        is ConnState.Connecting -> if (s.attempt <= 1 && s.lastError == null) "Connecting to ${conn.config.label}…" else "Reconnecting to ${conn.config.label}… ${s.lastError ?: ""}"
+        is ConnState.Connecting -> reconnectingText(conn.config.label, s.attempt, s.lastError)
         is ConnState.Failed -> s.error
         ConnState.Idle -> "Not connected"
     }
@@ -181,7 +196,7 @@ fun ConnectionBanner(conn: HostConnection) {
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.WarningAmber, null, tint = ex.warning, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 3)
+            Text(text, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), maxLines = 4)
             TextButton(onClick = { conn.rpc.reconnectNow() }) { Text("Retry") }
         }
     }
@@ -382,7 +397,7 @@ fun SessionsScreen() {
         },
         bottomBar = { BottomTabs(nav) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }, icon = { Icon(Icons.Outlined.Add, null) }, text = { Text("New session") })
+            ExtendedFloatingActionButton(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }, icon = { Icon(Icons.Outlined.Add, "New session") }, text = { Text("New session") })
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {

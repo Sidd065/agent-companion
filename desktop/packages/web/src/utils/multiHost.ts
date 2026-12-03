@@ -5,6 +5,7 @@ export type RightTabKind =
   | 'files'
   | 'side'
   | 'artifacts'
+  | 'activity'
   | 'notes'
   | 'pr'
   | 'git'

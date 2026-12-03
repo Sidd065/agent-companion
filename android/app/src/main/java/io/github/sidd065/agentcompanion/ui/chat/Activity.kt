@@ -32,6 +32,7 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.RateReview
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Terminal
@@ -92,7 +93,7 @@ import kotlinx.serialization.json.put
 @Composable
 fun ActivityStrip(live: LiveState?, onOpen: (String) -> Unit, onReview: (LiveArtifact) -> Unit) {
     val l = live ?: return
-    if (l.tasks.isEmpty() && l.subagents.isEmpty() && l.reviewable.isEmpty() && l.hook.isNullOrBlank() && l.messages.isEmpty() && l.artifacts.isEmpty()) return
+    if (l.tasks.isEmpty() && l.subagents.isEmpty() && l.reviewable.isEmpty() && l.hook.isNullOrBlank() && l.messages.isEmpty() && l.artifacts.isEmpty() && l.schedules.isEmpty()) return
     val ex = LocalExtra.current
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 2.dp),
@@ -108,8 +109,14 @@ fun ActivityStrip(live: LiveState?, onOpen: (String) -> Unit, onReview: (LiveArt
         }
         if (l.tasks.isNotEmpty()) AssistChip(
             onClick = { onOpen("tasks") },
-            label = { Text(if (l.tasks.size == 1) "1 shell running" else "${l.tasks.size} shells running") },
+            // "command", as in the line under the title and on the laptop.
+            label = { Text(if (l.tasks.size == 1) "1 command running" else "${l.tasks.size} commands running") },
             leadingIcon = { Icon(Icons.Outlined.Terminal, null, Modifier.size(16.dp), tint = ex.running) },
+        )
+        if (l.schedules.isNotEmpty()) AssistChip(
+            onClick = { onOpen("tasks") },
+            label = { Text(if (l.schedules.size == 1) "1 scheduled prompt" else "${l.schedules.size} scheduled prompts") },
+            leadingIcon = { Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp)) },
         )
         if (l.subagents.isNotEmpty()) {
             val n = l.activeAgents.size
@@ -146,7 +153,8 @@ fun ActivitySheet(
     onOpenArtifact: (LiveArtifact) -> Unit,
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val tabs = listOf("tasks" to "Shells", "agents" to "Agents", "artifacts" to "Artifacts", "messages" to "Messages")
+    // "Tasks": commands running in the background and prompts the agent scheduled for itself.
+    val tabs = listOf("tasks" to "Tasks", "agents" to "Agents", "artifacts" to "Artifacts", "messages" to "Messages")
     var tab by remember { mutableStateOf(tabs.indexOfFirst { it.first == initialTab }.coerceAtLeast(0)) }
     var task by remember { mutableStateOf(live.tasks.firstOrNull { it.id == initialTaskId }) }
     var agent by remember { mutableStateOf<LiveSubagent?>(null) }
@@ -159,7 +167,8 @@ fun ActivitySheet(
                     PrimaryTabRow(selectedTabIndex = tab) {
                         tabs.forEachIndexed { i, (k, l) ->
                             val n = when (k) {
-                                "tasks" -> live.tasks.size
+                                // Both kinds of row the tab lists.
+                                "tasks" -> live.tasks.size + live.schedules.size
                                 "agents" -> live.subagents.size
                                 "artifacts" -> live.artifacts.size
                                 else -> live.messages.size
@@ -179,9 +188,14 @@ fun ActivitySheet(
                         }
                     }
                     when (tabs[tab].first) {
-                        "tasks" -> ListOrEmpty(live.tasks.isEmpty(), "No shell commands are running in the background.") {
+                        "tasks" -> ListOrEmpty(live.tasks.isEmpty() && live.schedules.isEmpty(), "No commands are running in the background, and the agent has scheduled nothing.") {
                             items(live.tasks, key = { it.id }) { t ->
                                 ActivityRow(Icons.Outlined.Terminal, t.title, t.description.takeIf { it != t.title }, "running · started ${relTime(t.start)}") { task = t }
+                            }
+                            // Prompts the agent scheduled for itself: nothing to open, but worth knowing about.
+                            items(live.schedules) { sch ->
+                                ActivityRow(Icons.Outlined.Schedule, sch.substringAfter(": ", sch), sch.substringBefore(": ", "").takeIf { it.isNotBlank() },
+                                    "scheduled by the agent · ends if its process or the daemon restarts") {}
                             }
                         }
                         "agents" -> ListOrEmpty(live.subagents.isEmpty(), "No subagents in this conversation.") {

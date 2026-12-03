@@ -83,7 +83,7 @@ class Phase2OldDaemonTest : PhoneScreenTestBase() {
             assertEquals("and the list says so", 2, composeRule.onAllNodesWithText("Put together from", substring = true).fetchSemanticsNodes().size)
             saveShot("p2-old-daemon-links-sheet.png")
             composeRule.onAllNodesWithTag("term-link")[1].performClick()
-            composeRule.waitForIdle()
+            settle()
             assertEquals(RELEASE, nextOpenedLink())
         } finally {
             conn.close()

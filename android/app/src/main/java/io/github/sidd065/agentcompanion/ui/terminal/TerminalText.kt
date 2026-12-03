@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -78,7 +79,9 @@ import io.github.sidd065.agentcompanion.ui.components.ErrorBox
 import io.github.sidd065.agentcompanion.ui.components.LoadingBox
 import io.github.sidd065.agentcompanion.ui.components.copyText
 import io.github.sidd065.agentcompanion.ui.components.shareText
+import io.github.sidd065.agentcompanion.ui.theme.DarkScreenStatusBar
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
+import io.github.sidd065.agentcompanion.ui.theme.hideKeyboard
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -250,6 +253,11 @@ fun TerminalTextScreen(termId: String, fontSp: Int) {
     val first = remember(termId) { PendingCapture.take(termId) }
     val state = rememberCapture(conn, termId, reload, first)
     val ready = state as? Capture.Ready
+    DarkScreenStatusBar()
+    // Nothing is typed on this page. A keyboard the terminal left up would cover half of the text, and the
+    // terminal cannot always put it away itself: opened from its menu, the menu holds the input focus.
+    val view = LocalView.current
+    LaunchedEffect(Unit) { hideKeyboard(view) }
     Scaffold(
         containerColor = TerminalBackground,
         topBar = {

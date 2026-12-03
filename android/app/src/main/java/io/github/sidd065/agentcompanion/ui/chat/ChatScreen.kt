@@ -128,7 +128,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -204,7 +204,12 @@ fun ChatScreen(sessionId: String, prefill: String) {
     var live by remember { mutableStateOf<io.github.sidd065.agentcompanion.core.LiveState?>(null) }
     var activityTab by remember { mutableStateOf<String?>(null) }
     var focusTask by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(conn, sessionId, s?.turns, s?.state == "running") {
+    // Asked when the thread is opened, when a turn starts or ends, and when the connection comes back: after a
+    // restart of the daemon nothing of this is running any more, and with no turn in between the chips kept
+    // saying "1 command running" under the notice that it had been cut off.
+    val hostConnected = conn.rpc.state.collectAsState().value is ConnState.Connected
+    LaunchedEffect(conn, sessionId, s?.turns, s?.state == "running", hostConnected, s?.interrupted) {
+        if (!hostConnected) return@LaunchedEffect
         runCatching { conn.rpc.call("session.live", params { put("id", sessionId) }).decode(io.github.sidd065.agentcompanion.core.LiveState.serializer()) }
             .onSuccess { live = it }
     }
@@ -510,7 +515,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             // What belongs to this conversation
                             MenuRow(Icons.AutoMirrored.Outlined.StickyNote2, "Session notes") { menu = false; sheet = "notes" }
                             MenuRow(Icons.Outlined.Inventory2, "Artifacts") { menu = false; activityTab = "artifacts" }
-                            MenuRow(Icons.Outlined.Terminal, "Background shells & agents") { menu = false; activityTab = if (live?.subagents?.isNotEmpty() == true && live?.tasks.isNullOrEmpty()) "agents" else "tasks" }
+                            MenuRow(Icons.Outlined.Terminal, "Background commands & agents") { menu = false; activityTab = if (live?.subagents?.isNotEmpty() == true && live?.tasks.isNullOrEmpty()) "agents" else "tasks" }
                             MenuRow(Icons.Outlined.FolderOpen, "Browse folder") { menu = false; s?.cwd?.let { nav.navigate(Routes.files(it, host = conn.config.id)) } }
                             if (sideQuestions) MenuRow(Icons.Outlined.QuestionAnswer, "Side questions" + (asideCount.takeIf { it > 0 }?.let { " ($it)" } ?: "")) {
                                 menu = false; nav.navigate(Routes.asides(sessionId, host = conn.config.id))
@@ -1154,7 +1159,7 @@ private fun RewindDialog(conn: HostConnection, sessionId: String, target: Item, 
         runCatching {
             val r = conn.rpc.call("session.revertPreview", params { put("id", sessionId); put("itemId", target.id) }).jsonObject
             val pv = r["preview"]?.jsonObject
-            files = pv?.get("codeEditPreviews")?.jsonArray?.size ?: pv?.get("filesChanged")?.jsonArray?.size ?: 0
+            files = (pv?.get("codeEditPreviews") as? JsonArray)?.size ?: (pv?.get("filesChanged") as? JsonArray)?.size ?: 0
         }.onFailure { files = -1 }
     }
     fun go(conversationOnly: Boolean) {

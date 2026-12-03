@@ -3,16 +3,29 @@ set -euo pipefail
 
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export PATH="$HOME/.local/bin:$HOME/.local/go/bin:$PATH"
+if ! command -v go >/dev/null 2>&1; then
+  echo "error: go is not on PATH (add your Go bin directory to PATH and run this again)" >&2
+  exit 127
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
+# Tier 4 talks to the real OpenRouter with the key in the repository root and so costs money. It runs only when
+# asked for: `--tier 4`, or `--live` to add it to the other tiers. Plain `./run.sh` and `--all` run tiers 1, 2, 3
+# and 5, which cost nothing.
 MODE="all"
 TIER=""
+LIVE=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --all)
       MODE="all"
+      shift
+      ;;
+    --live)
+      MODE="all"
+      LIVE=1
       shift
       ;;
     --tier)
@@ -30,7 +43,7 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     *)
-      echo "error: unknown argument: $1 (supported: --all, --tier 1|2|3|4|5)" >&2
+      echo "error: unknown argument: $1 (supported: --all, --live, --tier 1|2|3|4|5)" >&2
       exit 2
       ;;
   esac
@@ -83,14 +96,22 @@ run_tier() {
     timeout_dur="10m"
   fi
   echo "=== Running E2E Tier ${t} (timeout ${timeout_dur}) ==="
-  go test "${RACE_FLAGS[@]}" -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
+  if [[ "$t" == "4" ]]; then
+    OPENROUTER_ITEST=1 go test "${RACE_FLAGS[@]}" -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
+  else
+    go test "${RACE_FLAGS[@]}" -count=1 -v -timeout "$timeout_dur" -run "^TestTier${t}_" .
+  fi
 }
 
 if [[ "$MODE" == "tier" ]]; then
   run_tier "$TIER"
 else
+  TIERS=(1 2 3 5)
+  if [[ "$LIVE" == "1" ]]; then
+    TIERS=(1 2 3 4 5)
+  fi
   STATUS=0
-  for t in 1 2 3 4 5; do
+  for t in "${TIERS[@]}"; do
     if ! run_tier "$t"; then
       STATUS=1
     fi

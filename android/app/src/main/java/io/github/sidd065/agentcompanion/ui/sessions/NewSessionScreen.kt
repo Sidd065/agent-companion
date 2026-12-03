@@ -110,8 +110,9 @@ import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -261,7 +262,7 @@ private fun NewSessionContent(
                 // The folder this phone last started a session in, else the most active one.
                 val mine = runCatching { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE).getString("lastCwd:${conn.config.id}", null) }.getOrNull()
                 val h = conn.rpc.call("fs.home").jsonObject
-                cwd = mine?.takeIf { it.isNotBlank() } ?: h["recent"]?.jsonArray?.firstOrNull()?.jsonPrimitive?.content ?: h["home"]?.jsonPrimitive?.content ?: ""
+                cwd = mine?.takeIf { it.isNotBlank() } ?: recentFolders(h).firstOrNull() ?: homeFolder(h)
             }
         }
     }
@@ -601,6 +602,17 @@ fun AttachmentChip(a: Pending, onRemove: () -> Unit) {
     }
 }
 
+/** The home folder in an fs.home answer, "" when it has none. */
+internal fun homeFolder(info: JsonObject): String = (info["home"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+/**
+ * The recently used folders in an fs.home answer. A daemon with no sessions yet has none, and daemons up to
+ * 0.6.8 said so with null instead of an empty list: reading that as a list threw, which left a new user with
+ * no folder chosen and an empty folder picker.
+ */
+internal fun recentFolders(info: JsonObject): List<String> =
+    (info["recent"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.takeIf { p -> p.isNotBlank() } } ?: emptyList()
+
 /** Bottom-sheet directory browser on the host. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -617,8 +629,8 @@ fun DirectoryPicker(conn: HostConnection, start: String, onDismiss: () -> Unit, 
     LaunchedEffect(conn.config.id) {
         runCatching {
             val h = conn.rpc.call("fs.home").jsonObject
-            home = h["home"]?.jsonPrimitive?.content ?: ""
-            recent = h["recent"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
+            home = homeFolder(h)
+            recent = recentFolders(h)
             if (path.isBlank()) path = home
         }
     }

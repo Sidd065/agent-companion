@@ -9,6 +9,11 @@ import path from 'node:path';
 export interface CreateDaemonOptions {
   enableCodex?: boolean;
   disableSystemTrash?: boolean;
+  /**
+   * Gives the daemon a stand-in for the Claude Code CLI (e2e/fake-claude.mjs) that can leave commands running
+   * in the background, as a real agent does. Threads started with "Claude Code" then run on it.
+   */
+  fakeClaude?: boolean;
   mockOpenRouter?: {
     proxyUrl: string;
     caCertPath: string;
@@ -73,13 +78,17 @@ export function makeE2ETempDir(prefix: string): string {
 let binariesBuilt = false;
 
 export function ensureGoBinaries(): { agentcBin: string; fakeacpBin: string; fakecodexBin: string } {
+  // AGENTC_E2E_DAEMON: run the tests against this agentc binary (the one a release ships) instead of one built
+  // from this checkout. The test agents are still built here.
+  const given = process.env.AGENTC_E2E_DAEMON;
+  const agentc = given ? path.resolve(given) : AGENTC_BIN;
   if (
     binariesBuilt &&
-    fs.existsSync(AGENTC_BIN) &&
+    fs.existsSync(agentc) &&
     fs.existsSync(FAKEACP_BIN) &&
     fs.existsSync(FAKECODEX_BIN)
   ) {
-    return { agentcBin: AGENTC_BIN, fakeacpBin: FAKEACP_BIN, fakecodexBin: FAKECODEX_BIN };
+    return { agentcBin: agentc, fakeacpBin: FAKEACP_BIN, fakecodexBin: FAKECODEX_BIN };
   }
   fs.mkdirSync(BIN_DIR, { recursive: true });
   const goBin = fs.existsSync(path.join(os.homedir(), '.local/go/bin/go'))
@@ -89,11 +98,15 @@ export function ensureGoBinaries(): { agentcBin: string; fakeacpBin: string; fak
     ...process.env,
     PATH: `${path.join(os.homedir(), '.local/go/bin')}:${path.join(os.homedir(), '.local/bin')}:${process.env.PATH || ''}`,
   };
-  execFileSync(goBin, ['build', '-o', AGENTC_BIN, '.'], {
-    cwd: path.join(REPO_ROOT, 'daemon'),
-    env,
-    stdio: 'pipe',
-  });
+  if (given) {
+    if (!fs.existsSync(agentc)) throw new Error(`AGENTC_E2E_DAEMON: no such file: ${agentc}`);
+  } else {
+    execFileSync(goBin, ['build', '-o', AGENTC_BIN, '.'], {
+      cwd: path.join(REPO_ROOT, 'daemon'),
+      env,
+      stdio: 'pipe',
+    });
+  }
   execFileSync(goBin, ['build', '-o', FAKEACP_BIN, './cmd/fakeacp'], {
     cwd: path.join(REPO_ROOT, 'daemon'),
     env,
@@ -105,7 +118,7 @@ export function ensureGoBinaries(): { agentcBin: string; fakeacpBin: string; fak
     stdio: 'pipe',
   });
   binariesBuilt = true;
-  return { agentcBin: AGENTC_BIN, fakeacpBin: FAKEACP_BIN, fakecodexBin: FAKECODEX_BIN };
+  return { agentcBin: agentc, fakeacpBin: FAKEACP_BIN, fakecodexBin: FAKECODEX_BIN };
 }
 
 function getFreePort(): Promise<number> {
@@ -473,6 +486,20 @@ export async function createHermeticDaemon(
   const listenUrl = `http://127.0.0.1:${port}`;
   const socketPath = path.join(rtDir, 'agentc', 'agentc.sock');
 
+  // The stand-in Claude Code, behind a wrapper so that it is found as one executable. Its background commands
+  // write where Claude Code's do: under TMPDIR, which is kept inside this daemon's own folder.
+  const fakeClaudeBin = path.join(rootDir, 'bin', 'claude');
+  const tmpDir = path.join(rootDir, 'tmp');
+  if (opts.fakeClaude) {
+    fs.mkdirSync(path.dirname(fakeClaudeBin), { recursive: true });
+    fs.mkdirSync(tmpDir, { recursive: true });
+    fs.writeFileSync(
+      fakeClaudeBin,
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(__dirname, 'fake-claude.mjs'))} "$@"\n`,
+      { mode: 0o755 },
+    );
+  }
+
   fs.writeFileSync(
     path.join(cfgDir, 'agentc', 'config.json'),
     JSON.stringify(
@@ -482,6 +509,7 @@ export async function createHermeticDaemon(
         publicUrl: listenUrl,
         defaultSkipPermissions: true,
         maxLive: 8,
+        ...(opts.fakeClaude ? { claudePath: fakeClaudeBin } : {}),
       },
       null,
       2,
@@ -509,6 +537,10 @@ export async function createHermeticDaemon(
       GIT_COMMITTER_NAME: 'Agent Companion E2E',
       GIT_COMMITTER_EMAIL: 'e2e@agentc.local',
     };
+
+    if (opts.fakeClaude) {
+      childEnv.TMPDIR = tmpDir;
+    }
 
     if (opts.enableCodex) {
       childEnv.AGENTC_CODEX_PATH = fakecodexBin;

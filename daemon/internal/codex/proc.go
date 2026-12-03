@@ -346,7 +346,7 @@ func StartAppServer(ctx context.Context, cfg ProcConfig) (*AppServerProc, error)
 		"clientInfo": map[string]any{
 			"name":    "agentc",
 			"title":   "Agent Companion",
-			"version": "0.6.8",
+			"version": "0.6.9",
 		},
 		"capabilities": map[string]any{
 			"experimentalApi": true,

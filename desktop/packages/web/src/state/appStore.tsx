@@ -42,6 +42,7 @@ import {
 export type { RightTab, RightTabKind };
 import { allowsDesktopNotification, type SessionNoteRecord } from '../utils/sessionHelpers.js';
 import { draftKeyFor, draftStore, threadDraftKey, type DraftChip } from './draftStore.js';
+import { liveKey, liveStore, normalizeLive } from './liveStore.js';
 import { pickMissed } from './missedNotifications.js';
 import { applyTheme } from './themes.js';
 import {
@@ -84,6 +85,12 @@ export interface ClientSettings {
   keybindings: Record<string, string>;
   /** Look for a newer version of the app now and then. */
   autoUpdateCheck: boolean;
+  /**
+   * Show the developer workbench: source control, pull requests and issues, threads in a new worktree, the
+   * browser preview and "open in my editor". Off unless switched on: without it the app is a companion for
+   * agents, and those are a different tool.
+   */
+  advancedWorkbench: boolean;
 }
 
 export const DEFAULT_SETTINGS: ClientSettings = {
@@ -117,6 +124,7 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   favoriteEditor: 'code',
   keybindings: {},
   autoUpdateCheck: true,
+  advancedWorkbench: false,
 };
 
 export interface HostRuntime {
@@ -939,6 +947,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           presentNotification(hostId, n);
           break;
         }
+        case 'session.live': {
+          // What the open thread is doing in the background changed (a command started or ended, a subagent moved on).
+          const d = data as { id?: string; live?: unknown } | null;
+          if (d?.id) liveStore.set(liveKey(hostId, d.id), normalizeLive(d.live));
+          break;
+        }
         case 'claude.setupToken': {
           const ev = data as ClaudeSetupTokenEvent;
           if (ev?.status === 'saved') {
@@ -1057,7 +1071,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-          appVersion: window.agentcDesktop?.version ?? '0.6.8',
+          appVersion: window.agentcDesktop?.version ?? '0.6.9',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1210,7 +1224,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-        appVersion: window.agentcDesktop?.version ?? '0.6.8',
+        appVersion: window.agentcDesktop?.version ?? '0.6.9',
         isLocal,
       });
       mountSupervisor(credentials);

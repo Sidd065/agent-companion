@@ -91,9 +91,15 @@ object TermLinks {
         var li = 0
         while (li < lines.size) {
             val line = lines[li]
-            for (m in urlRe.findAll(plain.substring(line.first, line.last + 1))) {
-                val s = line.first + m.range.first
-                val e = line.first + m.range.last + 1
+            // Where an address begins on this row: written out from its "http(s)://" on, or cut by the row's edge
+            // inside the "http(s)://" itself ("...and also ht" / "tps://example.com/..."), which leaves nothing
+            // on either row that reads as an address.
+            val starts = ArrayList<Pair<Int, Int>>()
+            for (m in urlRe.findAll(plain.substring(line.first, line.last + 1))) starts.add((line.first + m.range.first) to (line.first + m.range.last + 1))
+            val cutAt = schemeCutAtEdge(plain, line, cols)
+            if (cutAt != null) starts.add(cutAt to contentEnd(plain, line))
+            for ((s, e) in starts) {
+                val schemeCut = s == cutAt
                 if (spans.any { it.start < e && s < it.end }) continue // already known exactly
                 val ranges = arrayListOf(s until e)
                 val sb = StringBuilder(plain.substring(s, e))
@@ -107,17 +113,23 @@ object TermLinks {
                     val from = contentStart(plain, next)
                     val run = urlRunRe.find(plain.substring(from, next.last + 1))?.value ?: break
                     if (run.startsWith("http://", true) || run.startsWith("https://", true)) break // a new link, not a continuation
-                    // The next row may just as well be ordinary text after an address that happened to end at
-                    // the edge. Join only when the address is clearly unfinished or the next word reads like more
-                    // of it, or it stands alone on its row after a cut at a separator or at the very edge.
-                    val last = sb.last()
-                    val wholeRow = from + run.length == contentEnd(plain, next)
-                    val atVeryEdge = rowWidth(plain, rowRange) == cols
-                    // "...see https://example.com/docs." and then "Next, run the tool": a sentence ended, a new one began.
-                    if (last in SENTENCE_END && run.first().isUpperCase() && !wholeRow) break
-                    val join = last in UNFINISHED || run.any { it in ADDRESS_MARKS || it.isDigit() } ||
-                        (wholeRow && (last in SEPARATORS || run.length >= 8 || atVeryEdge))
-                    if (!join) break
+                    if (schemeCut && !isWeb(sb.toString())) {
+                        // Half of "https://" so far: the next row has to supply the rest of it and something
+                        // after it. When it does, nothing else explains the two rows.
+                        if (urlRe.matchAt(sb.toString() + run, 0) == null) break
+                    } else {
+                        // The next row may just as well be ordinary text after an address that happened to end at
+                        // the edge. Join only when the address is clearly unfinished or the next word reads like more
+                        // of it, or it stands alone on its row after a cut at a separator or at the very edge.
+                        val last = sb.last()
+                        val wholeRow = from + run.length == contentEnd(plain, next)
+                        val atVeryEdge = rowWidth(plain, rowRange) == cols
+                        // "...see https://example.com/docs." and then "Next, run the tool": a sentence ended, a new one began.
+                        if (last in SENTENCE_END && run.first().isUpperCase() && !wholeRow) break
+                        val join = last in UNFINISHED || run.any { it in ADDRESS_MARKS || it.isDigit() } ||
+                            (wholeRow && (last in SEPARATORS || run.length >= 8 || atVeryEdge))
+                        if (!join) break
+                    }
                     sb.append(run)
                     ranges.add(from until from + run.length)
                     joinedRows = true
@@ -131,6 +143,8 @@ object TermLinks {
                     val last = ranges.removeAt(ranges.size - 1)
                     if (last.last - cut >= last.first) ranges.add(last.first..(last.last - cut))
                 }
+                // What began as half an "https://" counts only if the next row made an address of it.
+                if (schemeCut && !(joinedRows && urlRe.matchEntire(url) != null)) continue
                 if (url.length > "https://".length && ranges.isNotEmpty()) links.add(TermLink(url, ranges, exact = !joinedRows))
             }
             li++
@@ -302,6 +316,24 @@ object TermLinks {
     private fun isFullRow(text: String, line: IntRange, cols: Int): Boolean {
         val w = rowWidth(text, line)
         return w >= cols - 2 && w <= cols
+    }
+
+    /**
+     * Where the edge of a full row cut an address inside its "http://" or "https://": the index at which the
+     * "h", "htt", "https:/" (or the whole of it, with nothing after) begins, or null. Only at the start of a
+     * word: the "h" that ends "with" begins nothing.
+     */
+    private fun schemeCutAtEdge(text: String, line: IntRange, cols: Int): Int? {
+        if (cols <= 0 || !isFullRow(text, line, cols)) return null
+        val end = contentEnd(text, line)
+        for (len in minOf("https://".length, end - line.first) downTo 1) {
+            val start = end - len
+            val tail = text.substring(start, end)
+            if (!"https://".startsWith(tail, ignoreCase = true) && !"http://".startsWith(tail, ignoreCase = true)) continue
+            if (start > line.first && (text[start - 1].isLetterOrDigit() || text[start - 1] in ADDRESS_MARKS || text[start - 1] in ":@~+")) continue
+            return start
+        }
+        return null
     }
 
     private fun trimTrailing(url: String): String {

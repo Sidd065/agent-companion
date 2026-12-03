@@ -12,8 +12,19 @@ import (
 	"time"
 )
 
+// Tier 4 talks to the real OpenRouter with the user's key and so costs money.
+// It runs only when asked for: OPENROUTER_ITEST=1 (run.sh sets it for
+// `--tier 4` and `--live`).
+func requireLiveOpenRouter(t *testing.T) {
+	t.Helper()
+	if os.Getenv("OPENROUTER_ITEST") == "" {
+		t.Skip("set OPENROUTER_ITEST=1 to run against the real OpenRouter (it spends the key in .open_router_api_key)")
+	}
+}
+
 func startLiveBYOKDaemon(t *testing.T, allowHostAgents bool, skipPerms bool) (*TestDaemon, string, string) {
 	t.Helper()
+	requireLiveOpenRouter(t)
 	realCodex := requireRealCodexBinary(t)
 	realKey := readLiveOpenRouterKeyForRedactionCheckOnly(t)
 

@@ -58,6 +58,7 @@ export const CommandPalette: React.FC = () => {
     refreshHostTerminals,
     pushToast,
     callHost,
+    settings,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -231,8 +232,8 @@ export const CommandPalette: React.FC = () => {
       { id: 'open-files', label: 'Open Files Explorer', group: 'Panels', icon: <FolderGit2 className="w-4 h-4" />, run: () => { openRightTab({ id: 'files', kind: 'files', title: 'Files' }); close(); } },
       { id: 'open-notes', label: 'Open Session Notes', group: 'Panels', icon: <StickyNote className="w-4 h-4" />, run: () => { openRightTab({ id: 'notes', kind: 'notes', title: 'Notes' }); close(); } },
       { id: 'open-side', label: 'Open Side Chat (/btw)', group: 'Panels', icon: <MessageSquare className="w-4 h-4" />, run: () => { openRightTab({ id: 'side', kind: 'side', title: 'Side Chat' }); close(); } },
-      { id: 'open-git', label: 'Open Source Control & Worktrees', group: 'Panels', icon: <GitBranch className="w-4 h-4" />, run: () => { openRightTab({ id: 'git', kind: 'git', title: 'Source Control' }); close(); } },
-      { id: 'open-pr', label: 'Open Pull Requests & Issues', group: 'Panels', icon: <GitBranch className="w-4 h-4" />, run: () => { openRightTab({ id: 'pr', kind: 'pr', title: 'Pull Requests' }); close(); } },
+      ...(settings.advancedWorkbench ? [{ id: 'open-git', label: 'Open Source Control & Worktrees', group: 'Panels', icon: <GitBranch className="w-4 h-4" />, run: () => { openRightTab({ id: 'git', kind: 'git', title: 'Source Control' }); close(); } }] : []),
+      ...(settings.advancedWorkbench ? [{ id: 'open-pr', label: 'Open Pull Requests & Issues', group: 'Panels', icon: <GitBranch className="w-4 h-4" />, run: () => { openRightTab({ id: 'pr', kind: 'pr', title: 'Pull Requests' }); close(); } }] : []),
       { id: 'toggle-term', label: 'Toggle Terminal Drawer', group: 'Panels', icon: <TerminalSquare className="w-4 h-4" />, run: () => { setTerminalDrawerOpen((v) => !v); close(); } },
       { id: 'open-usage', label: 'Usage & Cost Dashboard', group: 'Views', icon: <Activity className="w-4 h-4" />, run: () => { setViewMode('usage'); close(); } },
       { id: 'open-schedules', label: 'Scheduled Tasks', group: 'Views', icon: <Clock className="w-4 h-4" />, run: () => { setViewMode('schedules'); close(); } },
@@ -321,6 +322,7 @@ export const CommandPalette: React.FC = () => {
     setPairModalOpen,
     setTerminalDrawerOpen,
     setViewMode,
+    settings.advancedWorkbench,
     updateSettings,
     upsertHostTerminal,
   ]);

@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Agent Companion</string>
+    <!-- Replaces the terminal view's own "More…": the last entry of the menu a long-press in the terminal
+         opens. It opens the select-text page (see TerminalScreen). -->
+    <string name="text_selection_more">Select text…</string>
 </resources>

@@ -192,12 +192,29 @@ class SecureSocket(
             404, 530, 502, 1033 -> "The host's address isn't reachable. Its tunnel URL changes when the computer restarts — " +
                 "it updates automatically through push, or re-scan the code from `agentc pair`."
             429 -> "Too many failed attempts; try again in a minute."
-            null -> when (t) {
-                is java.net.UnknownHostException -> "Can't find the host's address (offline, or its tunnel URL changed)."
-                is java.net.SocketTimeoutException -> "The host didn't respond in time."
+            null -> when {
+                t is java.net.UnknownHostException -> "Can't find the host's address (offline, or its tunnel URL changed)."
+                t is java.net.SocketTimeoutException -> "The host didn't respond in time."
+                t is java.net.ConnectException || t is java.net.NoRouteToHostException ->
+                    "Nothing answered at the host's address. agentc may be stopped or restarting, or the computer is off."
+                t is javax.net.ssl.SSLException -> "Couldn't make a secure connection to the host's address."
+                t is java.io.EOFException || dropped(t.message) -> "The connection dropped."
                 else -> t.message ?: t.javaClass.simpleName
             }
             else -> "HTTP ${response.code} ${response.message}"
+        }
+
+        /**
+         * The ways the network stack says that an open connection went away: the daemon restarted, the phone
+         * changed networks, the screen was off for a while. They name streams and sockets ("unexpected end of
+         * stream on http://…") and were shown to the user as they were.
+         */
+        private fun dropped(message: String?): Boolean {
+            val m = message?.lowercase() ?: return false
+            return listOf(
+                "unexpected end of stream", "connection reset", "connection abort", "broken pipe", "socket closed",
+                "socket is closed", "stream was reset", "stream closed", "canceled",
+            ).any { it in m }
         }
     }
 }

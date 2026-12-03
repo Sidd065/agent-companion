@@ -485,12 +485,14 @@ export const Composer: React.FC<ComposerProps> = ({
     const agentCmds: Array<{ name: string; description: string; builtin?: boolean }> = (detail?.commands ?? []).map(
       (c: SlashCommand) => ({ name: c.name.replace(/^\//, ''), description: c.description }),
     );
-    const base = [...claudeBuiltins, ...BUILTIN_SLASH];
+    // /git and /pr open panels of the developer workbench (Settings → General → Advanced).
+    const builtins = settings.advancedWorkbench ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => c.name !== 'git' && c.name !== 'pr');
+    const base = [...claudeBuiltins, ...builtins];
     const merged = [...base, ...agentCmds.filter((c) => !base.some((b) => b.name === c.name))];
     return merged.filter(
       (c) => !acQuery || c.name.toLowerCase().includes(acQuery) || c.description.toLowerCase().includes(acQuery),
     );
-  }, [acKind, acQuery, detail?.commands, session?.agent]);
+  }, [acKind, acQuery, detail?.commands, session?.agent, settings.advancedWorkbench]);
 
   const skillMatches = useMemo(() => {
     if (acKind !== 'skill') return [];
@@ -729,12 +731,12 @@ export const Composer: React.FC<ComposerProps> = ({
         openRightTab({ id: 'files', kind: 'files', title: 'Files' });
         return;
       }
-      if (cmd === 'git') {
+      if (cmd === 'git' && settings.advancedWorkbench) {
         setText('');
         openRightTab({ id: 'git', kind: 'git', title: 'Source Control' });
         return;
       }
-      if (cmd === 'pr') {
+      if (cmd === 'pr' && settings.advancedWorkbench) {
         setText('');
         openRightTab({ id: 'pr', kind: 'pr', title: 'Pull Requests' });
         return;
@@ -1641,6 +1643,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 <button
                   key={c.name}
                   type="button"
+                  data-testid={`slash-item-${c.name}`}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     acceptAutocomplete(i);
@@ -1805,6 +1808,7 @@ export const Composer: React.FC<ComposerProps> = ({
                         <button
                           key={ag.id}
                           type="button"
+                          data-testid={`model-picker-agent-${ag.id}`}
                           disabled={mode === 'thread' && ag.id !== currentAgentId}
                           onClick={() => {
                             setPickerAgent(ag.id);
