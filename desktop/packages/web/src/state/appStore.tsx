@@ -242,6 +242,8 @@ interface AppContextValue {
   openRightTab: (tab: Omit<RightTab, 'id'> & { id?: string }) => void;
   closeRightTab: (id: string) => void;
   reopenClosedTab: () => void;
+  /** Whether a tab was closed that "Reopen closed tab" could bring back. */
+  hasClosedTab: () => boolean;
 
   pairModalOpen: boolean;
   setPairModalOpen: (v: boolean) => void;
@@ -1400,6 +1402,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, []);
 
+  const hasClosedTab = useCallback(() => closedTabsRef.current.length > 0, []);
   const reopenClosedTab = useCallback(() => {
     const popped = closedTabsRef.current.shift();
     if (!popped) return;
@@ -1742,6 +1745,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     openRightTab,
     closeRightTab,
     reopenClosedTab,
+    hasClosedTab,
     pairModalOpen,
     setPairModalOpen,
     addProjectModalOpen,

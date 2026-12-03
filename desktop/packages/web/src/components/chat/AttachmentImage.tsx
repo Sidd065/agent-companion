@@ -84,7 +84,8 @@ export const AttachmentImage: React.FC<{
           url ? 'cursor-zoom-in' : 'animate-pulse cursor-default'
         }`}
       >
-        {url && <img src={url} alt={label} className="h-full w-full object-cover" draggable={false} />}
+        {/* data-zoomable: "Open picture" in the right-click menu clicks the picture, which opens it large. */}
+        {url && <img src={url} alt={label} data-zoomable="1" className="h-full w-full object-cover" draggable={false} />}
       </button>
       {large && url && (
         <div

@@ -14,7 +14,10 @@ import {
   StickyNote,
   TerminalSquare,
 } from 'lucide-react';
+import { threadMenu } from '../../menus/sidebarMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { useThreadActions } from '../../state/threadActions.js';
+import { copyEntry, openContextMenu } from '../../utils/contextMenu.js';
 import { UpdatePill } from './UpdateControl.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
@@ -28,7 +31,8 @@ const ThreadTitle: React.FC<{ hostId: string; sessionId: string; title: string }
   sessionId,
   title,
 }) => {
-  const { renameSession } = useApp();
+  const { renameSession, activeSession, pushToast } = useApp();
+  const threadActions = useThreadActions();
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const settledRef = useRef(false);
@@ -91,6 +95,20 @@ const ThreadTitle: React.FC<{ hostId: string; sessionId: string; title: string }
       <span
         data-testid="titlebar-thread-title"
         onDoubleClick={begin}
+        onContextMenu={(e) => {
+          if (!activeSession || activeSession.id !== sessionId) return;
+          openContextMenu(
+            e,
+            threadMenu({
+              thread: { ...activeSession, hostId },
+              isOpen: true,
+              actions: threadActions,
+              open: () => {},
+              rename: begin,
+              copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+            }),
+          );
+        }}
         title="Double-click to rename (F2)"
         className="font-medium text-[var(--text-primary)] truncate max-w-[340px]"
       >
@@ -131,6 +149,7 @@ export const TitleBar: React.FC = () => {
     setCommandPaletteOpen,
     setPairModalOpen,
     openSettingsTab,
+    pushToast,
   } = useApp();
 
   const projectName = activeHost?.projects.find((p) => p.id === activeSession?.projectId)?.name;
@@ -200,7 +219,16 @@ export const TitleBar: React.FC = () => {
                 title={activeSession.title || ''}
               />
               {(activeSession.branch || activeDetail?.branch) && (
-                <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface)] px-1.5 py-0.5 rounded border border-[var(--border)]">
+                <span
+                  onContextMenu={(e) =>
+                    openContextMenu(e, [
+                      copyEntry('Copy branch name', activeSession.branch || activeDetail?.branch, () =>
+                        pushToast({ text: 'Branch name copied', level: 'info' }),
+                      ),
+                    ])
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface)] px-1.5 py-0.5 rounded border border-[var(--border)]"
+                >
                   <GitBranch className="w-3 h-3" />
                   {activeSession.branch || activeDetail?.branch}
                 </span>

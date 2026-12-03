@@ -21,7 +21,10 @@ import {
   X,
 } from 'lucide-react';
 import type { FsEntry } from '@agentc/protocol';
+import { fileEntryMenu, fileLineMenu, fileListMenu } from '../../menus/fileMenus.js';
 import { useApp, type RightTab } from '../../state/appStore.js';
+import { useOpenTerminalAt } from '../../state/threadActions.js';
+import { openContextMenu, selectedTextWithin } from '../../utils/contextMenu.js';
 import {
   isProtectedDeletePath,
   isTrashUnsupportedError,
@@ -214,7 +217,10 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     callHost,
     addComposerChip,
     pushToast,
+    openDraft,
   } = useApp();
+  const openTerminalAt = useOpenTerminalAt();
+  const sayCopied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
 
   const hostId = activeHost?.creds.id ?? '';
   const hostIdRef = useRef(hostId);
@@ -1041,7 +1047,27 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-1 space-y-0.5">
+        <div
+          data-testid="file-tree"
+          className="flex-1 overflow-y-auto p-1 space-y-0.5"
+          onContextMenu={(e) =>
+            openContextMenu(
+              e,
+              fileListMenu({
+                dir: dirPath,
+                showHidden,
+                copied: sayCopied,
+                newFile: () => setInlinePrompt({ kind: 'file', value: '' }),
+                newFolder: () => setInlinePrompt({ kind: 'dir', value: '' }),
+                upload: () => uploadInputRef.current?.click(),
+                refresh: () => void loadDir(dirPath),
+                toggleHidden: () => setShowHidden((v) => !v),
+                newThreadHere: () => openDraft({ hostId, cwd: dirPath }),
+                openTerminalHere: () => void openTerminalAt(hostId, dirPath),
+              }),
+            )
+          }
+        >
           {listToDisplay.map((entry) => {
             const isDir = entry.type === 'dir' || entry.targetType === 'dir';
             const selected = openFile?.path === entry.path;
@@ -1049,6 +1075,35 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
             return (
               <div
                 key={entry.path}
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    fileEntryMenu({
+                      name: entry.name,
+                      path: entry.path,
+                      isDir,
+                      threadDir: activeSession?.worktreePath || activeSession?.cwd || undefined,
+                      isProtected: protectedEntry,
+                      copied: sayCopied,
+                      open: () => {
+                        if (isDir) {
+                          setSearchResults(null);
+                          void loadDir(entry.path);
+                        } else {
+                          void openPath(entry.path);
+                        }
+                      },
+                      mention: () => {
+                        addComposerChip({ kind: 'file-comment', label: entry.name, content: `\`${entry.path}\`` });
+                        pushToast({ text: `Added ${entry.name} to composer`, level: 'info' });
+                      },
+                      newThreadHere: () => openDraft({ hostId, cwd: entry.path }),
+                      openTerminalHere: () => void openTerminalAt(hostId, entry.path),
+                      rename: () => setInlinePrompt({ kind: 'rename', target: entry, value: entry.name }),
+                      remove: () => setDeletePrompt({ entry, permanent: false }),
+                    }),
+                  )
+                }
                 className={`group flex items-center justify-between gap-1 rounded-md px-2 py-1 ${
                   selected ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]' : 'hover:bg-[var(--bg-hover)]'
                 }`}
@@ -1247,6 +1302,26 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
                     <div
                       key={idx}
                       data-file-line={lineNo}
+                      onContextMenu={(e) =>
+                        openContextMenu(
+                          e,
+                          fileLineMenu({
+                            path: openFile.path,
+                            line: lineNo,
+                            text: ln,
+                            selection: selectedTextWithin(viewerScrollRef.current),
+                            copied: sayCopied,
+                            quote: () => {
+                              addComposerChip({
+                                kind: 'file-comment',
+                                label: `${openFile.path.split('/').pop()}:${lineNo}`,
+                                content: `\`${openFile.path}:${lineNo}\`\n> ${ln}`,
+                              });
+                              pushToast({ text: `Added line ${lineNo} to composer`, level: 'info' });
+                            },
+                          }),
+                        )
+                      }
                       className={`group flex ${
                         isHighlighted
                           ? 'bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/40 rounded'

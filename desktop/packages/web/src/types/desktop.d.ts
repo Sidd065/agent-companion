@@ -44,6 +44,16 @@ export interface SaveTextFileResult {
   error?: string;
 }
 
+export interface ContextMenuItem {
+  id?: string;
+  label?: string;
+  type?: 'separator' | 'checkbox';
+  enabled?: boolean;
+  checked?: boolean;
+  accelerator?: string;
+  submenu?: ContextMenuItem[];
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
@@ -87,6 +97,12 @@ export interface DesktopBridge {
   listEditors(): Promise<DetectedEditor[]>;
   openInEditor(editorId: string, dirPath: string): Promise<boolean>;
   openExternal(url: string): Promise<void>;
+  /** Saves bytes (base64) where the user says: a picture from a message, for one. */
+  saveBinaryFile(opts: { defaultName: string; base64: string }): Promise<SaveTextFileResult>;
+  /** Copies the picture shown at that spot of the window. */
+  copyImageAt(x: number, y: number): Promise<void>;
+  /** Shows a menu of the system's own at that spot of the window; resolves with the chosen entry's id, or null. */
+  showContextMenu(items: ContextMenuItem[], at?: { x: number; y: number }): Promise<string | null>;
   showNotification(opts: { title: string; body: string; hostId?: string; sessionId?: string }): Promise<void>;
   setBadgeCount(count: number): Promise<void>;
   signalReady(): Promise<void>;

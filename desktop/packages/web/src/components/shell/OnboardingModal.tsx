@@ -3,6 +3,7 @@ import { parsePairLink } from '@agentc/client-core';
 import { Check, Laptop, Link2, Loader2, RefreshCw, Server, ShieldCheck, Trash2, X } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { confirmAction } from './ConfirmDialog.js';
 
 export const OnboardingModal: React.FC = () => {
@@ -28,6 +29,7 @@ export const OnboardingModal: React.FC = () => {
       void refreshLocalDaemon();
     }
   }, [pairModalOpen, refreshLocalDaemon]);
+  useEscapeToClose(pairModalOpen, () => setPairModalOpen(false));
 
   if (!pairModalOpen) return null;
 

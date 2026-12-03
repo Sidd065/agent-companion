@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirmAction } from '../shell/ConfirmDialog.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 import {
   Activity,
   Archive,
@@ -462,6 +463,12 @@ export const SettingsModal: React.FC = () => {
     return out;
   }, [codexCfg?.customModels, codexCatalog?.customModels, scopedLocalCodexCustom]);
 
+  // Escape closes Settings wherever the keyboard happens to be. The window's own handler (on the element, below)
+  // only hears keys pressed inside it, and Settings is often opened from somewhere that keeps the focus: a
+  // button in the sidebar, the command palette, a right-click menu.
+  const modalRef = useRef<HTMLDivElement>(null);
+  useEscapeToClose(settingsModalOpen, () => setSettingsModalOpen(false), modalRef);
+
   if (!settingsModalOpen) return null;
 
   const TAB_KEYWORDS: Record<string, string> = {
@@ -812,6 +819,7 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
+      ref={modalRef}
       data-testid="settings-modal"
       onClick={() => setSettingsModalOpen(false)}
       onKeyDown={(e) => {

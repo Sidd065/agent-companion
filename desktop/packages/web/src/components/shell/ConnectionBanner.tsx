@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, RefreshCw, WifiOff } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
 import { describeConnection } from '../../utils/connectionStatus.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { connectionMenu } from '../../menus/miscMenus.js';
 
 /**
  * Says so when the connection to the host on screen is down: what is happening, when the next attempt is, and
@@ -9,7 +11,7 @@ import { describeConnection } from '../../utils/connectionStatus.js';
  * action was often the first sign that anything was wrong.
  */
 export const ConnectionBanner: React.FC = () => {
-  const { activeHost, reconnectHost } = useApp();
+  const { activeHost, reconnectHost, setPairModalOpen, pushToast } = useApp();
   const [now, setNow] = useState(() => Date.now());
   const [backOnline, setBackOnline] = useState(false);
   const wasDown = useRef(false);
@@ -79,6 +81,18 @@ export const ConnectionBanner: React.FC = () => {
       data-testid="connection-banner"
       data-state={activeHost.state}
       role="status"
+      onContextMenu={(e) =>
+        openContextMenu(
+          e,
+          connectionMenu({
+            text: [notice.title, notice.detail].filter(Boolean).join(' '),
+            canRetry: notice.canRetry,
+            copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+            retry: () => reconnectHost(activeHost.creds.id),
+            manage: () => setPairModalOpen(true),
+          }),
+        )
+      }
       className="flex items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)] px-4 py-1.5 text-xs"
     >
       {notice.tone === 'error' ? (

@@ -170,3 +170,63 @@ export function sanitizeFileName(raw: string, fallback = 'export.md'): string {
   if (!cleaned) return fallback;
   return cleaned.length > 120 ? cleaned.slice(0, 120).trim() : cleaned;
 }
+
+/** One entry of a menu the page asks the main process to show (see the page's utils/contextMenu.ts). */
+export interface AppMenuItem {
+  id?: string;
+  label?: string;
+  type?: 'separator' | 'checkbox';
+  enabled?: boolean;
+  checked?: boolean;
+  accelerator?: string;
+  submenu?: AppMenuItem[];
+}
+
+const MENU_MAX_ITEMS = 120;
+const MENU_MAX_DEPTH = 3;
+const MENU_ID_RE = /^[0-9.]{1,24}$/;
+const MENU_ACCELERATOR_RE = /^[A-Za-z0-9+=,.\-\[\]\/;'`\\ ]{1,40}$/;
+
+/**
+ * A menu description from the page, reduced to what a menu may contain. The page is the app's own code, but it
+ * also shows text from agents and files: nothing it sends is trusted further than "labels and ids".
+ */
+export function sanitizeAppMenu(raw: unknown): AppMenuItem[] {
+  let budget = MENU_MAX_ITEMS;
+  const walk = (list: unknown, depth: number): AppMenuItem[] => {
+    if (!Array.isArray(list) || depth > MENU_MAX_DEPTH) return [];
+    const out: AppMenuItem[] = [];
+    for (const entry of list) {
+      if (budget <= 0) break;
+      if (!entry || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      if (e.type === 'separator') {
+        if (out.length > 0 && out[out.length - 1]!.type !== 'separator') out.push({ type: 'separator' });
+        continue;
+      }
+      const label = typeof e.label === 'string' ? e.label.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 160) : '';
+      if (!label) continue;
+      budget--;
+      const item: AppMenuItem = { label };
+      if (Array.isArray(e.submenu)) {
+        const sub = walk(e.submenu, depth + 1);
+        if (sub.length === 0) continue;
+        item.submenu = sub;
+      } else {
+        if (typeof e.id !== 'string' || !MENU_ID_RE.test(e.id)) continue;
+        item.id = e.id;
+      }
+      if (e.enabled === false) item.enabled = false;
+      if (e.type === 'checkbox') {
+        item.type = 'checkbox';
+        item.checked = e.checked === true;
+      }
+      if (typeof e.accelerator === 'string' && MENU_ACCELERATOR_RE.test(e.accelerator)) item.accelerator = e.accelerator;
+      out.push(item);
+    }
+    while (out.length > 0 && out[out.length - 1]!.type === 'separator') out.pop();
+    return out;
+  };
+  return walk(raw, 1);
+}
+

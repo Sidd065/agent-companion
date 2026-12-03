@@ -16,6 +16,7 @@ import {
 import type { GitHubIssue, PullRequest } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
 import { resolveHostScopedCwd } from '../../utils/multiHost.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 
 export const PullRequestPanel: React.FC = () => {
@@ -38,6 +39,7 @@ export const PullRequestPanel: React.FC = () => {
 
   const [commentText, setCommentText] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
+  useEscapeToClose(createOpen, () => setCreateOpen(false));
   const [newTitle, setNewTitle] = useState('');
   const [newBody, setNewBody] = useState('');
   const [newDraft, setNewDraft] = useState(false);

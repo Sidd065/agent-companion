@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Folder, FolderGit2, FolderPlus, GitBranch, Globe, Loader2, X } from 'lucide-react';
 import type { FsEntry, Project } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 
 type Mode = 'local' | 'init' | 'clone';
 
@@ -80,6 +81,8 @@ export const AddProjectModal: React.FC = () => {
       cancelled = true;
     };
   }, [addProjectModalOpen, mode, hostId, folderPath, callHost]);
+
+  useEscapeToClose(addProjectModalOpen, () => setAddProjectModalOpen(false));
 
   if (!addProjectModalOpen) return null;
 

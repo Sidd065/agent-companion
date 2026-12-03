@@ -15,7 +15,10 @@ import {
   TerminalSquare,
   X,
 } from 'lucide-react';
+import { panelTabMenu } from '../../menus/fileMenus.js';
 import { useApp, type RightTabKind } from '../../state/appStore.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { isMacPlatform } from '../../utils/platform.js';
 import { ActivityPanel } from './ActivityPanel.js';
 import { ArtifactsPanel } from './ArtifactsPanel.js';
 import { BrowserPanel } from './BrowserPanel.js';
@@ -50,6 +53,8 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
     setActiveRightTabId,
     openRightTab,
     closeRightTab,
+    reopenClosedTab,
+    hasClosedTab,
     setRightPanelOpen,
     rightPanelMaximized,
     setRightPanelMaximized,
@@ -99,6 +104,24 @@ export const RightPanel: React.FC<{ widthPx: number }> = ({ widthPx }) => {
               return (
                 <div
                   key={t.id}
+                  data-testid="right-panel-tab"
+                  onContextMenu={(e) =>
+                    openContextMenu(
+                      e,
+                      panelTabMenu({
+                        title: t.title,
+                        count: rightTabs.length,
+                        canReopen: hasClosedTab(),
+                        maximized: rightPanelMaximized,
+                        mac: isMacPlatform(),
+                        close: () => closeRightTab(t.id),
+                        closeOthers: () => rightTabs.filter((o) => o.id !== t.id).forEach((o) => closeRightTab(o.id)),
+                        closeAll: () => rightTabs.forEach((o) => closeRightTab(o.id)),
+                        reopen: reopenClosedTab,
+                        toggleMaximized: () => setRightPanelMaximized((v) => !v),
+                      }),
+                    )
+                  }
                   className={`group inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs shrink-0 ${
                     active
                       ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] font-medium border border-[var(--border)]'

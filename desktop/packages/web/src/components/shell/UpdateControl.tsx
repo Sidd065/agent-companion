@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { ArrowUpCircle, Check, Copy, ExternalLink, FolderOpen, Loader2, RefreshCw, X } from 'lucide-react';
 import { updateLabel, updateNeedsAttention, useAppUpdate } from '../../state/appUpdate.js';
 import type { AppUpdateState } from '../../types/desktop.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 
 /**
  * The app updating itself: a short label in the title bar when a newer version exists, and a dialog that does
@@ -31,6 +32,7 @@ export const UpdatePill: React.FC = () => {
 };
 
 export const UpdateDialog: React.FC<{ state: AppUpdateState; onClose: () => void }> = ({ state, onClose }) => {
+  useEscapeToClose(true, onClose);
   const [copied, setCopied] = useState(false);
   const bridge = window.agentcDesktop;
   const working = state.status === 'downloading' || state.status === 'installing' || state.status === 'checking';

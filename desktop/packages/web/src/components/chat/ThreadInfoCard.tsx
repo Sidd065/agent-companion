@@ -26,7 +26,12 @@ import type {
   SessionSummary,
   TerminalInfo,
 } from '@agentc/protocol';
+import { folderMenu } from '../../menus/miscMenus.js';
+import { hostMenu } from '../../menus/sidebarMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { useOpenTerminalAt } from '../../state/threadActions.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 
 interface Props {
   hostId: string;
@@ -48,7 +53,13 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     selectSession,
     pushToast,
     exportSession,
+    openDraft,
+    reconnectHost,
+    openSettingsTab,
+    setPairModalOpen,
   } = useApp();
+  const openTerminalAt = useOpenTerminalAt();
+  const sayCopied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
 
   const host = hosts[hostId] ?? null;
   const cwd = session.worktreePath || session.cwd;
@@ -86,6 +97,18 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
 
   const [pushConfirmOpen, setPushConfirmOpen] = useState(false);
   const [handoffOpen, setHandoffOpen] = useState(false);
+  useEscapeToClose(commitModalOpen, () => setCommitModalOpen(false));
+  useEscapeToClose(pushConfirmOpen, () => setPushConfirmOpen(false));
+  useEscapeToClose(handoffOpen, () => setHandoffOpen(false));
+  // "Hand off to another agent…" chosen somewhere else (a thread's right-click menu).
+  useEffect(() => {
+    const onHandOff = (ev: Event) => {
+      const d = (ev as CustomEvent<{ hostId?: string; id?: string }>).detail;
+      if (!d || (d.hostId === hostId && d.id === session.id)) setHandoffOpen(true);
+    };
+    window.addEventListener('agentc:handoff-thread', onHandOff);
+    return () => window.removeEventListener('agentc:handoff-thread', onHandOff);
+  }, [hostId, session.id]);
   const [handoffAgent, setHandoffAgent] = useState('');
   const [handoffPrompt, setHandoffPrompt] = useState('');
   const [handoffBusy, setHandoffBusy] = useState(false);
@@ -318,7 +341,27 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
         {/* Left: Host, Path, Branch, Uncommitted, PR */}
         <div className="flex flex-wrap items-center gap-2 min-w-0">
           {host && (
-            <span className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+            <span
+              onContextMenu={(e) =>
+                openContextMenu(
+                  e,
+                  hostMenu({
+                    name: host.creds.name,
+                    connected: host.state === 'connected',
+                    filtered: false,
+                    several: false,
+                    url: host.creds.url,
+                    newThread: () => openDraft({ hostId }),
+                    toggleFilter: () => {},
+                    reconnect: () => reconnectHost(hostId),
+                    openHealth: () => openSettingsTab('health'),
+                    manage: () => setPairModalOpen(true),
+                    copied: sayCopied,
+                  }),
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+            >
               <Server className="w-3 h-3 text-[var(--accent)]" />
               {host.creds.name}
             </span>
@@ -327,6 +370,18 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           <button
             type="button"
             onClick={() => openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: cwd })}
+            onContextMenu={(e) =>
+              openContextMenu(
+                e,
+                folderMenu({
+                  path: cwd,
+                  copied: sayCopied,
+                  showInFiles: () => openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: cwd }),
+                  openTerminal: () => void openTerminalAt(hostId, cwd),
+                  newThread: () => openDraft({ hostId, projectId: session.projectId, cwd }),
+                }),
+              )
+            }
             title={cwd}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] max-w-[260px] truncate cursor-pointer"
           >

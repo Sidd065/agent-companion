@@ -19,6 +19,7 @@ import type { PairedHostCredentials } from '@agentc/protocol';
 import { detectLocalDaemon, requestLocalPairLink } from './local-daemon.js';
 import {
   ensureSpellcheckLanguage,
+  installAppContextMenus,
   installApplicationMenu,
   installContextMenu,
   installNavigationGuards,
@@ -364,6 +365,36 @@ function registerIpc(): void {
       return { saved: false, error: (err as Error).message };
     }
   });
+  // A picture from a right-click menu: onto the clipboard, or into a file the user names.
+  ipcMain.handle('clipboard:copyImageAt', (ev, x: number, y: number) => {
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    const zoom = ev.sender.getZoomFactor() || 1;
+    ev.sender.copyImageAt(Math.round(x * zoom), Math.round(y * zoom));
+  });
+  ipcMain.handle('file:saveBinary', async (_ev, opts: { defaultName?: string; base64?: string }) => {
+    const name = sanitizeFileName(opts?.defaultName ?? '', 'picture.png');
+    try {
+      const data = Buffer.from(typeof opts?.base64 === 'string' ? opts.base64 : '', 'base64');
+      if (data.length === 0) return { saved: false, error: 'Nothing to save.' };
+      const testDir = isTestMode ? process.env.AGENTC_DESKTOP_SAVE_DIR : undefined;
+      if (testDir) {
+        const filePath = path.join(testDir, name);
+        await fs.promises.mkdir(testDir, { recursive: true });
+        await fs.promises.writeFile(filePath, data);
+        return { saved: true, path: filePath };
+      }
+      const target = { defaultPath: path.join(app.getPath('downloads'), name) };
+      const res =
+        mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showSaveDialog(mainWindow, target)
+          : await dialog.showSaveDialog(target);
+      if (res.canceled || !res.filePath) return { saved: false };
+      await fs.promises.writeFile(res.filePath, data);
+      return { saved: true, path: res.filePath };
+    } catch (err) {
+      return { saved: false, error: (err as Error).message };
+    }
+  });
   ipcMain.handle('notify:show', (_ev, opts: { title: string; body: string; hostId?: string; sessionId?: string }) => {
     if (process.env.AGENTC_DESKTOP_TEST) {
       // Tests read what would have been shown instead of raising notifications on the machine they run on.
@@ -434,6 +465,7 @@ app.whenReady().then(() => {
   // On by default; "Check for updates automatically" in Settings switches it off.
   updater.schedule(() => (stores.settings.read() as { autoUpdateCheck?: boolean }).autoUpdateCheck !== false);
   registerIpc();
+  installAppContextMenus();
   installApplicationMenu({
     onQuit: () => {
       quitting = true;

@@ -41,6 +41,8 @@ import type {
 import { customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
 import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
 import { heldSends, HOLD_SEND_MS, useHeldSend } from '../../state/heldSends.js';
+import { chipMenu } from '../../menus/miscMenus.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
 import {
   agentSupportsCustomModels,
   coerceSupportedMode,
@@ -1691,6 +1693,23 @@ export const Composer: React.FC<ComposerProps> = ({
               <span
                 key={chip.id}
                 data-testid="composer-context-chip"
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    chipMenu({
+                      label: chip.label,
+                      content: chip.content,
+                      copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+                      remove: () => removeComposerChip(chip.id),
+                      // The quote becomes part of what is typed, where it can be cut down or reworded.
+                      insertAsText: () => {
+                        setText(`${text}${text && !text.endsWith('\n') ? '\n\n' : ''}${chip.content}\n\n`);
+                        removeComposerChip(chip.id);
+                        textareaRef.current?.focus();
+                      },
+                    }),
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] text-[var(--text-primary)] max-w-xs"
               >
                 <FileText className="w-3 h-3 shrink-0 text-[var(--accent)]" />
@@ -1708,6 +1727,16 @@ export const Composer: React.FC<ComposerProps> = ({
               <span
                 key={att.id}
                 data-testid="composer-attachment-chip"
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    chipMenu({
+                      label: att.name,
+                      copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+                      remove: () => setAttachments((prev) => prev.filter((x) => x.id !== att.id)),
+                    }),
+                  )
+                }
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-elevated)] px-2 py-0.5 text-[11px] text-[var(--text-primary)] max-w-xs"
               >
                 {att.previewUrl ? (

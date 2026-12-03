@@ -13,6 +13,10 @@ import {
   splitCarouselSlides,
 } from '../../utils/sessionHelpers.js';
 import { routeLink } from '../../utils/linkRouting.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { pointerContext } from '../../utils/pointerContext.js';
+import { renderedTextMenu } from '../../menus/miscMenus.js';
+import { queueTerminalPaste } from '../../state/terminalBridge.js';
 
 const VIDEO_EXT_RE = /\.(mp4|webm|mov|mkv|m4v)(?:[?#].*)?$/i;
 
@@ -283,10 +287,16 @@ export interface MarkdownRendererProps {
   className?: string;
   baseDir?: string;
   hostId?: string;
+  /**
+   * Whether a right-click in this text opens the menu for rendered text (links, code, pictures, the selection).
+   * Off where what surrounds the text has a menu of its own that covers the same and more: a message of the
+   * thread.
+   */
+  ownMenu?: boolean;
 }
 
 export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
-  ({ text, citable = true, className = '', baseDir, hostId }) => {
+  ({ text, citable = true, className = '', baseDir, hostId, ownMenu = true }) => {
     const {
       settings,
       activeHostId,
@@ -295,6 +305,7 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
       openRightTab,
       addComposerChip,
       pushToast,
+      setTerminalDrawerOpen,
     } = useApp();
     const effectiveHostId = hostId || activeHostId;
     const containerRef = useRef<HTMLDivElement>(null);
@@ -605,8 +616,45 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
       });
     }, [citable]);
 
+    const onContextMenu = useCallback(
+      (e: React.MouseEvent<HTMLDivElement>) => {
+        if (!ownMenu) return;
+        const ctx = pointerContext(e.target, e.currentTarget, { x: e.clientX, y: e.clientY }, (path) =>
+          pushToast({ text: `Saved to ${path}`, level: 'success' }),
+        );
+        openContextMenu(
+          e,
+          renderedTextMenu({
+            ...ctx,
+            copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+            openLink: (url) => {
+              if (window.agentcDesktop) void window.agentcDesktop.openExternal(url);
+              else window.open(url, '_blank', 'noopener,noreferrer');
+            },
+            quote: citable
+              ? (quoted, label) => {
+                  addComposerChip({ kind: 'citation', label, content: quoted });
+                  pushToast({ text: 'Added to composer', level: 'info' });
+                }
+              : undefined,
+            pasteIntoTerminal: (code) => {
+              setTerminalDrawerOpen(true);
+              queueTerminalPaste(code);
+            },
+          }),
+        );
+      },
+      [ownMenu, citable, addComposerChip, pushToast, setTerminalDrawerOpen],
+    );
+
     return (
-      <div className={`relative ${className}`} ref={containerRef} onClick={onClick} onMouseUp={onMouseUp}>
+      <div
+        className={`relative ${className}`}
+        ref={containerRef}
+        onClick={onClick}
+        onMouseUp={onMouseUp}
+        onContextMenu={onContextMenu}
+      >
         {citeBtn && (
           <button
             type="button"

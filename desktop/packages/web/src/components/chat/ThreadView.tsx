@@ -21,6 +21,16 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
   const [activeMatchIdx, setActiveMatchIdx] = useState(0);
   const findInputRef = useRef<HTMLInputElement | null>(null);
 
+  // "Find in this thread…" from the thread's right-click menu.
+  useEffect(() => {
+    const onFind = () => {
+      setFindOpen(true);
+      setTimeout(() => findInputRef.current?.focus(), 20);
+    };
+    window.addEventListener('agentc:find-in-thread', onFind);
+    return () => window.removeEventListener('agentc:find-in-thread', onFind);
+  }, []);
+
   useEffect(() => {
     if (findSignal > 0) {
       setFindOpen(true);

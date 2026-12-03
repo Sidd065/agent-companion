@@ -12,8 +12,12 @@ import {
   TerminalSquare,
   Trash2,
 } from 'lucide-react';
+import { terminalMenu, terminalTabMenu } from '../../menus/terminalMenus.js';
 import { useApp, type RightTab } from '../../state/appStore.js';
-import { confirmAction } from '../shell/ConfirmDialog.js';
+import { TERMINAL_PASTE_EVENT, takeTerminalPaste } from '../../state/terminalBridge.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { isMacPlatform } from '../../utils/platform.js';
+import { confirmAction, promptText } from '../shell/ConfirmDialog.js';
 import {
   parseOsc52,
   readClipboardText,
@@ -57,6 +61,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     refreshHostTerminals,
     addComposerChip,
     pushToast,
+    selectSession,
   } = useApp();
 
   const effectiveInitialTermId = initialTermId ?? tab?.termId;
@@ -164,6 +169,8 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
   }, [terminalCycleSignal, terminals, selectedId]);
 
   const activeTerm: TerminalInfo | null = terminals.find((t) => t.id === selectedId) ?? null;
+  const activeTermRef = useRef<TerminalInfo | null>(activeTerm);
+  activeTermRef.current = activeTerm;
 
   const createTerminal = useCallback(
     async (kind: TerminalKind = 'shell') => {
@@ -208,6 +215,50 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     }
   };
 
+  const renameTerminal = async (t: TerminalInfo) => {
+    if (!hostId) return;
+    const name = await promptText({ title: 'Rename terminal', initial: t.name || '', confirmLabel: 'Rename', maxLength: 80 });
+    if (!name || name === t.name) return;
+    try {
+      await callHost(hostId, 'term.rename', { id: t.id, name });
+      void refreshHostTerminals(hostId);
+    } catch (e) {
+      pushToast({ text: `Rename failed: ${(e as Error).message}`, level: 'error' });
+    }
+  };
+
+  /** Ending a terminal ends what runs in it: asked first, unless its program is already gone. */
+  const endTerminal = async (t: TerminalInfo) => {
+    if (!t.dead) {
+      const ok = await confirmAction({
+        title: 'Kill Terminal Session',
+        message: `Terminate tmux session "${t.name || t.id}" on the host?`,
+        confirmLabel: 'Kill Session',
+      });
+      if (!ok) return;
+    }
+    await killTerminal(t.id);
+  };
+
+  const sayCopied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
+
+  // Text sent here from elsewhere on screen ("Paste into the terminal" on a code block or a command).
+  const takePaste = useCallback(() => {
+    const term = xtermRef.current;
+    if (!term || !activeTermRef.current || activeTermRef.current.dead) return;
+    const text = takeTerminalPaste();
+    if (!text) return;
+    term.paste(text);
+    term.focus();
+    pushToast({ text: 'Pasted into the terminal. Press Enter there to run it.', level: 'info' });
+  }, [pushToast]);
+  useEffect(() => {
+    window.addEventListener(TERMINAL_PASTE_EVENT, takePaste);
+    return () => window.removeEventListener(TERMINAL_PASTE_EVENT, takePaste);
+  }, [takePaste]);
+  const takePasteRef = useRef(takePaste);
+  takePasteRef.current = takePaste;
+
   // Mount xterm + attach encrypted TerminalStream (or capture dead output)
   useEffect(() => {
     const el = containerRef.current;
@@ -243,6 +294,8 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     }
     xtermRef.current = term;
     fitRef.current = fit;
+    // Text may be waiting for a terminal (see takePaste): give the shell a moment to show its prompt.
+    const pasteTimer = setTimeout(() => takePasteRef.current(), 900);
 
     const noteCopied = (text: string) => {
       lastCopyRef.current = { text, at: Date.now() };
@@ -313,6 +366,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     el.addEventListener('mouseup', swallowMiddle, true);
     el.addEventListener('auxclick', swallowMiddle, true);
     const disposeClipboard = () => {
+      clearTimeout(pasteTimer);
       oscDisp.dispose();
       selDisp.dispose();
       if (selTimer) clearTimeout(selTimer);
@@ -497,6 +551,27 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
             return (
               <div
                 key={t.id}
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    terminalTabMenu({
+                      name: t.name || t.id,
+                      cwd: t.cwd,
+                      dead: Boolean(t.dead),
+                      selected: selectedId === t.id,
+                      openConversation:
+                        t.conversationId && hostId ? () => selectSession(hostId, t.conversationId!) : undefined,
+                      copied: sayCopied,
+                      select: () => {
+                        userPickedRef.current = true;
+                        setSelectedId(t.id);
+                      },
+                      rename: () => void renameTerminal(t),
+                      kill: () => void endTerminal(t),
+                      newShell: () => void createTerminal('shell'),
+                    }),
+                  )
+                }
                 className={`group inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] shrink-0 ${
                   selectedId === t.id
                     ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] font-medium'
@@ -526,15 +601,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    void confirmAction({
-                      title: 'Kill Terminal Session',
-                      message: `Terminate tmux session "${t.name || t.id}" on the host?`,
-                      confirmLabel: 'Kill Session',
-                    }).then((ok) => {
-                      if (ok) void killTerminal(t.id);
-                    });
-                  }}
+                  onClick={() => void endTerminal(t)}
                   title="Kill terminal"
                   className="opacity-50 group-hover:opacity-100 hover:text-[var(--danger)] cursor-pointer"
                 >
@@ -631,7 +698,47 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
           </div>
         </div>
       ) : (
-        <div ref={containerRef} data-testid="xterm-container" className="flex-1 min-h-0 w-full p-1.5" />
+        <div
+          ref={containerRef}
+          data-testid="xterm-container"
+          className="flex-1 min-h-0 w-full p-1.5"
+          // Before the terminal view sees the click: its own answer to a right-click is the text-editing menu
+          // (undo, cut, spelling), which means nothing in a terminal.
+          onContextMenuCapture={(e) => {
+            const term = xtermRef.current;
+            if (!term || !activeTerm) return;
+            const recent = lastCopyRef.current && Date.now() - lastCopyRef.current.at < 600_000 ? lastCopyRef.current.text : '';
+            openContextMenu(
+              e,
+              terminalMenu({
+                selection: term.getSelection(),
+                lastCopied: recent,
+                name: activeTerm.name || activeTerm.id,
+                cwd: activeTerm.cwd,
+                dead: Boolean(activeTerm.dead),
+                mac: isMacPlatform(),
+                copied: sayCopied,
+                paste: () =>
+                  void readClipboardText().then((text) => {
+                    if (text) term.paste(text);
+                    term.focus();
+                  }),
+                selectAll: () => term.selectAll(),
+                quote: (text) => {
+                  addComposerChip({
+                    kind: 'terminal',
+                    label: `Terminal (${activeTerm.name || 'shell'})`,
+                    content: `\`\`\`\n${text.slice(0, 2000)}\n\`\`\``,
+                  });
+                  pushToast({ text: 'Terminal selection added to composer', level: 'info' });
+                },
+                newShell: () => void createTerminal('shell'),
+                rename: () => void renameTerminal(activeTerm),
+                kill: () => void endTerminal(activeTerm),
+              }),
+            );
+          }}
+        />
       )}
     </div>
   );

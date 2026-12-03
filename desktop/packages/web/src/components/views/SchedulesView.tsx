@@ -11,7 +11,10 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { ScheduledTask, ScheduleRunRecord } from '@agentc/protocol';
+import { scheduleMenu } from '../../menus/miscMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
 import { confirmAction } from '../shell/ConfirmDialog.js';
 
@@ -71,6 +74,7 @@ export const SchedulesView: React.FC = () => {
   const [loading, setLoading] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
+  useEscapeToClose(editorOpen, () => setEditorOpen(false));
   const [editId, setEditId] = useState('');
   const [name, setName] = useState('');
   const [kind, setKind] = useState<'cron' | 'interval' | 'once'>('cron');
@@ -278,6 +282,22 @@ export const SchedulesView: React.FC = () => {
               <div
                 key={t.id}
                 data-testid="schedule-task-card"
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    scheduleMenu({
+                      name: t.name,
+                      prompt: t.prompt,
+                      cron: t.kind === 'cron' ? t.cron || '' : t.kind === 'interval' ? `every ${t.intervalSec}s` : '',
+                      enabled: t.enabled,
+                      copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+                      runNow: () => void runNow(t),
+                      edit: () => openEdit(t),
+                      toggleEnabled: () => void toggleEnabled(t),
+                      remove: () => void deleteTask(t),
+                    }),
+                  )
+                }
                 className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 flex flex-wrap items-start justify-between gap-3"
               >
                 <div className="space-y-1 min-w-0 flex-1">

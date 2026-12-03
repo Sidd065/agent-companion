@@ -5,6 +5,7 @@ import {
   isExternalUrl,
   isSafeBlobId,
   pickDefaultSpellLanguage,
+  sanitizeAppMenu,
   sanitizeFileName,
   spellLanguageChoices,
 } from './shell-policy.js';
@@ -147,5 +148,86 @@ describe('files written on the user’s behalf', () => {
     expect(sanitizeFileName('../../.ssh/authorized_keys')).toBe('ssh authorized_keys');
     expect(sanitizeFileName('', 'conversation.md')).toBe('conversation.md');
     expect(sanitizeFileName('a'.repeat(300)).length).toBeLessThanOrEqual(120);
+  });
+});
+
+describe('a right-click menu the page asks for', () => {
+  it('keeps labels, ids, ticks, shortcuts and submenus', () => {
+    const menu = [
+      { id: '0', label: 'Rename', accelerator: 'F2' },
+      { type: 'separator' },
+      { id: '2', label: 'Copy', submenu: [{ id: '2.0', label: 'Title' }, { id: '2.1', label: 'Folder path', enabled: false }] },
+      { id: '3', label: 'Show hidden files', type: 'checkbox', checked: true },
+      { id: '4', label: 'Close tab', accelerator: 'CmdOrCtrl+W' },
+    ];
+    expect(sanitizeAppMenu(menu)).toEqual([
+      { id: '0', label: 'Rename', accelerator: 'F2' },
+      { type: 'separator' },
+      { label: 'Copy', submenu: [{ id: '2.0', label: 'Title' }, { id: '2.1', label: 'Folder path', enabled: false }] },
+      { id: '3', label: 'Show hidden files', type: 'checkbox', checked: true },
+      { id: '4', label: 'Close tab', accelerator: 'CmdOrCtrl+W' },
+    ]);
+  });
+
+  it('passes on nothing but that: no roles, no click handlers, no icons', () => {
+    const out = sanitizeAppMenu([{ id: '0', label: 'Quit', role: 'quit', click: 'x', icon: '/etc/passwd', sublabel: 'x', visible: false }]);
+    expect(out).toEqual([{ id: '0', label: 'Quit' }]);
+  });
+
+  it('drops entries it could not report back: no id, or an id that is not one of the page\'s positions', () => {
+    expect(
+      sanitizeAppMenu([
+        { label: 'No id' },
+        { id: 'constructor', label: 'Odd id' },
+        { id: '0; rm -rf', label: 'Odder id' },
+        { id: 7, label: 'A number' },
+        { id: '1', label: 'Fine' },
+      ]),
+    ).toEqual([{ id: '1', label: 'Fine' }]);
+  });
+
+  it('makes a label one line of reasonable length', () => {
+    const [item] = sanitizeAppMenu([{ id: '0', label: `  Delete\n\t"${'x'.repeat(400)}"\u0007  ` }]);
+    expect(item!.label!.length).toBeLessThanOrEqual(160);
+    expect(item!.label).not.toMatch(/[\u0000-\u001f]/);
+    expect(item!.label!.startsWith('Delete "xxx')).toBe(true);
+    expect(sanitizeAppMenu([{ id: '0', label: '   ' }, { id: '1', label: '\n' }, { id: '2' }])).toEqual([]);
+  });
+
+  it('ignores a shortcut that is not one', () => {
+    expect(sanitizeAppMenu([{ id: '0', label: 'A', accelerator: 'Ctrl+Shift+V' }])[0]!.accelerator).toBe('Ctrl+Shift+V');
+    expect(sanitizeAppMenu([{ id: '0', label: 'A', accelerator: 'x'.repeat(60) }])[0]!.accelerator).toBeUndefined();
+    expect(sanitizeAppMenu([{ id: '0', label: 'A', accelerator: '<script>' }])[0]!.accelerator).toBeUndefined();
+    expect(sanitizeAppMenu([{ id: '0', label: 'A', accelerator: 5 }])[0]!.accelerator).toBeUndefined();
+  });
+
+  it('tidies separators and empty submenus', () => {
+    expect(
+      sanitizeAppMenu([
+        { type: 'separator' },
+        { id: '0', label: 'A' },
+        { type: 'separator' },
+        { type: 'separator' },
+        { label: 'Empty', submenu: [] },
+        { label: 'Only a line', submenu: [{ type: 'separator' }] },
+        { id: '4', label: 'B' },
+        { type: 'separator' },
+      ]),
+    ).toEqual([{ id: '0', label: 'A' }, { type: 'separator' }, { id: '4', label: 'B' }]);
+  });
+
+  it('is bounded: in length, and in how deep menus may nest', () => {
+    const long = Array.from({ length: 500 }, (_, i) => ({ id: String(i), label: `Entry ${i}` }));
+    expect(sanitizeAppMenu(long)).toHaveLength(120);
+    const nest = (depth: number): unknown => (depth === 0 ? [{ id: '0', label: 'Leaf' }] : [{ label: `Level ${depth}`, submenu: nest(depth - 1) }]);
+    // Three levels are shown; a fourth is cut off, and what held only that goes with it.
+    expect(JSON.stringify(sanitizeAppMenu(nest(2)))).toContain('Leaf');
+    expect(sanitizeAppMenu(nest(3))).toEqual([]);
+  });
+
+  it('makes nothing of what is not a menu', () => {
+    for (const bad of [null, undefined, 'menu', 42, {}, [null, 'x', 3, []]]) {
+      expect(sanitizeAppMenu(bad)).toEqual([]);
+    }
   });
 });

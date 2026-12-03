@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Bot, Check, ChevronDown, ChevronRight, Clock, Copy, Loader2, Mail, RefreshCw, Square, Terminal, X } from 'lucide-react';
 import { useApp, type RightTab } from '../../state/appStore.js';
+import { taskMenu } from '../../menus/miscMenus.js';
+import { queueTerminalPaste } from '../../state/terminalBridge.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
 import {
   agoLabel,
   cleanTerminalText,
@@ -199,7 +202,7 @@ const MessageRow: React.FC<{ m: LiveMessage }> = ({ m }) => {
 };
 
 export const ActivityPanel: React.FC<{ tab?: RightTab }> = ({ tab }) => {
-  const { activeHost, activeSession, callHost, pushToast } = useApp();
+  const { activeHost, activeSession, callHost, pushToast, setTerminalDrawerOpen } = useApp();
   const hostId = tab?.hostId || activeHost?.creds.id || '';
   const sessionId = activeSession?.id ?? '';
   const live = useLive(hostId, sessionId) ?? EMPTY_LIVE;
@@ -296,7 +299,30 @@ export const ActivityPanel: React.FC<{ tab?: RightTab }> = ({ tab }) => {
                 const isEnded = ended?.id === t.id;
                 const isOpen = openTask?.id === t.id;
                 return (
-                  <div key={t.id} data-testid="activity-task" data-ended={isEnded ? '1' : '0'} className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2">
+                  <div
+                    key={t.id}
+                    data-testid="activity-task"
+                    data-ended={isEnded ? '1' : '0'}
+                    onContextMenu={(e) =>
+                      openContextMenu(
+                        e,
+                        taskMenu({
+                          command: t.description || taskTitle(t),
+                          running: !isEnded,
+                          outputOpen: isOpen,
+                          output: isOpen ? (e.currentTarget.querySelector('[data-testid="activity-task-output"]') as HTMLElement | null)?.innerText : undefined,
+                          copied: (what) => pushToast({ text: `${what} copied`, level: 'info' }),
+                          toggleOutput: () => setOpenTask(isOpen && !isEnded ? null : t),
+                          stop: () => void stop(t),
+                          pasteIntoTerminal: (text) => {
+                            setTerminalDrawerOpen(true);
+                            queueTerminalPaste(text);
+                          },
+                        }),
+                      )
+                    }
+                    className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-2"
+                  >
                     <div className="flex items-start gap-2">
                       <button
                         type="button"

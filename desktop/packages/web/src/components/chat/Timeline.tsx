@@ -29,8 +29,13 @@ import type {
   TranscriptItem,
   TurnCheckpoint,
 } from '@agentc/protocol';
+import { checkpointMenu, messageMenu, threadBackgroundMenu, toolMenu } from '../../menus/messageMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { useEscapeToClose } from '../../utils/escapeStack.js';
+import { queueTerminalPaste } from '../../state/terminalBridge.js';
+import { openContextMenu, selectedTextWithin } from '../../utils/contextMenu.js';
 import { extractToolInlineDiffs, extractToolOutputText } from '../../utils/diffParser.js';
+import { markdownToPlain, pointerContext } from '../../utils/pointerContext.js';
 import {
   commandResult,
   formatCount,
@@ -89,6 +94,18 @@ function stringifyVal(val: unknown): string {
   } catch {
     return String(val);
   }
+}
+
+/** The file a step read or changed, when the step says so. */
+function toolFilePath(tool: ToolCall, fromDiff?: string): string | null {
+  if (fromDiff) return fromDiff;
+  const inp = tool.input as Record<string, unknown> | undefined;
+  for (const key of ['file_path', 'path', 'filePath', 'notebook_path']) {
+    const v = inp && typeof inp === 'object' ? inp[key] : undefined;
+    if (typeof v === 'string' && v.trim() && !v.includes('\n')) return v.trim();
+  }
+  const loc = (tool as { locations?: Array<{ path?: string }> }).locations?.[0]?.path;
+  return typeof loc === 'string' && loc ? loc : null;
 }
 
 function extractCommand(tool: ToolCall): string | null {
@@ -150,8 +167,12 @@ const ToolRow: React.FC<{
   onCite: (label: string, content: string) => void;
   /** Asks the host for the whole item; the thread holds a shortened copy of anything large. */
   onLoadFull?: (itemId: string) => Promise<TranscriptItem | null>;
+  /** For the right-click menu: say "copied", hand text to the terminal, show a file. */
+  onCopied?: (what: string) => void;
+  onPasteToTerminal?: (text: string) => void;
+  onOpenFile?: (path: string) => void;
 }> = React.memo(
-  ({ item, defaultOpen = false, onCite, onLoadFull }) => {
+  ({ item, defaultOpen = false, onCite, onLoadFull, onCopied, onPasteToTerminal, onOpenFile }) => {
     const [open, setOpen] = useState(defaultOpen);
     // The whole item, once asked for (kept only while the thread's copy has not changed since).
     const [full, setFull] = useState<{ seq: number; item: TranscriptItem } | null>(null);
@@ -219,10 +240,31 @@ const ToolRow: React.FC<{
     const durMs = tool.startTs && tool.endTs ? Math.max(0, tool.endTs - tool.startTs) : 0;
 
     const Icon = isExec ? Terminal : isEdit ? FileEdit : isRead ? FileSearch : Wrench;
+    const filePath = toolFilePath(tool, inlineDiffs[0]?.path);
 
     return (
       <div
         data-testid="tool-row"
+        onContextMenu={(e) =>
+          openContextMenu(
+            e,
+            toolMenu({
+              command: cmd,
+              hasOutput: Boolean(outStr),
+              filePath,
+              open,
+              canShowMore: open && (shortened || outPreview.hidden > 0),
+              selection: selectedTextWithin(e.currentTarget),
+              copied: (what) => onCopied?.(what),
+              toggle: () => setOpen((v) => !v),
+              copyOutput: () => void copyOutput().then(() => onCopied?.('Output')),
+              quoteOutput: () => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``),
+              showAll: () => void (shortened ? loadFull().then((got) => got && setShowAll(true)) : setShowAll(true)),
+              pasteIntoTerminal: (text) => onPasteToTerminal?.(text),
+              openFile: (path) => onOpenFile?.(path),
+            }),
+          )
+        }
         className={`rounded-lg border text-xs transition ${
           isErr
             ? 'border-[var(--danger)]/40 bg-[var(--danger)]/5'
@@ -459,6 +501,17 @@ const CheckpointCard: React.FC<{
   return (
     <div
       data-testid="checkpoint-card"
+      onContextMenu={(e) =>
+        openContextMenu(
+          e,
+          checkpointMenu({
+            turn: cp.turnIndex,
+            busy: reverting,
+            openDiff: () => onOpenDiff(cp.turnIndex),
+            revert: () => onRevert(cp.turnIndex),
+          }),
+        )
+      }
       className="rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] px-3 py-2 text-xs shadow-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -577,6 +630,7 @@ export const Timeline: React.FC<Props> = ({
     selectSession,
     setTerminalDrawerOpen,
     pushToast,
+    exportSession,
   } = useApp();
 
   // This component is mounted once per thread (ThreadView keys it), so a thread
@@ -603,6 +657,7 @@ export const Timeline: React.FC<Props> = ({
   );
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [revertConfirmTurn, setRevertConfirmTurn] = useState<number | null>(null);
+  useEscapeToClose(revertConfirmTurn !== null, () => setRevertConfirmTurn(null));
   const [reverting, setReverting] = useState(false);
   const [hoveredMini, setHoveredMini] = useState<string | null>(null);
 
@@ -798,6 +853,69 @@ export const Timeline: React.FC<Props> = ({
     [addComposerChip, pushToast],
   );
 
+  // For the right-click menus.
+  const sayCopied = useCallback((what: string) => pushToast({ text: `${what} copied`, level: 'info' }), [pushToast]);
+  /** Pasted at the prompt of the terminal below, not run: the user presses Enter. */
+  const pasteIntoTerminal = useCallback(
+    (text: string) => {
+      setTerminalDrawerOpen(true);
+      queueTerminalPaste(text);
+    },
+    [setTerminalDrawerOpen],
+  );
+  const baseDir = session.worktreePath || session.cwd || '';
+  const openFileInPanel = useCallback(
+    (path: string) => {
+      const full = path.startsWith('/') || !baseDir ? path : `${baseDir.replace(/\/$/, '')}/${path.replace(/^\.\//, '')}`;
+      const cut = full.lastIndexOf('/');
+      openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: cut > 0 ? full.slice(0, cut) : '/', openFilePath: full });
+    },
+    [baseDir, openRightTab],
+  );
+  const openLink = useCallback((href: string) => {
+    if (window.agentcDesktop) void window.agentcDesktop.openExternal(href);
+    else window.open(href, '_blank', 'noopener,noreferrer');
+  }, []);
+  const saveReply = useCallback(
+    async (text: string) => {
+      const firstWords = markdownToPlain(text).split('\n')[0]?.slice(0, 48).trim() || 'reply';
+      const res = await window.agentcDesktop?.saveTextFile({ defaultName: `${firstWords}.md`, text });
+      if (res?.saved && res.path) pushToast({ text: `Saved to ${res.path}`, level: 'success' });
+      else if (res?.error) pushToast({ text: `Could not save: ${res.error}`, level: 'error' });
+    },
+    [pushToast],
+  );
+  // The message a thread starts with: there is nothing before it to fork from (the daemon refuses, and says to
+  // start a new thread instead), so neither the button nor the menu offers it there.
+  const firstUserId = useMemo(() => groups.find((g) => g.userItem)?.userItem?.id, [groups]);
+  const messageContextMenu = (
+    e: React.MouseEvent<HTMLElement>,
+    role: 'user' | 'agent',
+    id: string,
+    text: string,
+  ) => {
+    const ctx = pointerContext(e.target, e.currentTarget, { x: e.clientX, y: e.clientY }, (path) =>
+      pushToast({ text: `Saved to ${path}`, level: 'success' }),
+    );
+    openContextMenu(
+      e,
+      messageMenu({
+        ...ctx,
+        role,
+        text,
+        plainText: role === 'agent' ? markdownToPlain(text) : '',
+        busy: isRunning,
+        copied: sayCopied,
+        quote: (quoted, label) => handleCite(label, quoted),
+        openLink,
+        pasteIntoTerminal,
+        fork: role === 'user' && id === firstUserId ? undefined : () => void handleFork(id),
+        rewind: role === 'user' ? () => void handleRewind(id) : undefined,
+        saveAsFile: role === 'agent' && window.agentcDesktop ? () => void saveReply(text) : undefined,
+      }),
+    );
+  };
+
   /** The whole of an item the thread only holds shortened (large tool input or output). */
   const loadFullItem = useCallback(
     (itemId: string) => callHost<TranscriptItem>(hostId, 'session.item', { id: session.id, itemId }),
@@ -811,6 +929,21 @@ export const Timeline: React.FC<Props> = ({
         ref={scrollRef}
         onScroll={onScroll}
         data-testid="chat-timeline"
+        onContextMenu={(e) =>
+          openContextMenu(
+            e,
+            threadBackgroundMenu({
+              hasWork: groups.some((g) => g.workItems.length > 0),
+              selection: selectedTextWithin(e.currentTarget),
+              copied: sayCopied,
+              find: () => window.dispatchEvent(new CustomEvent('agentc:find-in-thread')),
+              scrollToLatest: () => scrollToBottom(true),
+              expandAll: () => setExpandedWorkGroups(() => Object.fromEntries(groups.map((g) => [g.id, true]))),
+              collapseAll: () => setExpandedWorkGroups(() => Object.fromEntries(groups.map((g) => [g.id, false]))),
+              exportMarkdown: () => void exportSession(hostId, session.id, session.title || ''),
+            }),
+          )
+        }
         className="flex-1 overflow-y-auto px-4 py-4"
       >
         <div className="mx-auto space-y-5" style={{ maxWidth: settings.chatMaxWidth }}>
@@ -870,6 +1003,7 @@ export const Timeline: React.FC<Props> = ({
                   <div
                     id={`msg-${g.userItem.id}`}
                     data-testid="user-message"
+                    onContextMenu={(e) => messageContextMenu(e, 'user', g.userItem!.id, g.userItem!.text || '')}
                     className={`group flex justify-end ${
                       matchedIds.includes(g.userItem.id) ? 'ring-2 ring-[var(--warning)] rounded-2xl' : ''
                     }`}
@@ -923,14 +1057,16 @@ export const Timeline: React.FC<Props> = ({
                           {copiedId === g.userItem.id ? <Check className="w-3 h-3 text-[var(--success)]" /> : <Copy className="w-3 h-3" />}
                           Copy
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleFork(g.userItem!.id)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
-                        >
-                          <GitFork className="w-3 h-3" />
-                          Fork
-                        </button>
+                        {g.userItem.id !== firstUserId && (
+                          <button
+                            type="button"
+                            onClick={() => void handleFork(g.userItem!.id)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            <GitFork className="w-3 h-3" />
+                            Fork
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => void handleRewind(g.userItem!.id)}
@@ -999,6 +1135,9 @@ export const Timeline: React.FC<Props> = ({
                                   defaultOpen={Boolean(settings.expandToolCalls)}
                                   onCite={handleCite}
                                   onLoadFull={loadFullItem}
+                                  onCopied={sayCopied}
+                                  onPasteToTerminal={pasteIntoTerminal}
+                                  onOpenFile={openFileInPanel}
                                 />
                               </div>
                             );
@@ -1061,6 +1200,7 @@ export const Timeline: React.FC<Props> = ({
                       key={a.id}
                       id={`msg-${a.id}`}
                       data-testid="agent-message"
+                      onContextMenu={(e) => messageContextMenu(e, 'agent', a.id, a.text || '')}
                       className={`group/agent relative rounded-xl ${
                         isHaltedAlert
                           ? 'border border-[var(--danger)]/45 bg-[var(--danger)]/10 px-3.5 py-2.5 text-[var(--text-primary)]'
@@ -1073,6 +1213,7 @@ export const Timeline: React.FC<Props> = ({
                         <MarkdownRenderer
                           text={a.text}
                           citable
+                          ownMenu={false}
                           hostId={hostId}
                           baseDir={session.worktreePath || session.cwd || undefined}
                         />

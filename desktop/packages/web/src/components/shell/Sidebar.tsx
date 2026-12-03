@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
-import { confirmAction } from './ConfirmDialog.js';
 import {
   Archive,
   CheckCircle2,
@@ -24,6 +23,9 @@ import {
 import type { SearchHit, SessionSummary } from '@agentc/protocol';
 import { threadKey, useApp } from '../../state/appStore.js';
 import { draftStore, threadDraftKey, useDraftMarkers } from '../../state/draftStore.js';
+import { useOpenTerminalAt, useThreadActions } from '../../state/threadActions.js';
+import { hostMenu, projectMenu, sidebarMenu, threadMenu } from '../../menus/sidebarMenus.js';
+import { openContextMenu } from '../../utils/contextMenu.js';
 import { matchesClientSearch, nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
 
 type RowSession = SessionSummary & { hostId: string; hostName: string };
@@ -84,7 +86,11 @@ export const Sidebar: React.FC = () => {
     openSettingsTab,
     openRightTab,
     renameSession,
+    updateSettings,
   } = useApp();
+  const threadActions = useThreadActions();
+  const openTerminalAt = useOpenTerminalAt();
+  const copied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
 
   // Re-render when a thread gains or loses an unsent message, to show its marker.
   useDraftMarkers();
@@ -278,63 +284,11 @@ export const Sidebar: React.FC = () => {
     return Array.from(groups.values());
   }, [settings.groupByProject, active, allProjects, hostList.length]);
 
-  const handleSettle = async (s: RowSession, next: boolean) => {
-    try {
-      await callHost(s.hostId, 'session.settle', { id: s.id, settled: next });
-      pushToast({
-        text: next ? `Settled "${s.title}"` : `Moved "${s.title}" to Active`,
-        level: 'info',
-        undoLabel: 'Undo',
-        onUndo: () => {
-          void callHost(s.hostId, 'session.settle', { id: s.id, settled: !next });
-        },
-      });
-    } catch (err) {
-      pushToast({ text: (err as Error).message, level: 'error' });
-    }
-  };
-
-  const handlePin = async (s: RowSession, next: boolean) => {
-    try {
-      await callHost(s.hostId, 'session.pin', { id: s.id, pinned: next });
-      pushToast({
-        text: next ? 'Pinned thread' : 'Unpinned thread',
-        level: 'info',
-        undoLabel: 'Undo',
-        onUndo: () => {
-          void callHost(s.hostId, 'session.pin', { id: s.id, pinned: !next });
-        },
-      });
-    } catch (err) {
-      pushToast({ text: (err as Error).message, level: 'error' });
-    }
-  };
-
-  const handleArchive = async (s: RowSession) => {
-    try {
-      await callHost(s.hostId, 'session.archive', { id: s.id, archived: true });
-      pushToast({
-        text: `Archived "${s.title}"`,
-        level: 'info',
-        undoLabel: 'Undo',
-        onUndo: () => {
-          void callHost(s.hostId, 'session.archive', { id: s.id, archived: false });
-        },
-      });
-    } catch (err) {
-      pushToast({ text: (err as Error).message, level: 'error' });
-    }
-  };
-
-  const handleDelete = async (s: RowSession) => {
-    if (!(await confirmAction({ title: 'Delete Thread', message: `Permanently delete thread "${s.title}"?`, confirmLabel: 'Delete' }))) return;
-    try {
-      await callHost(s.hostId, 'session.delete', { id: s.id });
-      pushToast({ text: 'Thread deleted', level: 'info' });
-    } catch (err) {
-      pushToast({ text: (err as Error).message, level: 'error' });
-    }
-  };
+  // The same actions as the right-click menu and the thread's header (state/threadActions.ts).
+  const handleSettle = (s: RowSession, next: boolean) => threadActions.settle(s, next);
+  const handlePin = (s: RowSession, next: boolean) => threadActions.pin(s, next);
+  const handleArchive = (s: RowSession) => threadActions.archive(s, true);
+  const handleDelete = (s: RowSession) => threadActions.remove(s);
 
   const renderRow = (s: RowSession) => {
     const isActive = s.hostId === activeHostId && s.id === activeSessionId;
@@ -349,6 +303,20 @@ export const Sidebar: React.FC = () => {
         data-testid={`thread-row-${s.id}`}
         onClick={() => {
           if (!isRenaming) selectSession(s.hostId, s.id);
+        }}
+        onContextMenu={(e) => {
+          if (isRenaming) return; // the field being typed in keeps the editing menu
+          openContextMenu(
+            e,
+            threadMenu({
+              thread: s,
+              isOpen: isActive,
+              actions: threadActions,
+              open: () => selectSession(s.hostId, s.id),
+              rename: () => setRenaming({ key: rowKey, value: plainInlineTitle(s.title) }),
+              copied,
+            }),
+          );
         }}
         className={`group relative mx-2 mb-1 px-2.5 py-2 rounded-lg cursor-pointer border transition-colors ${
           isActive
@@ -522,6 +490,23 @@ export const Sidebar: React.FC = () => {
       data-testid="sidebar"
       style={{ width: settings.sidebarWidth || 276 }}
       className="shrink-0 h-full flex flex-col bg-[var(--bg-sidebar)] select-none"
+      onContextMenu={(e) => {
+        // A text field (search, a title being renamed) keeps the editing menu.
+        if ((e.target as HTMLElement).closest('input, textarea')) return;
+        openContextMenu(
+          e,
+          sidebarMenu({
+            groupByProject: Boolean(settings.groupByProject),
+            showWorkingShelf: Boolean(settings.showWorkingShelf),
+            newThread: () => openDraft({ hostId: selectedHostFilter !== 'all' ? selectedHostFilter : activeHostId }),
+            addProject: () => setAddProjectModalOpen(true),
+            pairComputer: () => setPairModalOpen(true),
+            toggleGroupByProject: () => updateSettings({ groupByProject: !settings.groupByProject }),
+            toggleWorkingShelf: () => updateSettings({ showWorkingShelf: !settings.showWorkingShelf }),
+            openArchive: () => openSettingsTab('archive'),
+          }),
+        );
+      }}
     >
       {/* Top actions: New Thread + Add Project */}
       <div className="p-2.5 space-y-2 border-b border-[var(--border)]">
@@ -606,6 +591,30 @@ export const Sidebar: React.FC = () => {
                   setSelectedProjectFilter('all');
                   setActiveHostId(h.creds.id);
                 }}
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    hostMenu({
+                      name: formatHostDisplayName(h, hostList),
+                      connected: h.state === 'connected',
+                      filtered: selectedHostFilter === h.creds.id,
+                      several: hostList.length > 1,
+                      url: h.creds.url,
+                      newThread: () => openDraft({ hostId: h.creds.id }),
+                      toggleFilter: () => {
+                        setSelectedHostFilter(selectedHostFilter === h.creds.id ? 'all' : h.creds.id);
+                        setSelectedProjectFilter('all');
+                      },
+                      reconnect: () => reconnectHost(h.creds.id),
+                      openHealth: () => {
+                        setActiveHostId(h.creds.id);
+                        openSettingsTab('health');
+                      },
+                      manage: () => setPairModalOpen(true),
+                      copied,
+                    }),
+                  )
+                }
                 className={`shrink-0 flex items-center gap-1 px-2 py-0.5 rounded text-[11px] cursor-pointer ${
                   selectedHostFilter === h.creds.id
                     ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium'
@@ -667,6 +676,21 @@ export const Sidebar: React.FC = () => {
                     setActiveHostId(p.hostId);
                   }
                 }}
+                onContextMenu={(e) =>
+                  openContextMenu(
+                    e,
+                    projectMenu({
+                      name: p.name,
+                      path: p.path,
+                      filtered: active,
+                      newThread: () => openDraft({ hostId: p.hostId, projectId: p.id, cwd: p.path }),
+                      toggleFilter: () => setSelectedProjectFilter(active ? 'all' : filterKey),
+                      showInFiles: () => openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: p.path, hostId: p.hostId }),
+                      openTerminal: () => void openTerminalAt(p.hostId, p.path),
+                      copied,
+                    }),
+                  )
+                }
                 className={`group flex items-center justify-between gap-1 px-2 py-1 rounded-md text-xs cursor-pointer ${
                   active ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-medium' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                 }`}

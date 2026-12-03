@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ipcMain,
   Menu,
   shell,
   type MenuItemConstructorOptions,
@@ -13,7 +14,9 @@ import {
   isAppDocument,
   isExternalUrl,
   pickDefaultSpellLanguage,
+  sanitizeAppMenu,
   spellLanguageChoices,
+  type AppMenuItem,
 } from './shell-policy.js';
 
 /**
@@ -113,6 +116,83 @@ export function installContextMenu(wc: WebContents): void {
     });
     const owner = BrowserWindow.fromWebContents(wc) ?? undefined;
     Menu.buildFromTemplate(template).popup({ window: owner });
+  });
+}
+
+/** What a test sees of a menu that would have been shown, and how it picks an entry (or none, with null). */
+interface PendingTestMenu {
+  items: AppMenuItem[];
+  choose: (id: string | null) => void;
+}
+
+/**
+ * Menus for the app's own things: a thread, a message, a file, a terminal. The page says what the menu holds
+ * (it knows what was clicked and what can be done with it); the menu is the system's own, shown here, and the
+ * page is told which entry was chosen.
+ *
+ * Under automated tests no menu is shown, since nothing could click it: the menu is kept in
+ * `globalThis.__agentcContextMenu` for the test to read and to choose from.
+ */
+export function installAppContextMenus(): void {
+  ipcMain.handle('contextMenu:show', (event, rawItems: unknown, rawAt: unknown) => {
+    const items = sanitizeAppMenu(rawItems);
+    if (items.length === 0) return null;
+    return new Promise<string | null>((resolve) => {
+      let settled = false;
+      const finish = (id: string | null) => {
+        if (settled) return;
+        settled = true;
+        resolve(id);
+      };
+      // A test cannot look into a menu the system draws, so in a test run the menu is handed to the test
+      // instead and the test says what was chosen. AGENTC_DESKTOP_NATIVE_MENUS keeps the real menu for the one
+      // test that opens it with real mouse and key presses.
+      if (process.env.AGENTC_DESKTOP_TEST && !process.env.AGENTC_DESKTOP_NATIVE_MENUS) {
+        const g = globalThis as unknown as { __agentcContextMenu?: PendingTestMenu };
+        g.__agentcContextMenu?.choose(null); // a menu still open is closed by the next one, as on screen
+        g.__agentcContextMenu = {
+          items,
+          choose: (id) => {
+            if (g.__agentcContextMenu?.items === items) g.__agentcContextMenu = undefined;
+            finish(id);
+          },
+        };
+        return;
+      }
+      const toTemplate = (list: AppMenuItem[]): MenuItemConstructorOptions[] =>
+        list.map((it): MenuItemConstructorOptions => {
+          if (it.type === 'separator') return { type: 'separator' };
+          const base: MenuItemConstructorOptions = { label: it.label, enabled: it.enabled !== false };
+          // Shown as a reminder of the shortcut; the shortcut itself belongs to the page.
+          if (it.accelerator) {
+            base.accelerator = it.accelerator;
+            base.registerAccelerator = false;
+          }
+          if (it.submenu) return { ...base, submenu: toTemplate(it.submenu) };
+          if (it.type === 'checkbox') {
+            base.type = 'checkbox';
+            base.checked = it.checked === true;
+          }
+          return { ...base, click: () => finish(it.id ?? null) };
+        });
+      const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+      const at = rawAt && typeof rawAt === 'object' ? (rawAt as { x?: unknown; y?: unknown }) : {};
+      const zoom = event.sender.getZoomFactor() || 1;
+      const place =
+        typeof at.x === 'number' && typeof at.y === 'number' && Number.isFinite(at.x) && Number.isFinite(at.y)
+          ? { x: Math.round(at.x * zoom), y: Math.round(at.y * zoom) }
+          : {};
+      try {
+        Menu.buildFromTemplate(toTemplate(items)).popup({
+          window: owner,
+          ...place,
+          // Closing comes before the click on some systems: give the click a moment to arrive.
+          callback: () => setTimeout(() => finish(null), 200),
+        });
+      } catch {
+        finish(null);
+      }
+    });
   });
 }
 

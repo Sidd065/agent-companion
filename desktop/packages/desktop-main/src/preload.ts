@@ -30,6 +30,17 @@ export interface SaveTextFileResult {
   error?: string;
 }
 
+/** One entry of a right-click menu (see the page's utils/contextMenu.ts). */
+export interface ContextMenuItem {
+  id?: string;
+  label?: string;
+  type?: 'separator' | 'checkbox';
+  enabled?: boolean;
+  checked?: boolean;
+  accelerator?: string;
+  submenu?: ContextMenuItem[];
+}
+
 export interface DesktopBridge {
   isDesktop: true;
   platform: string;
@@ -59,6 +70,12 @@ export interface DesktopBridge {
   writeClipboardText(text: string, selection?: boolean): Promise<void>;
   /** Asks where to save, then writes the text there. */
   saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
+  /** Saves bytes (base64) where the user says: a picture from a message, for one. */
+  saveBinaryFile(opts: { defaultName: string; base64: string }): Promise<SaveTextFileResult>;
+  /** Copies the picture shown at that spot of the window. */
+  copyImageAt(x: number, y: number): Promise<void>;
+  /** Shows a menu of the system's own at that spot of the window; resolves with the chosen entry's id, or null. */
+  showContextMenu(items: ContextMenuItem[], at?: { x: number; y: number }): Promise<string | null>;
   /** Updating the app itself. */
   getUpdateState(): Promise<AppUpdateState | null>;
   checkForUpdate(): Promise<AppUpdateState | null>;
@@ -110,6 +127,9 @@ const bridge: DesktopBridge = {
   readClipboardText: (selection) => ipcRenderer.invoke('clipboard:readText', selection),
   writeClipboardText: (text, selection) => ipcRenderer.invoke('clipboard:writeText', text, selection),
   saveTextFile: (opts) => ipcRenderer.invoke('file:saveText', opts),
+  saveBinaryFile: (opts) => ipcRenderer.invoke('file:saveBinary', opts),
+  copyImageAt: (x, y) => ipcRenderer.invoke('clipboard:copyImageAt', x, y),
+  showContextMenu: (items, at) => ipcRenderer.invoke('contextMenu:show', items, at),
   getUpdateState: () => ipcRenderer.invoke('update:state'),
   checkForUpdate: () => ipcRenderer.invoke('update:check'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
