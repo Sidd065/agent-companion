@@ -86,6 +86,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,6 +97,7 @@ import io.github.sidd065.agentcompanion.core.Item
 import io.github.sidd065.agentcompanion.core.SessionSummary
 import io.github.sidd065.agentcompanion.core.Term
 import io.github.sidd065.agentcompanion.graph
+import io.github.sidd065.agentcompanion.net.ConnState
 import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
@@ -123,6 +125,7 @@ import io.github.sidd065.agentcompanion.ui.sessions.DirectoryPicker
 import io.github.sidd065.agentcompanion.ui.sessions.homeDir
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonArray
@@ -315,17 +318,36 @@ fun ChatScreen(sessionId: String, prefill: String) {
             return
         }
         val effDelivery = delivery ?: settings.delivery.ifBlank { null }
+        val prompt = params {
+            put("id", sessionId)
+            put("text", text)
+            if (attachments.isNotEmpty()) put("attachments", AttachmentUtil.toJson(attachments))
+            if (effDelivery != null) put("delivery", effDelivery)
+        }
+        if (conn.rpc.state.value !is ConnState.Connected) {
+            // No connection right now. The message stays in the box, visibly held, and goes out when the
+            // computer is reachable again. It runs outside this screen, so leaving the chat does not drop it.
+            val key = HeldSends.key(conn.config.id, sessionId)
+            if (HeldSends.held.value.containsKey(key)) return
+            val job = conn.scope.launch(Dispatchers.Main) {
+                val result = runCatching { conn.rpc.call("session.prompt", prompt, connectWaitMs = HeldSends.HOLD_MS) }
+                HeldSends.clear(key)
+                result.onSuccess {
+                    // Take out what was sent; anything typed in the meantime stays.
+                    if (composer.value.text == text) composer.clear()
+                }.onFailure { e ->
+                    if (e !is kotlinx.coroutines.CancellationException) {
+                        snack.showSnackbar("Still no connection to ${conn.config.label}. Your message was not sent; it is still in the box.")
+                    }
+                }
+            }
+            HeldSends.put(key, HeldSends.Held(conn.config.label, System.currentTimeMillis(), job))
+            return
+        }
         composer.clear()
         follow = true
         scope.launch {
-            runCatching {
-                conn.rpc.call("session.prompt", params {
-                    put("id", sessionId)
-                    put("text", text)
-                    if (attachments.isNotEmpty()) put("attachments", AttachmentUtil.toJson(attachments))
-                    if (effDelivery != null) put("delivery", effDelivery)
-                })
-            }.onFailure {
+            runCatching { conn.rpc.call("session.prompt", prompt) }.onFailure {
                 // Don't lose what was typed.
                 if (composer.value.text.isBlank()) composer.setText(text)
                 snack.showSnackbar("Send failed: ${it.message}")
@@ -447,7 +469,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             ?: s?.displayTitle ?: "Session"
                         Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusDot(s?.state ?: "", s?.attention, size = 7)
+                            StatusDot(s?.state ?: "", s?.attentionMark, size = 7)
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 listOfNotNull(
@@ -629,6 +651,21 @@ fun ChatScreen(sessionId: String, prefill: String) {
             val suggestion = s?.suggestion
             if (!suggestion.isNullOrBlank() && !busy && composer.value.text.isBlank()) {
                 SuggestionChip(suggestion) { composer.setText(suggestion); runCatching { focus.requestFocus() } }
+            }
+            val heldSends by HeldSends.held.collectAsState()
+            val heldKey = HeldSends.key(conn.config.id, sessionId)
+            heldSends[heldKey]?.let { h ->
+                Surface(color = LocalExtra.current.warning.copy(alpha = 0.14f), modifier = Modifier.fillMaxWidth().testTag("held-send")) {
+                    Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = LocalExtra.current.warning)
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            "No connection to ${h.hostLabel}. Your message is held and will be sent when it is back.",
+                            style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = { HeldSends.cancel(heldKey) }) { Text("Don't send") }
+                    }
+                }
             }
             Composer(
                 agentName = label,
@@ -815,6 +852,7 @@ private fun stateLabel(s: SessionSummary?): String? = when {
     s.attention == "question" -> "question for you"
     s.attention == "plan" -> "plan to review"
     s.attention == "permission" || s.pendingPermissions > 0 -> "needs permission"
+    s.interrupted && !s.busy -> "interrupted"
     s.state == "running" -> "working"
     s.state == "starting" -> "starting ${s.agentLabel}"
     s.status == "compacting" -> "compacting"

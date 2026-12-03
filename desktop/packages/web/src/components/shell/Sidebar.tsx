@@ -41,6 +41,10 @@ function statusBadge(s: SessionSummary): { label: string; tone: string } | null 
   if (s.state === 'running' || s.state === 'starting') {
     return { label: 'Working', tone: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
   }
+  if (s.interrupted) {
+    // Its work was cut off (a restart of the daemon, say) and nothing has started it again.
+    return { label: 'Interrupted', tone: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
+  }
   if (s.state === 'error') {
     return { label: 'Error', tone: 'bg-red-500/20 text-red-300 border-red-500/40' };
   }
@@ -367,7 +371,10 @@ export const Sidebar: React.FC = () => {
             )}
           </div>
           {badge && (
-            <span className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded border ${badge.tone} flex items-center gap-1`}>
+            <span
+              data-testid="thread-status-badge"
+              className={`shrink-0 text-[10px] font-medium px-1.5 py-0.5 rounded border ${badge.tone} flex items-center gap-1`}
+            >
               {badge.label === 'Working' && <Loader2 className="w-2.5 h-2.5 animate-spin" />}
               {badge.label}
             </span>

@@ -87,6 +87,14 @@ type SessionMeta struct {
 	// LastPrompt is when the user last sent the agent a message from here
 	// (ms). It settles review requests made before it.
 	LastPrompt int64 `json:"lastPrompt,omitempty"`
+	// What ends with the agent's process (see Interruption). Held is what the
+	// running agent holds now, kept in the saved file so that a crash or a
+	// power cut can be reported; Interrupted is what an orderly stop of the
+	// daemon cut off, for the next start to report; AgentNote is what the agent
+	// is told about it, ahead of the user's next message.
+	Held        *Interruption `json:"held,omitempty"`
+	Interrupted *Interruption `json:"interrupted,omitempty"`
+	AgentNote   string        `json:"agentNote,omitempty"`
 	// T3 parity fields: projects, worktrees, inbox lifecycle, per-turn checkpoints, drafts.
 	ProjectID    string                       `json:"projectId,omitempty"`
 	WorktreePath string                       `json:"worktreePath,omitempty"`
@@ -115,6 +123,9 @@ type Summary struct {
 	Live           bool                        `json:"live"`
 	Known          bool                        `json:"known"`
 	Attention      string                      `json:"attention,omitempty"`
+	// Interrupted: work in this thread was cut off (by a restart, say) and its
+	// agent has not been told yet. The user's next message tells it and clears this.
+	Interrupted    bool                        `json:"interrupted,omitempty"`
 	Pending        int                         `json:"pendingPermissions"`
 	Queued         int                         `json:"queued"`
 	Model          string                      `json:"model,omitempty"`
@@ -206,6 +217,7 @@ type Session struct {
 	meta         SessionMeta
 	tr           *Transcript
 	proc         agentProc
+	procSince    int64 // when proc started (ms): what it holds is younger than this
 	startWait    chan struct{}
 	startErr     error
 	closing      bool
@@ -237,6 +249,8 @@ type Session struct {
 	deferredDone        bool // a turn ended with background tasks/subagents active; emit "done" once fully idle
 	pendingTurnProgress bool // waiting for agy state stream IDLE update to classify turn as "done" vs "progress"
 	saveMu     sync.Mutex  // serializes saves of this session
+	// What the last stop of the daemon cut off here, for the announcement after a start.
+	interruptedWhat string
 	// Following a Claude transcript that another process (a terminal) writes:
 	// the replayer, the last entry shown and the file's last seen stamp.
 	follow      *claude.Replayer
@@ -287,6 +301,7 @@ func (s *Session) summaryLocked() Summary {
 		AutoResumePrompt: m.AutoResumePrompt, AutoResumePending: m.AutoResumePending,
 		AutoResumeReason: m.AutoResumeReason, RateLimitedUntil: m.RateLimitedUntil,
 		RateLimitType: m.RateLimitType, LowPriorityOffer: m.LowPriorityOffer,
+		Interrupted: m.AgentNote != "",
 	}
 	if len(m.Checkpoints) > 0 {
 		cp := m.Checkpoints[len(m.Checkpoints)-1]
@@ -1224,6 +1239,7 @@ func (s *Session) start(ctx context.Context, mode string) error {
 		s.meta.ConfigOptions = setup.ConfigOptions
 	}
 	s.proc = p
+	s.procSince = now()
 	s.lastActivity = time.Now()
 	savedID := s.meta.ID
 	s.mu.Unlock()
@@ -1338,6 +1354,7 @@ func (s *Session) watchProc(p agentProc) {
 		s.mu.Unlock()
 		return
 	}
+	lost := s.holdingLocked(now())
 	s.proc = nil
 	wasAutoTurn := s.autoTurn
 	wasInflight := s.inflight
@@ -1361,7 +1378,15 @@ func (s *Session) watchProc(p agentProc) {
 			msg += ": " + exitErr.Error()
 		}
 		s.meta.LastError = msg
-		s.queueOpsLocked(s.tr.AddNotice("error", msg+". Send a message to restart it."))
+		// Background work and schedules went with the process, silently: say so,
+		// to the user here and to the agent with the next message.
+		gone := ""
+		if lost != nil && len(lost.Tasks)+len(lost.Schedules) > 0 {
+			held := Interruption{At: lost.At, Tasks: lost.Tasks, Schedules: lost.Schedules}
+			gone = " With it went " + held.Describe() + ": none of it is running any more, and " + label + " will be told with your next message."
+			s.meta.AgentNote = agentNoteFor(lost, "this session's process ended unexpectedly at "+clock(lost.At))
+		}
+		s.queueOpsLocked(s.tr.AddNotice("error", msg+". Send a message to restart it."+gone))
 		// If a foreground runPrompt is in flight (!wasAutoTurn && wasInflight > 0),
 		// finishPrompt will report the error; otherwise emit the halted alert here.
 		if wasAutoTurn || (wasInflight == 0 && (wasBusy || len(perms) > 0 || exitErr != nil)) {
@@ -1385,17 +1410,31 @@ func (s *Session) Hibernate() {
 		s.mu.Unlock()
 		return
 	}
+	// What ends with the process. When the daemon itself is stopping, nobody
+	// is there to tell: it is written down for the next start, and saved
+	// before the close, which may take longer than the daemon is given.
+	lost := s.holdingLocked(now())
+	stopping := s.m != nil && s.m.stopping.Load()
+	if stopping && lost != nil && !s.removed {
+		s.meta.Interrupted = lost
+	}
 	s.closing = true
 	s.proc = nil
 	s.agy = agyRunState{}
 	s.deferredDone, s.pendingTurnProgress = false, false
 	perms := s.cancelPermsLocked()
 	s.mu.Unlock()
+	if stopping && lost != nil {
+		s.m.saveSession(s)
+	}
 	replyCancelled(perms)
 	if ac := p.ACP(); ac != nil {
 		_ = ac.Notify("session/cancel", map[string]any{"sessionId": s.ID()})
 	}
 	p.Close(20 * time.Second)
+	if !stopping {
+		s.noteLost(lost)
+	}
 	s.emit()
 	s.m.saveSession(s)
 }
@@ -1558,6 +1597,7 @@ func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock) {
 		preRef, preSHA = s.capturePreCheckpoint(ctx)
 	}
 	var res acp.PromptResult
+	agentNote := ""
 	if err == nil {
 		s.mu.Lock()
 		p := s.proc
@@ -1572,10 +1612,25 @@ func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock) {
 			})
 			sendBlocks = append(sendBlocks, blocks...)
 		}
-		if it := s.tr.Get(itemID); it != nil && it.Text != "" {
-			s.maybeHeuristicTitleLocked(it.Text)
+		userText := ""
+		if it := s.tr.Get(itemID); it != nil {
+			userText = it.Text
 		}
+		// What a restart cut off, told to the agent ahead of this message.
+		agentNote = s.takeAgentNoteLocked(userText)
+		if agentNote != "" {
+			sendBlocks = append([]acp.ContentBlock{{Type: "text", Text: agentNote}}, sendBlocks...)
+		}
+		titleBefore := s.meta.Title
+		if userText != "" {
+			s.maybeHeuristicTitleLocked(userText)
+		}
+		named := s.meta.Title != titleBefore
 		s.mu.Unlock()
+		if named {
+			// Show the thread under its name now, not when the agent first says something.
+			s.emit()
+		}
 		if p == nil {
 			err = errors.New(label + " is not running")
 		} else {
@@ -1586,6 +1641,9 @@ func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock) {
 			err = p.ACP().Call(ctx, "session/prompt", params, &res)
 		}
 	}
+	if err != nil {
+		s.returnAgentNote(agentNote) // it did not get there: keep it for the next message
+	}
 	s.finishPromptWithCheckpoint(itemID, &res, err, preRef, preSHA)
 }
 
@@ -1595,9 +1653,15 @@ func (s *Session) finishPrompt(itemID string, res *acp.PromptResult, err error) 
 
 func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResult, err error, preRef, preSHA string) {
 	s.mu.Lock()
+	exited := err != nil && (errors.Is(err, acp.ErrClosed) || errors.Is(err, claude.ErrExited))
+	// The daemon is stopping and closed the agent itself. That this turn was cut
+	// off is written down (meta.Interrupted) and said at the next start.
+	cutByStop := exited && s.m != nil && s.m.stopping.Load()
 	if it := s.tr.Get(itemID); it != nil && (it.State == "sent" || it.State == "delivered") {
 		st := ""
-		if err != nil {
+		// A message the agent had started on does not become "not delivered"
+		// because the daemon then stopped.
+		if err != nil && !(cutByStop && it.State == "delivered") {
 			st = "failed"
 		}
 		if op, ok := s.tr.SetUserState(itemID, st); ok {
@@ -1609,12 +1673,16 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 	if err != nil {
 		s.deferredDone, s.pendingTurnProgress = false, false
 		msg := err.Error()
-		if errors.Is(err, acp.ErrClosed) || errors.Is(err, claude.ErrExited) {
+		if exited {
 			msg = s.agentLabelLocked() + " process exited during the turn"
 		}
-		s.queueOpsLocked(s.tr.AddNotice("error", msg))
-		s.meta.LastError = msg
-		notifyKind, notifyBody = "error", msg
+		if cutByStop {
+			// An error here would only read like a crash of the agent.
+		} else {
+			s.queueOpsLocked(s.tr.AddNotice("error", msg))
+			s.meta.LastError = msg
+			notifyKind, notifyBody = "error", msg
+		}
 	} else if res != nil && res.StopReason == "steered" {
 		// Mid-turn steer was injected into the active turn; primary turn owns Turns++ and checkpoints.
 	} else {

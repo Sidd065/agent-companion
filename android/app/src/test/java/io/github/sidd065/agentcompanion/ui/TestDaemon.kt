@@ -38,7 +38,9 @@ import java.util.concurrent.TimeUnit
  */
 internal class TestDaemon private constructor(
     private val tmp: File,
-    private val process: Process,
+    private var process: Process,
+    private val agentc: File,
+    private val port: Int,
     private val env: Map<String, String>,
     val http: OkHttpClient,
     val config: HostConfig,
@@ -126,8 +128,29 @@ internal class TestDaemon private constructor(
                 devicePub = Base64.getEncoder().encodeToString(deviceKey.publicKey), devicePrivWrapped = "test-wrapped",
                 deviceId = reply["deviceId"]?.jsonPrimitive?.content.orEmpty(),
             )
-            return TestDaemon(tmp, process, env, http, config, deviceKey, work, version)
+            return TestDaemon(tmp, process, agentc, port, env, http, config, deviceKey, work, version)
         }
+    }
+
+    /**
+     * The computer becomes unreachable: the daemon stops. Its state, its terminals and this phone's pairing
+     * stay, as they do when the real service restarts or the network drops.
+     */
+    fun goAway() {
+        process.destroy()
+        if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+    }
+
+    /** The computer is reachable again, at the same address. */
+    fun comeBack() {
+        val sock = File(tmp, "rt/agentc/agentc.sock")
+        sock.delete()
+        process = ProcessBuilder(agentc.absolutePath, "serve", "--listen", "127.0.0.1:$port")
+            .apply { environment().putAll(env) }
+            .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(File(tmp, "daemon.log"))).start()
+        val deadline = System.currentTimeMillis() + 10_000
+        while (!sock.exists() && System.currentTimeMillis() < deadline) Thread.sleep(50)
+        check(sock.exists()) { "daemon did not come back: " + File(tmp, "daemon.log").readText().takeLast(2000) }
     }
 
     fun stop() {
@@ -139,9 +162,17 @@ internal class TestDaemon private constructor(
         tmp.deleteRecursively()
     }
 
-    /** A live connection that the app's screens will use as the selected computer. */
-    fun connect(app: App): HostConnection = runBlocking {
-        val c = HostConnection(config = config, http = http, deviceName = "TestPhone", onNotifySeq = { _, _ -> }, lastNotifSeq = { 0L }, keyPairProvider = { deviceKey })
+    /**
+     * A live connection that the app's screens will use as the selected computer. [lastSeenNotification] is the
+     * highest notification number the phone remembers from this computer (0: it never had one); the connection
+     * keeps it up to date, as the app does in its settings.
+     */
+    fun connect(app: App, lastSeenNotification: java.util.concurrent.atomic.AtomicLong = java.util.concurrent.atomic.AtomicLong(0)): HostConnection = runBlocking {
+        val c = HostConnection(
+            config = config, http = http, deviceName = "TestPhone",
+            onNotifySeq = { _, seq -> lastSeenNotification.accumulateAndGet(seq) { a, b -> maxOf(a, b) } },
+            lastNotifSeq = { lastSeenNotification.get() }, keyPairProvider = { deviceKey },
+        )
         c.start()
         withTimeout(10_000) { c.rpc.state.first { it is ConnState.Connected } }
         c.refreshSessions(force = true)
@@ -180,13 +211,30 @@ internal class TestDaemon private constructor(
 
     /** A thread with the test agent that has finished its first turn. */
     fun startThread(conn: HostConnection, title: String, prompt: String): String = runBlocking {
+        val id = createThread(conn, title, prompt)
+        awaitIdle(conn, id)
+        id
+    }
+
+    /** A thread with the test agent, returned while its first turn is under way (give it a `[slow:N]` prompt). */
+    fun startThreadAtWork(conn: HostConnection, title: String, prompt: String): String = runBlocking {
+        val id = createThread(conn, title, prompt)
+        withTimeout(30_000) {
+            while (true) {
+                conn.refreshSessions(force = true)
+                if (conn.session(id)?.state == "running") break
+                delay(100)
+            }
+        }
+        id
+    }
+
+    private suspend fun createThread(conn: HostConnection, title: String, prompt: String): String {
         val res = conn.rpc.call("session.create", params {
             put("agent", "fakeacp"); put("cwd", work.absolutePath); put("title", title)
             put("prompt", buildJsonObject { put("text", prompt); put("attachments", buildJsonArray { }) })
         }, timeoutMs = 60_000).jsonObject
-        val id = res["session"]!!.jsonObject["id"]!!.jsonPrimitive.content
-        awaitIdle(conn, id)
-        id
+        return res["session"]!!.jsonObject["id"]!!.jsonPrimitive.content
     }
 
     /** Waits until the thread has finished at least one turn and is waiting for the user. */

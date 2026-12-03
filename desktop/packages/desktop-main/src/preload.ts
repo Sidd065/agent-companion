@@ -8,6 +8,22 @@ export interface DetectedEditor {
   command: string;
 }
 
+/** Where an update of the app stands. Mirrors `UpdateState` in the main process. */
+export interface AppUpdateState {
+  status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'installing' | 'installed' | 'manual' | 'error';
+  current: string;
+  kind: 'deb' | 'appimage' | 'unknown';
+  latest?: string;
+  title?: string;
+  notes?: string;
+  pageUrl?: string;
+  progress?: number;
+  message?: string;
+  file?: string;
+  command?: string;
+  checkedAt?: number;
+}
+
 export interface SaveTextFileResult {
   saved: boolean;
   path?: string;
@@ -43,6 +59,15 @@ export interface DesktopBridge {
   writeClipboardText(text: string, selection?: boolean): Promise<void>;
   /** Asks where to save, then writes the text there. */
   saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
+  /** Updating the app itself. */
+  getUpdateState(): Promise<AppUpdateState | null>;
+  checkForUpdate(): Promise<AppUpdateState | null>;
+  /** Downloads, checks and installs the new version. */
+  installUpdate(): Promise<AppUpdateState | null>;
+  restartForUpdate(): Promise<void>;
+  openUpdatePage(): Promise<void>;
+  showUpdateFile(): Promise<void>;
+  onUpdateState(cb: (state: AppUpdateState) => void): () => void;
   detectLocalDaemon(): Promise<LocalDaemonStatus>;
   requestLocalPairLink(customUrl?: string): Promise<{ url: string; host: string; fingerprint: string }>;
   listEditors(): Promise<DetectedEditor[]>;
@@ -60,7 +85,7 @@ export interface DesktopBridge {
 const bridge: DesktopBridge = {
   isDesktop: true,
   platform: process.platform,
-  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.7',
+  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.8',
   hostname: process.env.HOSTNAME || 'linux-desktop',
   loadHosts: () => ipcRenderer.invoke('store:hosts:load'),
   saveHosts: (hosts) => ipcRenderer.invoke('store:hosts:save', hosts),
@@ -85,6 +110,17 @@ const bridge: DesktopBridge = {
   readClipboardText: (selection) => ipcRenderer.invoke('clipboard:readText', selection),
   writeClipboardText: (text, selection) => ipcRenderer.invoke('clipboard:writeText', text, selection),
   saveTextFile: (opts) => ipcRenderer.invoke('file:saveText', opts),
+  getUpdateState: () => ipcRenderer.invoke('update:state'),
+  checkForUpdate: () => ipcRenderer.invoke('update:check'),
+  installUpdate: () => ipcRenderer.invoke('update:install'),
+  restartForUpdate: () => ipcRenderer.invoke('update:restart'),
+  openUpdatePage: () => ipcRenderer.invoke('update:openPage'),
+  showUpdateFile: () => ipcRenderer.invoke('update:showFile'),
+  onUpdateState: (cb) => {
+    const listener = (_: unknown, state: AppUpdateState) => cb(state);
+    ipcRenderer.on('update:changed', listener);
+    return () => ipcRenderer.removeListener('update:changed', listener);
+  },
   detectLocalDaemon: () => ipcRenderer.invoke('local:detect'),
   requestLocalPairLink: (customUrl) => ipcRenderer.invoke('local:pair', customUrl),
   listEditors: () => ipcRenderer.invoke('editors:list'),

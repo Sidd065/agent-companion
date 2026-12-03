@@ -916,10 +916,14 @@ export const Timeline: React.FC<Props> = ({
                   <div
                     key={n.id}
                     id={`msg-${n.id}`}
+                    data-testid="notice"
+                    data-level={n.level || 'info'}
                     className={`flex items-start gap-2 rounded-lg border px-3 py-2 text-xs ${
                       n.level === 'error'
                         ? 'border-[var(--danger)]/40 bg-[var(--danger)]/10 text-[var(--danger)]'
-                        : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
+                        : n.level === 'warn'
+                          ? 'border-[var(--warning)]/40 bg-[var(--warning)]/10 text-[var(--warning)]'
+                          : 'border-[var(--border)] bg-[var(--bg-surface)] text-[var(--text-secondary)]'
                     }`}
                   >
                     <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />

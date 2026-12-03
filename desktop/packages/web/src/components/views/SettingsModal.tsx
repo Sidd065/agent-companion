@@ -35,6 +35,7 @@ import type {
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/appStore.js';
 import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
+import { AboutUpdates } from '../shell/UpdateControl.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
 import { buildAgyProviderUpsertPayload, buildProviderUpsertPayload } from '../../utils/codexModels.js';
 import {
@@ -2351,8 +2352,9 @@ export const SettingsModal: React.FC = () => {
                   WebSockets to standalone <code className="font-mono">agentc</code> daemons across local and remote Linux
                   hosts.
                 </p>
+                <AboutUpdates autoCheck={settings.autoUpdateCheck !== false} onAutoCheck={(v) => updateSettings({ autoUpdateCheck: v })} />
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.7'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.8'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

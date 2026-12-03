@@ -1,4 +1,5 @@
 import type { DraftLike, RightTab, RightTabKind } from '../utils/multiHost.js';
+import { sanitizeNotifSeqs } from './missedNotifications.js';
 
 /**
  * Where the user was when the app closed: the open thread, the panels and
@@ -21,6 +22,8 @@ export interface PersistedUiState {
   termHeight: number;
   /** Host, folder, agent, model and mode last chosen for a new thread. */
   draft: (DraftLike & { projectId?: string }) | null;
+  /** The highest notification number seen from each host, to show what was missed while away. */
+  notifSeq?: Record<string, number>;
 }
 
 export const DEFAULT_RIGHT_WIDTH = 500;
@@ -107,6 +110,7 @@ export function sanitizeUiState(raw: unknown): PersistedUiState | null {
     rightWidth: num(r.rightWidth, DEFAULT_RIGHT_WIDTH, 320, 2400),
     termHeight: num(r.termHeight, DEFAULT_TERM_HEIGHT, 140, 1600),
     draft: sanitizeDraft(r.draft),
+    notifSeq: sanitizeNotifSeqs(r.notifSeq),
   };
 }
 

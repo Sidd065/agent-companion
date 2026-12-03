@@ -287,12 +287,25 @@ func ReadSessionInfo(path string) (SessionInfo, bool) {
 			}
 		}
 	}
-	info.Title = firstNonEmpty(custom, ai, oneLine(last), oneLine(summary), info.FirstPrompt)
+	info.Title = firstNonEmpty(custom, ai, oneLine(withoutAgentcNote(last)), oneLine(summary), info.FirstPrompt)
 	if info.Title == "" {
 		return info, false
 	}
 	info.Archived = archivedState(path, tl)
 	return info, true
+}
+
+// withoutAgentcNote drops a leading note from agentc (what it told the agent
+// about a restart, sent ahead of the user's message) from a recorded prompt.
+func withoutAgentcNote(s string) string {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, "<agentc-note>") {
+		return s
+	}
+	if i := strings.Index(t, "</agentc-note>"); i >= 0 {
+		return strings.TrimSpace(t[i+len("</agentc-note>"):])
+	}
+	return ""
 }
 
 func oneLine(s string) string {
@@ -334,6 +347,7 @@ func promptText(s string) (text string, skip bool) {
 		return strings.TrimSpace(name + " " + args), false
 	case strings.HasPrefix(t, "<local-command-stdout>"), strings.HasPrefix(t, "<local-command-stderr>"),
 		strings.HasPrefix(t, "Caveat: "), strings.HasPrefix(t, "<system-reminder>"), strings.HasPrefix(t, "<task-notification>"),
+		strings.HasPrefix(t, "<agentc-note>"), // what agentc told the agent about a restart (core.agentNoteTag)
 		strings.HasPrefix(t, "[Request interrupted"), strings.HasPrefix(t, "<bash-stdout>"), strings.HasPrefix(t, "<bash-stderr>"):
 		return "", true
 	case strings.HasPrefix(t, "<bash-input>"):

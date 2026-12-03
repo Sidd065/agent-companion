@@ -121,6 +121,7 @@ type SessionSummaryWire struct {
 	Live               bool                `json:"live"`
 	Known              bool                `json:"known"`
 	Attention          string              `json:"attention,omitempty"`
+	Interrupted        bool                `json:"interrupted,omitempty"`
 	PendingPermissions int                 `json:"pendingPermissions"`
 	Queued             int                 `json:"queued"`
 	Model              string              `json:"model,omitempty"`

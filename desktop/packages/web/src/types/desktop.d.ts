@@ -19,6 +19,25 @@ export interface DetectedEditor {
   command: string;
 }
 
+/** Where an update of the app stands. */
+export interface AppUpdateState {
+  status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'downloading' | 'installing' | 'installed' | 'manual' | 'error';
+  current: string;
+  /** How this copy was installed; `unknown` can only be pointed to the download page. */
+  kind: 'deb' | 'appimage' | 'unknown';
+  latest?: string;
+  title?: string;
+  notes?: string;
+  pageUrl?: string;
+  /** 0..1 while downloading. */
+  progress?: number;
+  message?: string;
+  /** When the app could not install the file itself: where it is and what to run. */
+  file?: string;
+  command?: string;
+  checkedAt?: number;
+}
+
 export interface SaveTextFileResult {
   saved: boolean;
   path?: string;
@@ -54,6 +73,15 @@ export interface DesktopBridge {
   writeClipboardText(text: string, selection?: boolean): Promise<void>;
   /** Asks where to save, then writes the text there. */
   saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
+  /** Updating the app itself. */
+  getUpdateState(): Promise<AppUpdateState | null>;
+  checkForUpdate(): Promise<AppUpdateState | null>;
+  /** Downloads, checks and installs the new version. */
+  installUpdate(): Promise<AppUpdateState | null>;
+  restartForUpdate(): Promise<void>;
+  openUpdatePage(): Promise<void>;
+  showUpdateFile(): Promise<void>;
+  onUpdateState(cb: (state: AppUpdateState) => void): () => void;
   detectLocalDaemon(): Promise<LocalDaemonStatus>;
   requestLocalPairLink(customUrl?: string): Promise<{ url: string; host: string; fingerprint: string }>;
   listEditors(): Promise<DetectedEditor[]>;

@@ -493,7 +493,8 @@ func replayOneThreadItem(raw json.RawMessage, cwd string, emit func(map[string]a
 		for _, c := range um.Content {
 			switch c.Type {
 			case "text":
-				if c.Text != "" {
+				// Not what the user wrote: what agentc told the agent about a restart.
+				if c.Text != "" && !strings.HasPrefix(strings.TrimSpace(c.Text), "<agentc-note>") {
 					emit(map[string]any{
 						"sessionUpdate": "user_message_chunk",
 						"content":       map[string]any{"type": "text", "text": c.Text},

@@ -281,9 +281,9 @@ fun SessionsScreen() {
             val key = "${c.config.id}:${s.id}"
             val remoteHit = if (qTrim.length >= 2) remoteHits[key]?.second else null
             val f = when (filter) {
-                "working" -> s.busy && !s.needsInput
-                "input" -> s.needsInput
-                "idle" -> !s.busy && !s.needsInput && !s.archived && !s.settled
+                "working" -> s.busy && !s.needsYou
+                "input" -> s.needsYou
+                "idle" -> !s.busy && !s.needsYou && !s.archived && !s.settled
                 "settled" -> s.settled && !s.archived
                 "archived" -> s.archived
                 else -> (!s.archived && !s.settled) || remoteHit != null
@@ -322,8 +322,8 @@ fun SessionsScreen() {
     }
     val agentsPresent = sessions.map { it.agent }.distinct().sorted()
     val counts = mapOf(
-        "working" to sessions.count { it.busy && !it.needsInput },
-        "input" to sessions.count { it.needsInput },
+        "working" to sessions.count { it.busy && !it.needsYou },
+        "input" to sessions.count { it.needsYou },
     )
 
     Scaffold(
@@ -485,7 +485,7 @@ private fun SessionList(
         }.toList().sortedByDescending { (_, v) -> v.maxOf { it.second.updatedAt } }
         "status" -> rest.groupBy { (_, s) ->
             when {
-                s.needsInput -> "Needs input"
+                s.needsYou -> "Needs input"
                 s.busy -> "Working"
                 s.live -> "Idle"
                 else -> "Not running"
@@ -564,7 +564,7 @@ private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = th
 fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null, matchSnippet: String? = null, matchKind: String? = null) {
     val ex = LocalExtra.current
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attention) }
+        Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attentionMark) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,7 +573,7 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
                     Spacer(Modifier.width(4.dp))
                 }
                 Text(
-                    s.displayTitle, style = MaterialTheme.typography.bodyLarge, fontWeight = if (s.needsInput) FontWeight.SemiBold else FontWeight.Normal,
+                    s.displayTitle, style = MaterialTheme.typography.bodyLarge, fontWeight = if (s.needsYou) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -583,6 +583,8 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
                 s.attention == "question" -> "Has a question"
                 s.attention == "plan" -> "Plan ready for review"
                 s.attention == "permission" || s.pendingPermissions > 0 -> "Needs permission"
+                // Its work was cut off (a restart, say) and nothing has started it again.
+                s.interrupted && !s.busy -> "Interrupted"
                 s.state == "running" -> "Working…"
                 s.state == "starting" -> "Starting…"
                 s.state == "error" -> "Error"
@@ -598,7 +600,7 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
             ).joinToString(" · ")
             Text(
                 sub, style = MaterialTheme.typography.bodySmall,
-                color = if (status != null && s.needsInput) ex.warning else if (status != null) ex.running else ex.muted,
+                color = if (status != null && s.needsYou) ex.warning else if (status != null) ex.running else ex.muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             noteText?.takeIf { it.isNotBlank() }?.let { nt ->

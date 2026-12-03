@@ -15,6 +15,7 @@ import {
   TerminalSquare,
 } from 'lucide-react';
 import { useApp } from '../../state/appStore.js';
+import { UpdatePill } from './UpdateControl.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
 
@@ -213,6 +214,7 @@ export const TitleBar: React.FC = () => {
       </div>
 
       <div className="app-no-drag flex items-center gap-1 shrink-0">
+        <UpdatePill />
         <button
           type="button"
           data-testid="command-palette-btn"

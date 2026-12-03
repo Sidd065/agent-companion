@@ -15,9 +15,33 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProtocolV2ModelsTest {
+
+    /** A thread whose work was cut off (by a restart, say) waits for the user until the agent has been told. */
+    @Test
+    fun anInterruptedThreadWaitsForTheUser_untilItIsWorkingAgain() {
+        val cut = AppJson.decodeFromString(SessionSummary.serializer(), """{"id":"s1","agent":"claude","title":"Deploy watch","cwd":"/w","state":"sleeping","interrupted":true}""")
+        assertTrue(cut.interrupted)
+        assertTrue(cut.needsYou)
+        assertEquals("interrupted", cut.attentionMark)
+        assertFalse("it is not a question from the agent", cut.needsInput)
+
+        // The user's next message starts it again: the mark goes while it works.
+        val working = cut.copy(state = "running")
+        assertFalse(working.needsYou)
+        assertNull(working.attentionMark)
+
+        // A request from the agent keeps its own mark.
+        assertEquals("question", cut.copy(attention = "question").attentionMark)
+
+        // Daemons before 0.6.8 never send the field.
+        val old = AppJson.decodeFromString(SessionSummary.serializer(), """{"id":"s1","agent":"claude","title":"t","cwd":"/w","state":"idle"}""")
+        assertFalse(old.interrupted || old.needsYou)
+        assertNull(old.attentionMark)
+    }
 
     @Test
     fun decodesSessionSummaryWithV2FieldsAndCheckpoint() {

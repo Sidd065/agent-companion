@@ -121,6 +121,10 @@ type Manager struct {
 	stopCh          chan struct{}
 	stopOnce        sync.Once
 	stopped         atomic.Bool
+	// stopping: the daemon is closing every agent; what that cuts off is kept
+	// for the next start (interrupted: the threads it has to tell about).
+	stopping    atomic.Bool
+	interrupted []string
 	// Parity subsystems (Projects, Git/Worktrees, Providers, Usage, Scheduler).
 	Projects          *projects.Store
 	Git               *gitops.Service
@@ -143,6 +147,11 @@ func NewManager(cfg Config, hub *Hub) *Manager {
 	m := &Manager{cfg: cfg, hub: hub, sessions: map[string]*Session{}, stopCh: make(chan struct{}), liveWatches: map[string]*liveWatch{}, Git: gitops.New(), notifyEvents: push.NormalizeEvents(cfg.NotifyEvents)}
 	m.agyAutoAllowReads.Store(cfg.AgyAutoAllowReads)
 	m.claudeAutoResume.Store(cfg.ClaudeAutoResume)
+	// Apps ask for "notifications after number N" when they reconnect. Starting
+	// from the clock keeps the numbers rising across restarts; counting from 1
+	// again made an app that knew a higher number miss everything raised after
+	// a restart.
+	m.notSeq = time.Now().UnixMilli()
 	_ = os.MkdirAll(filepath.Join(cfg.StateDir, "sessions"), 0o700)
 	_ = os.MkdirAll(filepath.Join(cfg.StateDir, "attachments"), 0o700)
 	cfgDir := cfg.ConfigDir
@@ -253,8 +262,14 @@ func (m *Manager) loadSessions() {
 		s.lastActivity = time.UnixMilli(ss.Meta.UpdatedAt)
 		m.sessions[ss.Meta.ID] = s
 		s.restoreAutoResumeTimer()
-		if compacted {
-			// Write the smaller file once instead of reading the old one at every start.
+		// What the last stop cut off here goes into the thread now, and to the
+		// user's devices once they can be reached (AnnounceInterruptions).
+		told := s.reportStop()
+		if told {
+			m.interrupted = append(m.interrupted, ss.Meta.ID)
+		}
+		if compacted || told {
+			// Write the file once instead of doing this again at every start.
 			go m.saveSession(s)
 		}
 	}
@@ -278,6 +293,8 @@ func (m *Manager) saveSession(s *Session) {
 		return
 	}
 	s.tr.Dirty = false
+	// Kept in the file, so that the next start can say what a crash cut off.
+	s.meta.Held = s.holdingLocked(now())
 	b, err := json.Marshal(savedSession{Meta: s.meta, Seq: s.tr.Seq, Items: s.tr.Items})
 	id := s.meta.ID
 	s.mu.Unlock()
@@ -325,6 +342,9 @@ func (m *Manager) Shutdown() {
 		return
 	}
 	m.stopOnce.Do(func() {
+		// From here on, what closing an agent cuts off is written down for the
+		// next start instead of being told to a user who is not there.
+		m.stopping.Store(true)
 		if m.Scheduler != nil {
 			m.Scheduler.Stop()
 		}
@@ -1473,6 +1493,9 @@ func (m *Manager) idleFor(s *Session) time.Duration {
 	}
 	if s.agyBusyLocked() {
 		return 0 // agy's background tasks or subagents are still working
+	}
+	if s.isClaude() && len(pendingSchedules(s.tr.Items, s.procSince, now())) > 0 {
+		return 0 // it scheduled itself a prompt, which exists only in this process
 	}
 	n := len(s.tr.Items)
 	for i := n - 1; i >= 0 && i >= n-80; i-- {

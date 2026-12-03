@@ -415,3 +415,138 @@ describe('HostSupervisor multi-host & credential lifecycle', () => {
     supB.dispose();
   });
 });
+
+describe('HostSupervisor while the connection is down', () => {
+  function setup(port: number) {
+    const hostKeys = generateKeyPair();
+    const devKeys = generateKeyPair();
+    const devPubB64 = bytesToBase64(devKeys.publicKey);
+    const origin = `http://127.0.0.1:${port}`;
+    const daemon: MockDaemonConfig = {
+      hostName: 'workstation',
+      hostKeyPair: hostKeys,
+      allowedDevicePub: new Set([devPubB64]),
+      onRpc: (method, params) => ({ method, params }),
+    };
+    const daemons = new Map<string, MockDaemonConfig>();
+    const states: Array<{ state: HostConnectionState; attempt: number; retryAt: number; downSince: number }> = [];
+    const creds: PairedHostCredentials = {
+      id: keyId(hostKeys.publicKey),
+      name: 'workstation',
+      url: origin,
+      hostKey: bytesToBase64(hostKeys.publicKey),
+      devicePriv: bytesToBase64(devKeys.privateKey),
+      devicePub: devPubB64,
+      fingerprint: fingerprint(hostKeys.publicKey),
+      pairedAt: Date.now(),
+    };
+    const sup = new HostSupervisor(
+      creds,
+      {
+        onStateChange: (_id, state, _err, detail) => {
+          states.push({ state, attempt: detail?.attempt ?? -1, retryAt: detail?.retryAt ?? -1, downSince: detail?.downSince ?? -1 });
+        },
+        onDaemonInfo: () => {},
+        onEvent: () => {},
+      },
+      { deviceName: 'Test Desktop', WebSocketImpl: createMockWebSocketClass(daemons), minBackoffMs: 20, maxBackoffMs: 60 },
+    );
+    return {
+      sup,
+      states,
+      /** The computer comes back (or goes away). */
+      online: (up: boolean) => (up ? daemons.set(origin, daemon) : daemons.delete(origin)),
+    };
+  }
+
+  it('a call made while disconnected fails at once, as before, unless it asks to wait', async () => {
+    const { sup } = setup(19101);
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'reconnecting');
+    await expect(sup.call('session.prompt', { text: 'hello' })).rejects.toThrow('not connected');
+    sup.dispose();
+  });
+
+  it('a call that asks to wait goes through once the connection is back', async () => {
+    const { sup, online } = setup(19102);
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'reconnecting');
+
+    let settled = false;
+    const pending = sup
+      .call<{ method: string; params: unknown }>('session.prompt', { text: 'held until back' }, 2_000, { waitForConnectionMs: 3_000 })
+      .finally(() => {
+        settled = true;
+      });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(settled).toBe(false);
+
+    online(true);
+    await expect(pending).resolves.toEqual({ method: 'session.prompt', params: { text: 'held until back' } });
+    expect(sup.connectionState).toBe('connected');
+    sup.dispose();
+  });
+
+  it('the wait ends after its time, and when it is cancelled', async () => {
+    const { sup } = setup(19103);
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'reconnecting');
+
+    const started = Date.now();
+    await expect(sup.call('session.prompt', {}, 2_000, { waitForConnectionMs: 120 })).rejects.toThrow('not connected');
+    expect(Date.now() - started).toBeGreaterThanOrEqual(100);
+
+    const ctl = new AbortController();
+    const cancelled = sup.call('session.prompt', {}, 2_000, { waitForConnectionMs: 5_000, signal: ctl.signal });
+    setTimeout(() => ctl.abort(), 30);
+    await expect(cancelled).rejects.toThrow('cancelled');
+    sup.dispose();
+  });
+
+  it('removing the host ends a wait instead of leaving it hanging', async () => {
+    const { sup } = setup(19104);
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'reconnecting');
+    const waiting = sup.whenConnected(5_000);
+    sup.dispose();
+    await expect(waiting).rejects.toThrow('was removed');
+  });
+
+  it('says when the next attempt is, how many were made, and since when it is down', async () => {
+    const { sup, states, online } = setup(19105);
+    const before = Date.now();
+    sup.start();
+    await waitForCondition(() => states.filter((s) => s.state === 'reconnecting' && s.retryAt > 0).length >= 2);
+
+    const waitingStates = states.filter((s) => s.state === 'reconnecting' && s.retryAt > 0);
+    expect(waitingStates[0]!.attempt).toBe(1);
+    expect(waitingStates[1]!.attempt).toBe(2);
+    expect(waitingStates[0]!.retryAt).toBeGreaterThanOrEqual(before);
+    expect(waitingStates[1]!.retryAt).toBeGreaterThan(waitingStates[0]!.retryAt);
+    // "Down since" stays put across attempts: it is when the trouble began.
+    expect(waitingStates[0]!.downSince).toBeGreaterThanOrEqual(before);
+    expect(waitingStates[1]!.downSince).toBe(waitingStates[0]!.downSince);
+    expect(sup.detail.attempt).toBeGreaterThanOrEqual(2);
+
+    online(true);
+    await waitForCondition(() => sup.connectionState === 'connected');
+    expect(states[states.length - 1]).toEqual({ state: 'connected', attempt: 0, retryAt: 0, downSince: 0 });
+    expect(sup.detail).toEqual({ attempt: 0, retryAt: 0, downSince: 0 });
+    sup.dispose();
+  });
+
+  it('after a drop, a waiting call is delivered on the new connection', async () => {
+    const { sup, online } = setup(19106);
+    online(true);
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'connected');
+
+    online(false);
+    sup.reconnectNow(); // the old socket is gone; the next attempts are refused
+    await waitForCondition(() => sup.connectionState === 'reconnecting');
+    const pending = sup.call<{ method: string }>('session.cancel', { id: 's1' }, 2_000, { waitForConnectionMs: 3_000 });
+    online(true);
+    await expect(pending).resolves.toMatchObject({ method: 'session.cancel' });
+    sup.dispose();
+  });
+});

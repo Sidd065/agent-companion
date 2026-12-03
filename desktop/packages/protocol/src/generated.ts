@@ -229,6 +229,7 @@ export interface SessionSummary {
   live: boolean;
   known: boolean;
   attention?: string;
+  interrupted?: boolean;
   pendingPermissions: number;
   queued: number;
   model?: string;
@@ -282,6 +283,7 @@ export interface SessionDetail {
   live: boolean;
   known: boolean;
   attention?: string;
+  interrupted?: boolean;
   pendingPermissions: number;
   queued: number;
   model?: string;

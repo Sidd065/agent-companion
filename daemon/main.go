@@ -451,7 +451,10 @@ func usage() {
 	fmt.Fprint(os.Stderr, `agentc — Agent Companion daemon (remote control for coding agents)
 
 usage:
-  agentc install [--port N]          install the binary, the agyr link and the systemd user service
+  agentc install [--port N] [--force]
+                                     install the binary, the agyr link and the systemd user service;
+                                     an upgrade restarts the daemon, and asks first when that would
+                                     interrupt threads at work (--force: restart anyway)
   agentc pair                        show a QR code that pairs a phone (one-time, expires in 10 min)
   agentc status                      show the daemon, tunnel and paired devices
   agentc devices [revoke ID|revoke-all]  list paired devices, or unpair one / all
@@ -793,6 +796,9 @@ func serve(args []string) int {
 	if err != nil {
 		log.Printf("local socket: %v", err)
 	}
+	// Threads the last stop cut into: tell the user's devices (apps that are
+	// reconnecting pick it up as a missed notification).
+	mgr.AnnounceInterruptions()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	if tun != nil {
@@ -1048,7 +1054,101 @@ func status(pairHint bool) int {
 		m, _ := d.(map[string]any)
 		fmt.Printf("    %-18v %-24v last seen %s\n", m["id"], m["name"], ago(toF(m["lastSeen"])))
 	}
+	if risky, known := threadsAtRisk(); known && len(risky) > 0 {
+		fmt.Printf("  a restart now would interrupt %s:\n", pluralThreads(len(risky)))
+		printAtRisk(os.Stdout, risky)
+	}
 	return 0
+}
+
+// atRiskThread is a thread that a restart of the daemon would cut into
+// (core.ThreadAtRisk, as the daemon reports it).
+type atRiskThread struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Agent     string   `json:"agent"`
+	Turn      bool     `json:"turn"`
+	Tasks     []string `json:"tasks"`
+	Schedules []string `json:"schedules"`
+}
+
+// threadsAtRisk asks the running daemon what a restart would cut off. known is
+// false when there is no telling: no daemon runs, or it is too old to say.
+func threadsAtRisk() (threads []atRiskThread, known bool) {
+	res, err := localClient(getPaths()).Get("http://agentc/local/atrisk")
+	if err != nil {
+		return nil, false
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil, false
+	}
+	var out struct {
+		Threads []atRiskThread `json:"threads"`
+	}
+	if json.NewDecoder(res.Body).Decode(&out) != nil {
+		return nil, false
+	}
+	return out.Threads, true
+}
+
+func pluralThreads(n int) string {
+	if n == 1 {
+		return "1 thread"
+	}
+	return fmt.Sprintf("%d threads", n)
+}
+
+func printAtRisk(w io.Writer, threads []atRiskThread) {
+	for _, t := range threads {
+		fmt.Fprintf(w, "    %s (%s)\n", t.Title, t.Agent)
+		if t.Turn {
+			fmt.Fprintln(w, "      - a turn is in progress")
+		}
+		for _, x := range t.Tasks {
+			fmt.Fprintln(w, "      - background task:", x)
+		}
+		for _, x := range t.Schedules {
+			fmt.Fprintln(w, "      - scheduled prompt:", x)
+		}
+	}
+}
+
+// isTerminal reports whether f is a terminal, where someone can answer.
+func isTerminal(f *os.File) bool {
+	_, _, err := pty.Getsize(f)
+	return err == nil
+}
+
+// confirmRestart is asked before `agentc install` restarts a daemon that has
+// threads at work. Agents run inside the daemon: a restart ends the turn they
+// are in, the commands they left running in the background and the prompts
+// they scheduled for themselves, and nothing starts those again.
+func confirmRestart(threads []atRiskThread, force bool, in *os.File, out io.Writer) bool {
+	if len(threads) == 0 {
+		return true
+	}
+	fmt.Fprintf(out, "Restarting agentc now would interrupt %s:\n", pluralThreads(len(threads)))
+	printAtRisk(out, threads)
+	fmt.Fprintln(out, "  None of this is started again after the restart. Each thread gets a note saying what it lost,")
+	fmt.Fprintln(out, "  and its agent is told with the next message you send it.")
+	if force {
+		fmt.Fprintln(out, "Restarting anyway (--force).")
+		return true
+	}
+	if !isTerminal(in) {
+		// Nobody to ask (a script, or a command sent over ssh).
+		fmt.Fprintln(out, "Nothing was changed. Run this again when they are done, or with --force to restart anyway.")
+		return false
+	}
+	fmt.Fprint(out, "Restart anyway? [y/N] ")
+	var answer string
+	_, _ = fmt.Fscanln(in, &answer)
+	if a := strings.ToLower(strings.TrimSpace(answer)); a == "y" || a == "yes" {
+		return true
+	}
+	fmt.Fprintln(out, "Nothing was changed.")
+	return false
 }
 
 func ago(ms float64) string {
@@ -1553,7 +1653,15 @@ func install(args []string) int {
 	fs := flag.NewFlagSet("install", flag.ExitOnError)
 	port := fs.Int("port", 0, "local port (default 9473)")
 	noService := fs.Bool("no-service", false, "don't install/start the systemd user service")
+	force := fs.Bool("force", false, "restart the daemon even while threads are at work")
 	_ = fs.Parse(args)
+	// Installing restarts the daemon, which ends whatever its agents are in the
+	// middle of. Say what that is before anything is changed.
+	if !*noService {
+		if risky, known := threadsAtRisk(); known && !confirmRestart(risky, *force, os.Stdin, os.Stdout) {
+			return 3
+		}
+	}
 	migrateFromAgyc(p)
 	bin := filepath.Join(p.home, ".local", "bin")
 	_ = os.MkdirAll(bin, 0o755)

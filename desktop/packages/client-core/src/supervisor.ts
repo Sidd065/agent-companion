@@ -2,8 +2,28 @@ import type { DaemonInfo, HostConnectionState, PairedHostCredentials } from '@ag
 import { base64ToBytes } from './pairing.js';
 import { RpcClient, RpcError } from './rpc.js';
 
+/** What a screen needs to tell the user about a connection that is down. */
+export interface HostConnectionDetail {
+  /** Attempts made since the connection was last healthy; 0 while connected. */
+  attempt: number;
+  /** When the next attempt starts (epoch ms), or 0 when one is running now or none is planned. */
+  retryAt: number;
+  /** When the connection went down (epoch ms), or 0 while connected. */
+  downSince: number;
+}
+
+export interface CallOptions {
+  /**
+   * How long to wait for the connection to come back before giving up, when it is down at the moment of the
+   * call. Without it a call made while disconnected fails at once.
+   */
+  waitForConnectionMs?: number;
+  /** Gives up the wait (not a call already sent). */
+  signal?: AbortSignal;
+}
+
 export interface HostSupervisorEvents {
-  onStateChange(hostId: string, state: HostConnectionState, error?: string): void;
+  onStateChange(hostId: string, state: HostConnectionState, error?: string, detail?: HostConnectionDetail): void;
   onDaemonInfo(hostId: string, info: DaemonInfo): void;
   onEvent(hostId: string, event: string, data: unknown): void;
   onCredentialsUpdated?(creds: PairedHostCredentials): void;
@@ -39,6 +59,10 @@ export class HostSupervisor {
   private disposed = false;
   private probing = false;
   private useFallbackUrl = false;
+  private retryAt = 0;
+  private downSince = 0;
+  private emittedRetryAt = 0;
+  private waiters = new Set<{ settle(err?: Error): void }>();
   public info: DaemonInfo | null = null;
 
   constructor(
@@ -53,6 +77,39 @@ export class HostSupervisor {
 
   get error(): string {
     return this.lastError;
+  }
+
+  get detail(): HostConnectionDetail {
+    return { attempt: this.state === 'connected' ? 0 : this.attempt, retryAt: this.retryAt, downSince: this.downSince };
+  }
+
+  /**
+   * Resolves when the host is connected, at once if it already is. Rejects after `timeoutMs`, when `signal`
+   * aborts, or when waiting is pointless (the device was unpaired, the host was removed).
+   */
+  whenConnected(timeoutMs: number, signal?: AbortSignal): Promise<void> {
+    if (this.state === 'connected' && this.client?.isOpen) return Promise.resolve();
+    if (this.disposed) return Promise.reject(new RpcError(`Host ${this.creds.name} was removed`));
+    if (this.state === 'unpaired') return Promise.reject(new RpcError(`This device is no longer paired with ${this.creds.name}`));
+    if (signal?.aborted) return Promise.reject(new RpcError('cancelled'));
+    return new Promise<void>((resolve, reject) => {
+      const waiter = {
+        settle: (err?: Error) => {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', onAbort);
+          this.waiters.delete(waiter);
+          if (err) reject(err);
+          else resolve();
+        },
+      };
+      const onAbort = () => waiter.settle(new RpcError('cancelled'));
+      const timer = setTimeout(
+        () => waiter.settle(new RpcError(`Host ${this.creds.name} is not connected`)),
+        Math.max(0, timeoutMs),
+      );
+      signal?.addEventListener('abort', onAbort);
+      this.waiters.add(waiter);
+    });
   }
 
   get activeUrl(): string {
@@ -105,7 +162,12 @@ export class HostSupervisor {
     }
   }
 
-  async call<T = unknown>(method: string, params?: unknown, timeoutMs = 45_000): Promise<T> {
+  async call<T = unknown>(method: string, params?: unknown, timeoutMs = 45_000, opts?: CallOptions): Promise<T> {
+    if (!this.client?.isOpen) {
+      const waitMs = opts?.waitForConnectionMs ?? 0;
+      if (waitMs <= 0) throw new RpcError(`Host ${this.creds.name} is not connected`);
+      await this.whenConnected(waitMs, opts?.signal);
+    }
     if (!this.client?.isOpen) {
       throw new RpcError(`Host ${this.creds.name} is not connected`);
     }
@@ -138,14 +200,28 @@ export class HostSupervisor {
       this.client = null;
       c.close('host removed');
     }
+    this.retryAt = 0;
     this.setState('disconnected');
+    for (const w of [...this.waiters]) w.settle(new RpcError(`Host ${this.creds.name} was removed`));
   }
 
   private setState(next: HostConnectionState, err = ''): void {
-    if (this.state === next && this.lastError === err) return;
+    if (next === 'connected') {
+      this.downSince = 0;
+      this.retryAt = 0;
+    } else if (!this.downSince && next !== 'disconnected') {
+      this.downSince = Date.now();
+    }
+    if (this.state === next && this.lastError === err && this.emittedRetryAt === this.retryAt) return;
     this.state = next;
     this.lastError = err;
-    this.events.onStateChange(this.creds.id, next, err || undefined);
+    this.emittedRetryAt = this.retryAt;
+    this.events.onStateChange(this.creds.id, next, err || undefined, this.detail);
+    if (next === 'connected') {
+      for (const w of [...this.waiters]) w.settle();
+    } else if (next === 'unpaired') {
+      for (const w of [...this.waiters]) w.settle(new RpcError(`This device is no longer paired with ${this.creds.name}`));
+    }
   }
 
   private clearRetry(): void {
@@ -157,6 +233,7 @@ export class HostSupervisor {
 
   private attemptConnect(): void {
     if (this.disposed) return;
+    this.retryAt = 0;
     this.setState(this.attempt === 0 ? 'connecting' : 'reconnecting', this.lastError);
 
     const url = this.activeUrl;
@@ -168,7 +245,7 @@ export class HostSupervisor {
         devicePriv: base64ToBytes(this.creds.devicePriv),
         deviceName: this.opts.deviceName,
         platform: this.opts.platform ?? 'linux-desktop',
-        appVersion: this.opts.appVersion ?? '0.6.7',
+        appVersion: this.opts.appVersion ?? '0.6.8',
         WebSocketImpl: this.opts.WebSocketImpl,
         onEvent: (ev, data) => {
           if (this.client !== client) return;
@@ -215,7 +292,7 @@ export class HostSupervisor {
         }
         const info = await client.call<DaemonInfo>(
           'hello',
-          { device: this.opts.deviceName, app: this.opts.appVersion ?? '0.6.7' },
+          { device: this.opts.deviceName, app: this.opts.appVersion ?? '0.6.8' },
           20_000,
         );
         if (this.client !== client || this.disposed) return;
@@ -252,6 +329,7 @@ export class HostSupervisor {
     // Full-ish jitter (±25%) so clients of a restarted daemon don't stampede.
     const jitter = base * (0.75 + Math.random() * 0.5);
     const delay = Math.round(Math.min(maxMs, jitter));
+    this.retryAt = Date.now() + delay;
     this.setState('reconnecting', reason);
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;

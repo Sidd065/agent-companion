@@ -503,6 +503,11 @@ func (s *Server) LocalHandler() http.Handler {
 		info["deviceList"] = s.Devices.List()
 		writeJSON(w, 200, info)
 	})
+	// What a stop of the daemon would cut off right now: `agentc install` asks
+	// before it restarts the service, and `agentc status` shows it.
+	mux.HandleFunc("GET /local/atrisk", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"threads": s.Mgr.AtRisk(r.Context())})
+	})
 	mux.HandleFunc("POST /local/pair", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			TTLSeconds int    `json:"ttlSeconds"`

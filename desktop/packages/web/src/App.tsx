@@ -9,6 +9,7 @@ import { CommandPalette } from './components/shell/CommandPalette.js';
 import { ConfirmDialog } from './components/shell/ConfirmDialog.js';
 import { OnboardingModal } from './components/shell/OnboardingModal.js';
 import { Sidebar } from './components/shell/Sidebar.js';
+import { ConnectionBanner } from './components/shell/ConnectionBanner.js';
 import { TitleBar } from './components/shell/TitleBar.js';
 import { SchedulesView } from './components/views/SchedulesView.js';
 import { SettingsModal } from './components/views/SettingsModal.js';
@@ -312,6 +313,7 @@ const Shell: React.FC = () => {
         {/* Center Workspace Column (Stage + Collapsible Bottom Terminal Drawer) */}
         {!(showRightPanel && rightPanelMaximized) && (
           <div className="flex-1 flex flex-col min-w-0 min-h-0">
+            <ConnectionBanner />
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
               {viewMode === 'usage' ? (
                 <UsageView />

@@ -77,7 +77,7 @@ func (s *Session) onAgyState(msg json.RawMessage) {
 	}
 	running := r.Update.Status == "CASCADE_RUN_STATUS_RUNNING"
 	s.mu.Lock()
-	wasKnown, wasRunning := s.agy.known, s.agy.running
+	wasKnown, wasRunning, wasBusy := s.agy.known, s.agy.running, s.agyBusyLocked()
 	s.agy.known, s.agy.running = true, running
 	switch {
 	case running:
@@ -86,6 +86,11 @@ func (s *Session) onAgyState(msg json.RawMessage) {
 		s.agy.fullyIdle = *r.Update.FullyIdle
 	case wasRunning:
 		s.agy.fullyIdle = false // the turn ended with background work left
+	}
+	if s.agyBusyLocked() != wasBusy {
+		// Background work began or ended: keep what the saved file says the
+		// thread holds (meta.Held) current.
+		s.scheduleSaveLocked()
 	}
 	// agy started working without a prompt from us: show it as a turn.
 	begin := running && (!wasKnown || !wasRunning) && s.inflight == 0 && !s.autoTurn && s.proc != nil

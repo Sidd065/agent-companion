@@ -154,3 +154,49 @@ func TestDescribeAndResults(t *testing.T) {
 		t.Fatalf("sanitize = %s", SanitizePath("/home/me/.claude/x_y"))
 	}
 }
+
+// After a restart agentc tells the agent what was cut off, in a block ahead of
+// the user's next message. Rebuilding the conversation from Claude's own
+// records must show what the user wrote, not that block.
+func TestNoteFromAgentcIsNotShownAsTheUsersMessage(t *testing.T) {
+	dir := t.TempDir()
+	sid := "11111111-2222-4333-8444-555555555555"
+	note := "<agentc-note>\nA note from agentc, the app this session runs in. The user did not write it.\n- scheduled prompt: */10 * * * *: Check the deploy\n</agentc-note>"
+	p := writeTranscript(t, dir, []map[string]any{
+		{"parentUuid": nil, "isSidechain": false, "type": "user", "uuid": "u1", "cwd": "/work/demo", "sessionId": sid, "entrypoint": "sdk-cli",
+			"timestamp": "2026-12-03T06:00:00Z", "message": msg("user", []map[string]any{{"type": "text", "text": note}, {"type": "text", "text": "carry on"}})},
+		{"parentUuid": "u1", "isSidechain": false, "type": "assistant", "uuid": "a1", "message": msg("assistant", []map[string]any{{"type": "text", "text": "On it."}})},
+	})
+	chain, _, err := ReadChain(p, 1000, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var users []string
+	ReplayUpdates(chain, "/work/demo", func(u map[string]any) {
+		if u["sessionUpdate"] == "user_message_chunk" {
+			users = append(users, u["content"].(map[string]any)["text"].(string))
+		}
+	}, func(level, text string) {})
+	if strings.Join(users, "|") != "carry on" {
+		t.Fatalf("user messages = %q", users)
+	}
+	if info, ok := ReadSessionInfo(p); !ok || info.FirstPrompt != "carry on" || info.Title != "carry on" {
+		t.Fatalf("first prompt = %q, title = %q", info.FirstPrompt, info.Title)
+	}
+
+	// Claude Code also writes down the last prompt, which names a conversation that has no title yet.
+	p = writeTranscript(t, dir, []map[string]any{
+		{"parentUuid": nil, "isSidechain": false, "type": "user", "uuid": "u1", "cwd": "/work/demo", "sessionId": sid,
+			"message": msg("user", []map[string]any{{"type": "text", "text": note}, {"type": "text", "text": "carry on"}})},
+		{"type": "last-prompt", "lastPrompt": note + "\ncarry on with the deploy", "sessionId": sid},
+	})
+	if info, ok := ReadSessionInfo(p); !ok || info.Title != "carry on with the deploy" {
+		t.Fatalf("title from the last prompt = %q", info.Title)
+	}
+	if got := withoutAgentcNote("plain prompt"); got != "plain prompt" {
+		t.Fatalf("a prompt without a note was changed: %q", got)
+	}
+	if got := withoutAgentcNote("<agentc-note>\ncut short"); got != "" {
+		t.Fatalf("an unfinished note: %q", got)
+	}
+}

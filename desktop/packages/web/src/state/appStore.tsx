@@ -5,6 +5,7 @@ import {
   emptyTranscript,
   HostSupervisor,
   pairWithLink,
+  type CallOptions,
   type TranscriptState,
 } from '@agentc/client-core';
 import type {
@@ -41,6 +42,7 @@ import {
 export type { RightTab, RightTabKind };
 import { allowsDesktopNotification, type SessionNoteRecord } from '../utils/sessionHelpers.js';
 import { draftKeyFor, draftStore, threadDraftKey, type DraftChip } from './draftStore.js';
+import { pickMissed } from './missedNotifications.js';
 import { applyTheme } from './themes.js';
 import {
   DEFAULT_RIGHT_WIDTH,
@@ -80,6 +82,8 @@ export interface ClientSettings {
   customModelsByScope: Record<string, CustomModel[]>;
   favoriteEditor: string;
   keybindings: Record<string, string>;
+  /** Look for a newer version of the app now and then. */
+  autoUpdateCheck: boolean;
 }
 
 export const DEFAULT_SETTINGS: ClientSettings = {
@@ -112,12 +116,17 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   customModelsByScope: {},
   favoriteEditor: 'code',
   keybindings: {},
+  autoUpdateCheck: true,
 };
 
 export interface HostRuntime {
   creds: PairedHostCredentials;
   state: HostConnectionState;
   error?: string;
+  /** While not connected: attempts made, when the next one starts (epoch ms, 0 = now or none), since when it is down. */
+  attempt?: number;
+  retryAt?: number;
+  downSince?: number;
   info?: DaemonInfo;
   agents: AgentProfile[];
   projects: Project[];
@@ -279,7 +288,13 @@ interface AppContextValue {
   triggerUndo: () => void;
 
   // RPC & Host Actions
-  callHost: <T = unknown>(hostId: string, method: string, params?: unknown, timeoutMs?: number) => Promise<T>;
+  /**
+   * Calls the host. A call made while the connection is down fails at once, unless `opts.waitForConnectionMs`
+   * says how long it may wait for the connection to come back.
+   */
+  callHost: <T = unknown>(hostId: string, method: string, params?: unknown, timeoutMs?: number, opts?: CallOptions) => Promise<T>;
+  /** Resolves when the host is connected; rejects after `timeoutMs` or when `signal` aborts. */
+  waitForHost: (hostId: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>;
   pairHostByLink: (rawLink: string, isLocal?: boolean) => Promise<PairedHostCredentials>;
   pairLocalHost: () => Promise<PairedHostCredentials>;
   refreshLocalDaemon: () => Promise<LocalDaemonStatus | null>;
@@ -407,6 +422,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [sessionNotes, setSessionNotes] = useState<Record<string, SessionNoteRecord>>({});
   const recentThreadsRef = useRef<Array<{ hostId: string; sessionId: string }>>([]);
   const lastNotifiedRef = useRef<{ hostId: string; sessionId: string } | null>(null);
+  // The highest notification number seen from each host (saved with the layout), so that what was raised
+  // while this app was disconnected or closed can be asked for on connecting.
+  const notifSeqRef = useRef<Record<string, number>>({});
+  const notifSeqSaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [terminalCycleSignal, setTerminalCycleSignal] = useState<{ delta: number; seq: number }>({
     delta: 0,
     seq: 0,
@@ -526,13 +545,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const callHost = useCallback(
-    async <T = unknown,>(hostId: string, method: string, params?: unknown, timeoutMs?: number): Promise<T> => {
+    async <T = unknown,>(hostId: string, method: string, params?: unknown, timeoutMs?: number, opts?: CallOptions): Promise<T> => {
       const sup = supervisorsRef.current.get(hostId);
       if (!sup) throw new Error(`Unknown host ${hostId}`);
-      return sup.call<T>(method, params, timeoutMs);
+      return sup.call<T>(method, params, timeoutMs, opts);
     },
     [],
   );
+
+  const waitForHost = useCallback(async (hostId: string, timeoutMs: number, signal?: AbortSignal): Promise<void> => {
+    const sup = supervisorsRef.current.get(hostId);
+    if (!sup) throw new Error(`Unknown host ${hostId}`);
+    return sup.whenConnected(timeoutMs, signal);
+  }, []);
 
   const loadProviderModels = useCallback(
     async (hostId: string, provider: string, refresh = false): Promise<ProviderModelsResult | null> => {
@@ -722,6 +747,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     void persistHosts(list);
   }, []);
 
+  /** Shows a notification from a host, unless the user is looking at that thread or has that kind switched off. */
+  const presentNotification = useCallback((hostId: string, n: Notification) => {
+    if (n.sessionId) {
+      lastNotifiedRef.current = { hostId, sessionId: n.sessionId };
+    }
+    const isCurrent = activeHostRef.current === hostId && activeSessionRef.current === n.sessionId && document.hasFocus();
+    if (allowsDesktopNotification(n.kind, settingsRef.current) && !isCurrent) {
+      if (window.agentcDesktop) {
+        void window.agentcDesktop.showNotification({
+          title: n.title || 'Agent Companion',
+          body: n.body || '',
+          hostId,
+          sessionId: n.sessionId,
+        });
+      }
+    }
+  }, []);
+
+  /** Remembers the highest notification number seen from a host, and saves it with the layout shortly after. */
+  const noteNotifSeq = useCallback((hostId: string, seq: number | undefined) => {
+    if (typeof seq !== 'number' || !Number.isFinite(seq) || seq <= (notifSeqRef.current[hostId] ?? 0)) return;
+    notifSeqRef.current = { ...notifSeqRef.current, [hostId]: seq };
+    if (notifSeqSaveRef.current) clearTimeout(notifSeqSaveRef.current);
+    notifSeqSaveRef.current = setTimeout(() => {
+      notifSeqSaveRef.current = null;
+      if (uiRestoredRef.current) saveUiState({ ...uiSnapshotRef.current, notifSeq: notifSeqRef.current });
+    }, 1500);
+  }, []);
+
+  /**
+   * Asks a host that has just connected for the notifications raised while this app was away, and shows the
+   * ones that are still news: a thread that finished, one that needs an answer, one a restart interrupted.
+   */
+  const catchUpNotifications = useCallback(
+    (hostId: string, sup: HostSupervisor) => {
+      const lastAtCall = notifSeqRef.current[hostId];
+      void sup
+        .call<Notification[]>('notifications.since', { seq: lastAtCall ?? 0 })
+        .then((list) => {
+          // Anything that arrived live in the meantime has been shown already.
+          const last = lastAtCall === undefined ? undefined : Math.max(lastAtCall, notifSeqRef.current[hostId] ?? 0);
+          const pick = pickMissed(Array.isArray(list) ? list : [], last, Date.now());
+          noteNotifSeq(hostId, pick.maxSeq);
+          for (const n of pick.show) presentNotification(hostId, n);
+        })
+        .catch(() => {});
+    },
+    [noteNotifSeq, presentNotification],
+  );
+
   const handleServerEvent = useCallback(
     (hostId: string, event: string, data: unknown) => {
       switch (event) {
@@ -860,20 +935,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         case 'notify': {
           const n = data as Notification;
-          if (n.sessionId) {
-            lastNotifiedRef.current = { hostId, sessionId: n.sessionId };
-          }
-          const isCurrent = activeHostRef.current === hostId && activeSessionRef.current === n.sessionId && document.hasFocus();
-          if (allowsDesktopNotification(n.kind, settingsRef.current) && !isCurrent) {
-            if (window.agentcDesktop) {
-              void window.agentcDesktop.showNotification({
-                title: n.title || 'Agent Companion',
-                body: n.body || '',
-                hostId,
-                sessionId: n.sessionId,
-              });
-            }
-          }
+          noteNotifSeq(hostId, n.seq);
+          presentNotification(hostId, n);
           break;
         }
         case 'claude.setupToken': {
@@ -901,7 +964,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     },
-    [pushToast],
+    [pushToast, noteNotifSeq, presentNotification],
   );
 
   const mountSupervisor = useCallback(
@@ -924,11 +987,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const sup = new HostSupervisor(
         creds,
         {
-          onStateChange: (hostId, state, error) => {
+          onStateChange: (hostId, state, error, detail) => {
             setHosts((prev) => {
               const cur = prev[hostId];
               if (!cur) return prev;
-              return { ...prev, [hostId]: { ...cur, state, error } };
+              return {
+                ...prev,
+                [hostId]: { ...cur, state, error, attempt: detail?.attempt, retryAt: detail?.retryAt, downSince: detail?.downSince },
+              };
             });
           },
           onDaemonInfo: (hostId, info) => {
@@ -975,6 +1041,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (activeHostRef.current === hostId && activeSessionRef.current) {
               void subscribeSession(hostId, activeSessionRef.current);
             }
+            // What was raised while this app was not connected to the host.
+            catchUpNotifications(hostId, sup);
           },
           onCredentialsUpdated: (updated) => {
             setHosts((prev) => (prev[updated.id] ? { ...prev, [updated.id]: { ...prev[updated.id], creds: updated } } : prev));
@@ -989,13 +1057,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-          appVersion: window.agentcDesktop?.version ?? '0.6.7',
+          appVersion: window.agentcDesktop?.version ?? '0.6.8',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
       sup.start();
     },
-    [handleServerEvent, loadProviderModels, saveAllCreds, subscribeSession],
+    [handleServerEvent, loadProviderModels, saveAllCreds, subscribeSession, catchUpNotifications],
   );
 
   const selectSession = useCallback(
@@ -1058,7 +1126,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     for (const h of Object.values(hostsRef.current)) {
       const attn = h.sessions.find(
-        (s) => !s.archived && (s.pendingPermissions > 0 || Boolean(s.attention)),
+        (s) => !s.archived && (s.pendingPermissions > 0 || Boolean(s.attention) || Boolean(s.interrupted)),
       );
       if (attn) {
         selectSession(h.creds.id, attn.id);
@@ -1142,7 +1210,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: window.agentcDesktop ? 'linux-desktop' : 'web',
-        appVersion: window.agentcDesktop?.version ?? '0.6.7',
+        appVersion: window.agentcDesktop?.version ?? '0.6.8',
         isLocal,
       });
       mountSupervisor(credentials);
@@ -1354,6 +1422,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...restSaved,
         customModelsByScope: Object.keys(cleanScoped).length > 0 ? cleanScoped : prev.customModelsByScope,
       }));
+      // Before any host connects: where each one's notifications had got to.
+      notifSeqRef.current = savedUi?.notifSeq ?? {};
       for (const h of savedHosts) {
         mountSupervisor(h);
       }
@@ -1496,13 +1566,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     if (!uiRestored) return;
-    const t = setTimeout(() => saveUiState(uiSnapshot), 400);
+    const t = setTimeout(() => saveUiState({ ...uiSnapshot, notifSeq: notifSeqRef.current }), 400);
     return () => clearTimeout(t);
   }, [uiRestored, uiSnapshot]);
 
   useEffect(() => {
     const flush = () => {
-      if (uiRestoredRef.current) saveUiState(uiSnapshotRef.current, true);
+      if (uiRestoredRef.current) saveUiState({ ...uiSnapshotRef.current, notifSeq: notifSeqRef.current }, true);
       draftStore.flushSync();
     };
     window.addEventListener('beforeunload', flush);
@@ -1696,6 +1766,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dismissToast,
     triggerUndo,
     callHost,
+    waitForHost,
     pairHostByLink,
     pairLocalHost,
     refreshLocalDaemon,

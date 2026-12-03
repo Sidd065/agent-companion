@@ -25,7 +25,11 @@ export interface HermeticDaemon {
   port: number;
   proc: ChildProcess | null;
   start(): Promise<void>;
-  stop(): Promise<void>;
+  /**
+   * Stops the daemon. With `keepTerminals` the tmux server is left running, as it is when the real service
+   * restarts: programs in terminals carry on and can be attached to again.
+   */
+  stop(opts?: { keepTerminals?: boolean }): Promise<void>;
   createPairLink(): Promise<string>;
   cleanup(): Promise<void>;
 }
@@ -545,7 +549,7 @@ export async function createHermeticDaemon(
     }
   };
 
-  const stop = async () => {
+  const stop = async (opts?: { keepTerminals?: boolean }) => {
     if (!proc) return;
     const p = proc;
     proc = null;
@@ -575,7 +579,7 @@ export async function createHermeticDaemon(
     });
     // Also clean up any hermetic tmux server on this isolated socket
     const tmuxSock = path.join(rtDir, 'agentc', 'tmux.sock');
-    if (fs.existsSync(tmuxSock)) {
+    if (!opts?.keepTerminals && fs.existsSync(tmuxSock)) {
       try {
         execFileSync('tmux', ['-S', tmuxSock, 'kill-server'], { stdio: 'ignore' });
       } catch {
@@ -594,6 +598,14 @@ export async function createHermeticDaemon(
 
   const cleanup = async () => {
     await stop();
+    const tmuxSock = path.join(rtDir, 'agentc', 'tmux.sock');
+    if (fs.existsSync(tmuxSock)) {
+      try {
+        execFileSync('tmux', ['-S', tmuxSock, 'kill-server'], { stdio: 'ignore' });
+      } catch {
+        // already gone
+      }
+    }
     fs.rmSync(rootDir, { recursive: true, force: true });
   };
 

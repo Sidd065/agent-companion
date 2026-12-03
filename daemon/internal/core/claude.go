@@ -154,7 +154,14 @@ func (s *Session) onExtension(method string, params json.RawMessage) {
 			return
 		}
 		s.mu.Lock()
+		before := s.runningTasksLocked()
 		s.tasks = n.Tasks
+		if s.runningTasksLocked() != before {
+			// What the thread holds is kept in its saved file (meta.Held): a
+			// background task starting or ending changes it without a word in
+			// the conversation.
+			s.scheduleSaveLocked()
+		}
 		id := s.meta.ID
 		s.mu.Unlock()
 		s.m.hub.ToSubscribers(id, "session.live", map[string]any{"id": id, "live": s.m.claudeLive(s)})

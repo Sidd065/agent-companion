@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.7_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.7-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.8_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.8-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install)
 
@@ -57,6 +57,19 @@ and terminals of all your computers together.
   or `/export`.
 - **Approvals are deliberate**: a request shows the whole command. Allow it with its button or
   `Ctrl+Shift+Enter`; a bare `Enter` never approves anything.
+- **A dropped connection is visible and costs nothing**: when the laptop wakes up, the network changes or
+  a daemon restarts, the app says that the connection is lost, when it tries again and when it is back. A
+  message sent meanwhile is held and goes out by itself (or is given up with one click); a terminal
+  attaches again with its program still running. The phone holds messages the same way.
+- **The laptop app updates itself**: it looks for a newer release, and one click downloads it, checks it
+  against the release's published checksums, installs it and offers to restart. Settings → About has the
+  switch and a "Check now" button.
+- **A restart never loses work silently**: agents run inside the daemon, so restarting it ends the turn
+  they are in, the commands they left running in the background and the prompts they scheduled for
+  themselves. `agentc install` says what a restart would interrupt and asks first; `agentc status` shows it
+  at any time. After a restart each affected thread says what it lost and is marked **Interrupted** in the
+  thread list, your devices get a notification naming the thread, and the agent is told with your next
+  message so it can set things up again. A thread that holds a schedule is no longer closed for being idle.
 - **Power Workbench**: inline `!command` shell execution right in the composer, `/btw` Side Chat tab, `@file`
   fuzzy mentions, `$skill` triggers, collapsible bottom `xterm.js` Terminal Drawer (`Ctrl+J`) over encrypted
   Noise streams (copy with `Ctrl+Shift+C` or just by selecting with the mouse, paste with `Ctrl+Shift+V`,
@@ -182,7 +195,10 @@ two options:
 ### Upgrading
 
 Download the new `agentc-linux-*` binary and run `install` again. It upgrades in place and keeps the tunnel
-URL and paired phones. Install the new APK over the old one.
+URL and paired phones. The upgrade restarts the daemon: when that would interrupt threads at work, `install`
+lists them and asks first (`--force` restarts anyway; run from a script it changes nothing and exits with
+code 3). The laptop app updates itself from Settings → About or the pill in its title bar. Install the new
+APK over the old one.
 
 ## Security
 
@@ -237,9 +253,12 @@ pair over LAN with `agentc pair --url http://192.168.1.5:9473` (plain `http://` 
 ## Commands
 
 ```
-agentc install [--port N]      install the binary, claudr/agyr and the systemd user service
+agentc install [--port N] [--force]
+                               install the binary, claudr/agyr and the systemd user service; asks before
+                               a restart that would interrupt threads at work (--force: restart anyway)
 agentc pair [--url URL]        QR code for pairing a phone (one-time, 10 minutes)
-agentc status                  daemon, tunnel URL, sessions, push and paired devices
+agentc status                  daemon, tunnel URL, sessions, push, paired devices, and what a restart
+                               would interrupt right now
 agentc devices [revoke ID]     list or unpair devices
 agentc tunnel stop             stop the tunnel (a new one, with a new URL, starts within ~15 s)
 agentc term ls|attach|kill     shared terminals

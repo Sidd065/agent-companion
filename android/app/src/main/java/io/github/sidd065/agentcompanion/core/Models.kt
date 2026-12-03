@@ -60,6 +60,8 @@ data class SessionSummary(
     val live: Boolean = false,
     val known: Boolean = false,
     val attention: String? = null,
+    /** Work in this thread was cut off (by a restart, say); the agent is told with the next message (agentc 0.6.8+). */
+    val interrupted: Boolean = false,
     val pendingPermissions: Int = 0,
     val queued: Int = 0,
     val model: String? = null,
@@ -107,6 +109,10 @@ data class SessionSummary(
 ) {
     val busy: Boolean get() = state == "running" || state == "starting" || state == "waiting"
     val needsInput: Boolean get() = !attention.isNullOrEmpty() || state == "waiting"
+    /** The thread waits for the user: the agent asked something, or its work was cut off. */
+    val needsYou: Boolean get() = needsInput || (interrupted && !busy)
+    /** What marks the thread as waiting for the user, for its status dot: the agent's request, or "interrupted". */
+    val attentionMark: String? get() = attention?.takeIf { it.isNotEmpty() } ?: if (interrupted && !busy) "interrupted" else null
     val displayTitle: String get() = plainInlineTitle(title).ifBlank { "Untitled conversation" }
     val isClaude: Boolean get() = agent == "claude"
     val isCodex: Boolean get() = agent == "codex"

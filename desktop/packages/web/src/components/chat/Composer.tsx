@@ -11,6 +11,7 @@ import {
   Image as ImageIcon,
   Layers,
   ListChecks,
+  Loader2,
   Paperclip,
   Play,
   Plus,
@@ -39,6 +40,7 @@ import type {
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
 import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
+import { heldSends, HOLD_SEND_MS, useHeldSend } from '../../state/heldSends.js';
 import {
   agentSupportsCustomModels,
   coerceSupportedMode,
@@ -53,6 +55,9 @@ import {
 import { extractToolInlineDiffs } from '../../utils/diffParser.js';
 import { parseAutoResumeSlashArgs } from './ClaudeLimitBanner.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
+
+/** A brief drop should not turn an answer to the agent, or Stop, into an error: wait this long for the connection. */
+const RIDE_OUT_DROP = { waitForConnectionMs: 15_000 } as const;
 
 /** A file or image attached to a message that has not been sent yet. */
 export type PendingAttachment = DraftAttachment;
@@ -195,6 +200,7 @@ export const Composer: React.FC<ComposerProps> = ({
     composerPrefill,
     setComposerPrefill,
     callHost,
+    waitForHost,
     pushToast,
     openRightTab,
     setTerminalDrawerOpen,
@@ -214,6 +220,8 @@ export const Composer: React.FC<ComposerProps> = ({
   // slow send clears is always the thread the message was sent from.
   const draftKey = draftKeyFor(mode, hostId, session?.id);
   const draft = useThreadDraft(draftKey);
+  // A message of this thread that was sent while the connection was down and is waiting for it.
+  const held = useHeldSend(draftKey);
   const text = draft.text;
   const attachments = draft.attachments;
   const composerChips = draft.chips;
@@ -593,14 +601,20 @@ export const Composer: React.FC<ComposerProps> = ({
       if (!session || !hostId) return;
       setPermBusy(perm.reqId);
       try {
-        await callHost(hostId, 'session.permission', {
-          id: session.id,
-          reqId: perm.reqId,
-          optionId,
-          ...(answers ? { answers } : {}),
-          ...(message ? { message } : {}),
-          ...(extra?.autoAllowReads ? { autoAllowReads: true } : {}),
-        });
+        await callHost(
+          hostId,
+          'session.permission',
+          {
+            id: session.id,
+            reqId: perm.reqId,
+            optionId,
+            ...(answers ? { answers } : {}),
+            ...(message ? { message } : {}),
+            ...(extra?.autoAllowReads ? { autoAllowReads: true } : {}),
+          },
+          undefined,
+          RIDE_OUT_DROP,
+        );
         if (message) {
           setText('');
         }
@@ -629,7 +643,7 @@ export const Composer: React.FC<ComposerProps> = ({
     async (itemId: string, action: 'remove' | 'send', pullText?: string) => {
       if (!session || !hostId) return;
       try {
-        await callHost(hostId, 'session.queue', { id: session.id, itemId, action });
+        await callHost(hostId, 'session.queue', { id: session.id, itemId, action }, undefined, RIDE_OUT_DROP);
         if (pullText) {
           setText(pullText);
           setTimeout(() => textareaRef.current?.focus(), 0);
@@ -646,7 +660,7 @@ export const Composer: React.FC<ComposerProps> = ({
     if (!session || !hostId) return;
     setStopCooldownUntil(Date.now() + 500);
     try {
-      await callHost(hostId, 'session.cancel', { id: session.id });
+      await callHost(hostId, 'session.cancel', { id: session.id }, undefined, RIDE_OUT_DROP);
     } catch (e) {
       pushToast({ text: `Cancel failed: ${(e as Error).message}`, level: 'error' });
     }
@@ -818,6 +832,31 @@ export const Composer: React.FC<ComposerProps> = ({
       chipIds: composerChips.map((c) => c.id),
     };
 
+    // The connection to this host is down. Refusing the message would make the user watch for the reconnect
+    // and press Send again; instead it is held, visibly, and goes out when the host is back.
+    if (host && host.state !== 'connected') {
+      if (host.state === 'unpaired') {
+        pushToast({ text: `This laptop is no longer paired with ${host.creds.name}. Pair it again to send.`, level: 'error' });
+        return;
+      }
+      if (heldSends.get(draftKey)) return; // already waiting with this thread's message
+      const hold = new AbortController();
+      heldSends.set(draftKey, { hostName: host.creds.name, since: Date.now(), cancel: () => hold.abort() });
+      try {
+        await waitForHost(hostId, HOLD_SEND_MS, hold.signal);
+      } catch (e) {
+        if ((e as Error).message !== 'cancelled') {
+          pushToast({
+            text: `Still no connection to ${host.creds.name}. Your message was not sent; it is still in the box.`,
+            level: 'error',
+          });
+        }
+        return;
+      } finally {
+        heldSends.clear(draftKey);
+      }
+    }
+
     setSending(true);
     try {
       if (mode === 'draft') {
@@ -854,7 +893,9 @@ export const Composer: React.FC<ComposerProps> = ({
     mode,
     session,
     hostId,
+    host,
     callHost,
+    waitForHost,
     openRightTab,
     setTerminalDrawerOpen,
     upsertHostTerminal,
@@ -1686,6 +1727,27 @@ export const Composer: React.FC<ComposerProps> = ({
           </div>
         )}
 
+        {held && (
+          <div
+            data-testid="held-send"
+            role="status"
+            className="mb-1.5 flex items-center gap-2 rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+          >
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--warning)]" />
+            <span className="min-w-0 flex-1">
+              No connection to {held.hostName} right now. Your message is held and will be sent as soon as it is back.
+            </span>
+            <button
+              type="button"
+              data-testid="held-send-cancel"
+              onClick={held.cancel}
+              className="shrink-0 cursor-pointer rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] hover:bg-[var(--bg-hover)]"
+            >
+              Don't send
+            </button>
+          </div>
+        )}
+
         {/* Textarea */}
         <textarea
           ref={textareaRef}
@@ -2103,7 +2165,7 @@ export const Composer: React.FC<ComposerProps> = ({
             <button
               type="button"
               data-testid="composer-send-btn"
-              disabled={sending || (!text.trim() && attachments.length === 0 && composerChips.length === 0)}
+              disabled={sending || Boolean(held) || (!text.trim() && attachments.length === 0 && composerChips.length === 0)}
               onClick={() => void handleSend()}
               title={settings.sendShortcut === 'enter' ? 'Send (Enter)' : 'Send (Ctrl+Enter)'}
               className="flex items-center gap-1 rounded-lg bg-[var(--accent)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-fg)] hover:opacity-90 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"

@@ -87,6 +87,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
   const xtermRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const streamRef = useRef<TerminalStream | null>(null);
+  const reattachNowRef = useRef<(() => void) | null>(null);
   const lastCopyRef = useRef<{ text: string; at: number } | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [copiedFlash, setCopiedFlash] = useState(false);
@@ -334,39 +335,82 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
         })
         .catch(() => {});
     } else {
-      const cols = Math.max(20, term.cols || 100);
-      const rows = Math.max(6, term.rows || 24);
-      const stream = new TerminalStream(targetHost.creds, activeTerm.id, cols, rows, {
-        onOpen: () => {
-          setStatusMsg('');
-          try {
-            fit.fit();
-            stream.resize(term.cols, term.rows);
-          } catch {
-            // ignore
-          }
-        },
-        onData: (data) => {
-          term.write(decoder.decode(data, { stream: true }));
-        },
-        onExit: (msg) => {
-          setStatusMsg(msg ? `Disconnected: ${msg}` : 'Session exited');
-        },
-        onError: (msg) => {
-          setStatusMsg(`Error: ${msg}`);
-        },
-      });
-      streamRef.current = stream;
-      stream.connect();
+      // The program runs in tmux on the host and outlives this connection. When the connection drops (a
+      // network change, the laptop waking up, the daemon restarting) the view attaches again by itself,
+      // instead of staying dead until the terminal is picked again.
+      let disposed = false;
+      let ended = false; // the program exited, or the terminal is gone: nothing to attach to
+      let live = false;
+      let everOpened = false;
+      let attempt = 0;
+      let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const attach = () => {
+        retryTimer = null;
+        if (disposed || ended) return;
+        // tmux repaints the screen on attach; start clean so the repaint does not pile up below old output.
+        if (everOpened) term.reset();
+        const cols = Math.max(20, term.cols || 100);
+        const rows = Math.max(6, term.rows || 24);
+        const stream = new TerminalStream(targetHost.creds, activeTerm.id, cols, rows, {
+          onOpen: () => {
+            if (streamRef.current !== stream) return;
+            live = true;
+            everOpened = true;
+            attempt = 0;
+            setStatusMsg('');
+            try {
+              fit.fit();
+              stream.resize(term.cols, term.rows);
+            } catch {
+              // ignore
+            }
+          },
+          onData: (data) => {
+            if (streamRef.current !== stream) return;
+            term.write(decoder.decode(data, { stream: true }));
+          },
+          onExit: (msg) => {
+            if (streamRef.current !== stream) return;
+            live = false;
+            if (!msg) {
+              ended = true;
+              setStatusMsg('Session exited');
+              return;
+            }
+            attempt++;
+            const delay = Math.min(15_000, 500 * Math.pow(2, Math.min(attempt - 1, 5)));
+            setStatusMsg(`Connection lost (${msg}). Reconnecting…`);
+            if (retryTimer) clearTimeout(retryTimer);
+            retryTimer = setTimeout(attach, delay);
+          },
+          onError: (msg) => {
+            if (streamRef.current !== stream) return;
+            live = false;
+            ended = true;
+            setStatusMsg(`Error: ${msg}`);
+          },
+        });
+        streamRef.current = stream;
+        stream.connect();
+      };
+      attach();
+      // The host is back: attach now rather than after the remaining wait.
+      reattachNowRef.current = () => {
+        if (disposed || ended || live) return;
+        if (retryTimer) clearTimeout(retryTimer);
+        attempt = 0;
+        attach();
+      };
 
       const dataDisp = term.onData((data) => {
-        stream.write(data);
+        streamRef.current?.write(data);
       });
 
       const ro = new ResizeObserver(() => {
         try {
           fit.fit();
-          stream.resize(term.cols, term.rows);
+          streamRef.current?.resize(term.cols, term.rows);
         } catch {
           // ignore
         }
@@ -374,10 +418,13 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
       ro.observe(el);
 
       return () => {
+        disposed = true;
+        reattachNowRef.current = null;
+        if (retryTimer) clearTimeout(retryTimer);
         ro.disconnect();
         dataDisp.dispose();
         disposeClipboard();
-        stream.close();
+        streamRef.current?.close();
         streamRef.current = null;
         term.dispose();
         xtermRef.current = null;
@@ -402,6 +449,12 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
       fitRef.current = null;
     };
   }, [targetHost?.creds.id, activeTerm?.id, activeTerm?.dead]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // When the connection to the host comes back, a terminal that lost its stream attaches again at once.
+  const targetHostState = targetHost?.state;
+  useEffect(() => {
+    if (targetHostState === 'connected') reattachNowRef.current?.();
+  }, [targetHostState]);
 
   const citeSelection = () => {
     // A selection made with the mouse belongs to tmux and arrives as "copied text",
@@ -523,7 +576,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
               Copied
             </span>
           )}
-          {statusMsg && <span className="text-[10.5px] text-[var(--warning)]">{statusMsg}</span>}
+          {statusMsg && <span data-testid="terminal-status" className="text-[10.5px] text-[var(--warning)]">{statusMsg}</span>}
           <button
             type="button"
             onClick={citeSelection}

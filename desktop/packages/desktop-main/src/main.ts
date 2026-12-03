@@ -27,6 +27,7 @@ import {
 } from './shell.js';
 import { sanitizeFileName } from './shell-policy.js';
 import { openDesktopStores, type DesktopStores, type WindowBounds } from './storage.js';
+import { Updater } from './updater.js';
 
 // Pre-ready Linux desktop identity (before app.whenReady!).
 app.setName('Agent Companion');
@@ -47,6 +48,7 @@ if (!gotLock) {
 let mainWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let stores: DesktopStores;
+let updater: Updater | null = null;
 let rendererReady = false;
 let quitting = false;
 const pendingDeepLinks: string[] = [];
@@ -358,6 +360,12 @@ function registerIpc(): void {
     }
   });
   ipcMain.handle('notify:show', (_ev, opts: { title: string; body: string; hostId?: string; sessionId?: string }) => {
+    if (process.env.AGENTC_DESKTOP_TEST) {
+      // Tests read what would have been shown instead of raising notifications on the machine they run on.
+      const g = globalThis as unknown as { __agentcNotifications?: Array<typeof opts> };
+      (g.__agentcNotifications ??= []).push(opts);
+      return;
+    }
     if (!Notification.isSupported()) return;
     try {
       const n = new Notification({ title: opts.title, body: opts.body });
@@ -392,6 +400,14 @@ function registerIpc(): void {
       // ignore
     }
   });
+  // Updating the app itself.
+  ipcMain.handle('update:state', () => updater?.snapshot ?? null);
+  ipcMain.handle('update:check', () => updater?.check() ?? null);
+  ipcMain.handle('update:install', () => updater?.update() ?? null);
+  ipcMain.handle('update:restart', () => updater?.restart());
+  ipcMain.handle('update:openPage', () => updater?.openPage());
+  ipcMain.handle('update:showFile', () => updater?.showFile());
+
   ipcMain.handle('app:ready', () => {
     rendererReady = true;
     while (pendingDeepLinks.length > 0) {
@@ -407,6 +423,11 @@ app.whenReady().then(() => {
   process.env.HOSTNAME = os.hostname();
   const configDir = process.env.AGENTC_DESKTOP_CONFIG_DIR || path.join(app.getPath('userData'), 'agentc-desktop');
   stores = openDesktopStores(configDir);
+  updater = new Updater(path.join(configDir, 'updates'), (state) => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('update:changed', state);
+  });
+  // On by default; "Check for updates automatically" in Settings switches it off.
+  updater.schedule(() => (stores.settings.read() as { autoUpdateCheck?: boolean }).autoUpdateCheck !== false);
   registerIpc();
   installApplicationMenu({
     onQuit: () => {
