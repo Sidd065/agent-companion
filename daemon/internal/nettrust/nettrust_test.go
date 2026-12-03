@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,6 +22,12 @@ import (
 
 // A certificate authority of our own and a server certificate it signed for 127.0.0.1.
 func testAuthority(t *testing.T) (caPEM []byte, server tls.Certificate) {
+	t.Helper()
+	return testAuthorityFor(t, "")
+}
+
+// The same, with the server certificate for a name instead ("" for the address 127.0.0.1).
+func testAuthorityFor(t *testing.T, dnsName string) (caPEM []byte, server tls.Certificate) {
 	t.Helper()
 	caKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -51,7 +58,12 @@ func testAuthority(t *testing.T) (caPEM []byte, server tls.Certificate) {
 		NotAfter:     time.Now().Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
-		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	if dnsName != "" {
+		leafTmpl.Subject = pkix.Name{CommonName: dnsName}
+		leafTmpl.DNSNames = []string{dnsName}
+	} else {
+		leafTmpl.IPAddresses = []net.IP{net.ParseIP("127.0.0.1")}
 	}
 	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
 	if err != nil {
@@ -94,6 +106,76 @@ func TestAuthoritiesFromTheFileAreTrusted(t *testing.T) {
 	defer res.Body.Close()
 	if b, _ := io.ReadAll(res.Body); string(b) != "reached" {
 		t.Fatalf("body = %q", b)
+	}
+}
+
+// The case the variable is for: a named server, reached through a proxy, whose certificate comes from an
+// authority only the file knows. (The first test reaches an address directly.) It also has to be quick: the
+// system is asked first on a Mac, and must not sit on a certificate it does not know.
+func TestANamedServerBehindAProxy(t *testing.T) {
+	const name = "models.agentc-test.example"
+	caPEM, cert := testAuthorityFor(t, name)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "reached")
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}}
+	srv.StartTLS()
+	defer srv.Close()
+	target := srv.Listener.Addr().String()
+
+	// A proxy that answers CONNECT for any name by connecting to the test server.
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			http.Error(w, "CONNECT only", http.StatusBadRequest)
+			return
+		}
+		up, err := net.DialTimeout("tcp", target, 5*time.Second)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		hj, _ := w.(http.Hijacker)
+		down, _, err := hj.Hijack()
+		if err != nil {
+			up.Close()
+			return
+		}
+		_, _ = io.WriteString(down, "HTTP/1.1 200 Connection Established\r\n\r\n")
+		go func() { _, _ = io.Copy(up, down); up.Close() }()
+		go func() { _, _ = io.Copy(down, up); down.Close() }()
+	}))
+	defer proxy.Close()
+	proxyURL, _ := url.Parse(proxy.URL)
+
+	file := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(file, caPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool, err := Pool(file)
+	if err != nil {
+		t.Fatalf("Pool: %v", err)
+	}
+	tr := &http.Transport{Proxy: http.ProxyURL(proxyURL)}
+	Apply(tr, pool)
+	began := time.Now()
+	res, err := (&http.Client{Transport: tr, Timeout: 60 * time.Second}).Get("https://" + name + "/")
+	took := time.Since(began)
+	if err != nil {
+		t.Fatalf("after %s: %v", took.Round(time.Millisecond), err)
+	}
+	defer res.Body.Close()
+	if b, _ := io.ReadAll(res.Body); string(b) != "reached" {
+		t.Fatalf("body = %q", b)
+	}
+	t.Logf("reached in %s", took.Round(time.Millisecond))
+	if took > 10*time.Second {
+		t.Fatalf("it took %s to accept a certificate from an authority in the file", took.Round(time.Millisecond))
+	}
+
+	// And the name still has to match: the same certificate is not accepted for another server.
+	if res, err := (&http.Client{Transport: tr, Timeout: 30 * time.Second}).Get("https://other.agentc-test.example/"); err == nil {
+		res.Body.Close()
+		t.Fatal("a certificate for one name was accepted for another")
 	}
 }
 

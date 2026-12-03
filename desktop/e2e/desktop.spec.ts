@@ -281,7 +281,7 @@ test.describe.serial('Agent Companion Linux Desktop — Full Real-Electron E2E',
     await page.getByTestId('toggle-terminal-btn').click();
 
     // Command Palette (Ctrl+K)
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('ControlOrMeta+k'); // the shortcut key of the system: Ctrl, or ⌘ on a Mac
     await expect(page.getByTestId('command-palette')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('command-palette')).toBeHidden();
@@ -337,7 +337,7 @@ test.describe.serial('Agent Companion Linux Desktop — Full Real-Electron E2E',
     await page.getByTestId('sidebar-search-input').fill('');
 
     // Command Palette shows Current Thread actions
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('ControlOrMeta+k'); // the shortcut key of the system: Ctrl, or ⌘ on a Mac
     await expect(page.getByTestId('command-palette')).toBeVisible();
     await expect(page.getByTestId('command-palette')).toContainText('Current Thread');
     await expect(page.getByTestId('command-palette')).toContainText('Settle Current Thread');
@@ -874,7 +874,7 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
     await expect(win.getByTestId('model-picker-btn')).toContainText('Codex');
 
     // Press Ctrl+Shift+M -> MUST open Codex model/mode picker (NOT Claude/Fake ACP, zero mode-btn-bypassPermissions!)
-    await win.keyboard.press('Control+Shift+M');
+    await win.keyboard.press('ControlOrMeta+Shift+M');
     await expect(win.getByTestId('model-search-input')).toBeVisible();
     await expect(win.getByTestId('mode-btn-bypassPermissions')).toHaveCount(0);
     await expect(win.getByTestId('mode-btn-full-access')).toBeVisible();

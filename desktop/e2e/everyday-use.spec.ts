@@ -93,6 +93,8 @@ async function newThread(firstPrompt: string): Promise<string> {
 const openThread = async (id: string) => {
   await page.getByTestId(`thread-row-${id}`).click();
   await expect(page.getByTestId('thread-view')).toBeVisible();
+  // And its messages are there: the view is on screen a moment before they are, and `send` counts them.
+  await expect(page.getByTestId('user-message').first()).toBeVisible({ timeout: 30_000 });
 };
 
 const timelineScroll = () =>
