@@ -1,0 +1,107 @@
+name: macOS
+
+# The daemon and the laptop app on a real Mac. Nobody who works on this has one at hand, so this is where the
+# macOS side is built and its tests are run.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [macos-parity]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  daemon:
+    name: daemon (macOS, arm64)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: |
+            daemon/go.sum
+            e2e/go.sum
+      - name: Tools
+        run: |
+          brew install tmux
+          sw_vers; uname -m; go version; tmux -V; bash --version | head -1; python3 --version
+          echo "TMPDIR=$TMPDIR"; echo "getconf: $(getconf DARWIN_USER_TEMP_DIR)"
+      - name: Vet and unit tests
+        working-directory: daemon
+        run: |
+          go vet ./...
+          go test ./... -count=1
+      - name: End to end, tiers 1, 2, 3 and 5
+        if: ${{ !cancelled() }}
+        working-directory: e2e
+        run: ./run.sh --all
+
+  desktop:
+    name: laptop app (macOS, arm64)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: daemon/go.mod
+          cache-dependency-path: |
+            daemon/go.sum
+            e2e/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Tools
+        run: |
+          brew install tmux
+          sw_vers; uname -m; node --version; npm --version; tmux -V
+      - name: Install
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+      - name: Types
+        working-directory: desktop
+        run: npm run typecheck
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: npm test
+      - name: Build
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: npm run build
+      - name: End-to-end tests, in the real app
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: npx playwright test
+      - name: Package (.app and .dmg)
+        if: ${{ !cancelled() }}
+        working-directory: desktop
+        run: |
+          npm run package:mac
+          ls -la release
+          find release -maxdepth 2 -name '*.app' -o -maxdepth 2 -name '*.dmg' | head
+      - name: Keep the package
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-companion-macos-arm64
+          path: desktop/release/*.dmg
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Keep what the failed tests left
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: laptop-test-results
+          path: desktop/test-results
+          if-no-files-found: ignore
+          retention-days: 7
