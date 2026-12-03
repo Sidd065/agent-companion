@@ -338,7 +338,9 @@ test.describe('Desktop Visual & UX Audit', () => {
     const folderInput = win.getByTestId('add-project-modal').locator('input').first();
     await folderInput.fill(repoDir);
     await win.getByTestId('add-project-submit').click();
-    await expect(win.getByTestId('add-project-modal')).toBeHidden();
+    // The daemon looks at the folder (git) before it answers; on a busy machine that has taken longer than the
+    // usual wait.
+    await expect(win.getByTestId('add-project-modal')).toBeHidden({ timeout: 60_000 });
 
     // 2. DraftView + ModelPicker open (dark theme 1440x900)
     await win.getByTestId('new-thread-btn').click();

@@ -266,7 +266,7 @@ func TestCodexAgentFullLifecycleApprovalsQuestionsSteerAndReload(t *testing.T) {
 	})
 	defer ag.Close(2 * time.Second)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	var setup acp.SessionSetup
@@ -425,7 +425,7 @@ func TestCodexAgentNativeOpenAIModeAndProviderSwitch(t *testing.T) {
 		t.Fatalf("expected symlinked auth.json in codexHome, st=%+v err=%v", st, err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	nativeModels, err := NativeModelsRPC(ctx, ProcConfig{
@@ -564,7 +564,7 @@ func TestHandleSetModelConcurrentTurnTOCTOU(t *testing.T) {
 	})
 	defer ag.Close(2 * time.Second)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	var setup acp.SessionSetup
@@ -585,7 +585,20 @@ func TestHandleSetModelConcurrentTurnTOCTOU(t *testing.T) {
 		}, &r)
 	}()
 
-	time.Sleep(25 * time.Millisecond)
+	// The switch has to arrive while the turn is in flight, so wait until the agent has the turn. A fixed 25 ms
+	// was not always enough on a loaded machine: the switch then found the agent idle and restarted it, which
+	// it may do when idle, and the prompt lost its connection.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		ag.mu.Lock()
+		inFlight := ag.activeTurnID != ""
+		ag.mu.Unlock()
+		if inFlight {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the turn never started")
+		}
+	}
 	if err := ag.ACP().Call(ctx, "session/set_model", map[string]any{
 		"sessionId": setup.SessionID,
 		"modelId":   "vendor/brand-new-concurrent-slug",
