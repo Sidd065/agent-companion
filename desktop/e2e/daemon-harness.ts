@@ -481,6 +481,9 @@ export async function createHermeticDaemon(
       );
     }
     customPath = `${noTrashBin}:${customPath}`;
+    // On macOS the trash is a folder in the home directory, not a program: a file in its place leaves the
+    // daemon nowhere to move things to.
+    if (process.platform === 'darwin') fs.writeFileSync(path.join(homeDir, '.Trash'), '');
   }
 
   const listenUrl = `http://127.0.0.1:${port}`;

@@ -29,6 +29,24 @@ async function plistValue(bundle: string, key: string): Promise<string> {
   }
 }
 
+/**
+ * Removes a file or a folder with everything in it.
+ *
+ * Inside Electron, Node's file functions read an `.asar` archive as if it were a folder, also when deleting:
+ * removing a folder that holds an app then fails at its `app.asar` ("not a directory"). That reading is
+ * switched off for the removal.
+ */
+export function removeTree(target: string): void {
+  const proc = process as NodeJS.Process & { noAsar?: boolean };
+  const was = proc.noAsar;
+  proc.noAsar = true;
+  try {
+    fs.rmSync(target, { recursive: true, force: true });
+  } finally {
+    proc.noAsar = was;
+  }
+}
+
 /** A problem the user can get past by installing the downloaded file themselves. */
 const manual = (message: string) => Object.assign(new Error(message), { manual: true });
 
@@ -45,7 +63,7 @@ export interface MacInstall {
 
 export async function installMacBundle({ zip, bundle, version, workDir }: MacInstall): Promise<void> {
   const stage = path.join(workDir, 'unpacked');
-  fs.rmSync(stage, { recursive: true, force: true });
+  removeTree(stage);
   fs.mkdirSync(stage, { recursive: true, mode: 0o700 });
   try {
     // ditto is what the Finder uses: it keeps the links, flags and signatures an app is made of.
@@ -64,8 +82,8 @@ export async function installMacBundle({ zip, bundle, version, workDir }: MacIns
     const incoming = `${bundle}.update`;
     const outgoing = `${bundle}.old`;
     try {
-      fs.rmSync(incoming, { recursive: true, force: true });
-      fs.rmSync(outgoing, { recursive: true, force: true });
+      removeTree(incoming);
+      removeTree(outgoing);
       await run('/usr/bin/ditto', [next, incoming]);
       fs.renameSync(bundle, outgoing);
       try {
@@ -75,17 +93,25 @@ export async function installMacBundle({ zip, bundle, version, workDir }: MacIns
         throw err;
       }
     } catch (err) {
-      fs.rmSync(incoming, { recursive: true, force: true });
+      try {
+        removeTree(incoming);
+      } catch {
+        // nothing was put there, or it cannot be taken away either
+      }
       // Not allowed to write there (an account without the right to change /Applications), or a read-only disk.
       throw manual(`The app could not replace ${bundle}: ${(err as Error).message}. The new version is downloaded and checked; you can install it yourself.`);
     }
     // The old one is no longer needed. If it cannot be removed (something still holds it), it does no harm.
     try {
-      fs.rmSync(outgoing, { recursive: true, force: true });
+      removeTree(outgoing);
     } catch {
       // left behind
     }
   } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    try {
+      removeTree(stage);
+    } catch {
+      // the next update clears it
+    }
   }
 }

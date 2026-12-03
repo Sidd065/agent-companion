@@ -7,8 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestResolveAndFileLifecycle(t *testing.T) {
@@ -179,14 +181,44 @@ func TestScopedFSAndHeadlessTrashAndSelfRename(t *testing.T) {
 		t.Fatalf("expected clean stat error for missing file, got %v", err)
 	}
 
-	// Headless / missing `gio` (empty PATH) returns TRASH_UNSUPPORTED while keeping file intact.
 	t.Setenv("PATH", "")
 	errTrash := fsA.Delete(context.Background(), []string{"~/only_a.txt"}, false)
-	if errTrash == nil || !strings.Contains(errTrash.Error(), "TRASH_UNSUPPORTED:") {
-		t.Fatalf("expected TRASH_UNSUPPORTED when gio is unavailable, got %v", errTrash)
-	}
-	if _, err := os.Stat(filepath.Join(homeA, "only_a.txt")); err != nil {
-		t.Fatalf("only_a.txt should remain intact after TRASH_UNSUPPORTED: %v", err)
+	if runtime.GOOS == "darwin" {
+		// macOS: the Trash is a folder in the home directory, and the file goes there, whole.
+		if errTrash != nil {
+			t.Fatalf("moving to the Trash: %v", errTrash)
+		}
+		if _, err := os.Stat(filepath.Join(homeA, "only_a.txt")); !os.IsNotExist(err) {
+			t.Fatalf("only_a.txt should have left its place, got %v", err)
+		}
+		if b, err := os.ReadFile(filepath.Join(homeA, ".Trash", "only_a.txt")); err != nil || string(b) != "host-A" {
+			t.Fatalf("only_a.txt in the Trash: %q, %v", b, err)
+		}
+		// A second file of the same name does not replace the first one there.
+		if _, err := fsA.Write(WriteParams{Path: "~/only_a.txt", Text: "host-A again"}); err != nil {
+			t.Fatalf("fsA.Write: %v", err)
+		}
+		if err := fsA.Delete(context.Background(), []string{"~/only_a.txt"}, false); err != nil {
+			t.Fatalf("moving a second file of the same name to the Trash: %v", err)
+		}
+		inTrash, _ := os.ReadDir(filepath.Join(homeA, ".Trash"))
+		if len(inTrash) != 2 {
+			t.Fatalf("the Trash holds %d entries, want both files", len(inTrash))
+		}
+		if b, _ := os.ReadFile(filepath.Join(homeA, ".Trash", "only_a.txt")); string(b) != "host-A" {
+			t.Fatalf("the first file in the Trash was replaced: %q", b)
+		}
+		if _, err := fsA.Write(WriteParams{Path: "~/only_a.txt", Text: "host-A"}); err != nil {
+			t.Fatalf("fsA.Write: %v", err)
+		}
+	} else {
+		// Headless / missing `gio` (empty PATH) returns TRASH_UNSUPPORTED while keeping file intact.
+		if errTrash == nil || !strings.Contains(errTrash.Error(), "TRASH_UNSUPPORTED:") {
+			t.Fatalf("expected TRASH_UNSUPPORTED when gio is unavailable, got %v", errTrash)
+		}
+		if _, err := os.Stat(filepath.Join(homeA, "only_a.txt")); err != nil {
+			t.Fatalf("only_a.txt should remain intact after TRASH_UNSUPPORTED: %v", err)
+		}
 	}
 	if err := fsA.Delete(context.Background(), []string{"~/only_a.txt"}, true); err != nil {
 		t.Fatalf("permanent Delete failed: %v", err)
@@ -255,5 +287,34 @@ func TestReadEmptyFileEmitsEmptyStringText(t *testing.T) {
 	}
 	if _, hasBinText := binMap["text"]; hasBinText {
 		t.Fatalf("expected binary ReadResult JSON to omit \"text\", got %s", string(rawBin))
+	}
+}
+
+func TestTrashName(t *testing.T) {
+	at := time.Date(2026, 12, 3, 14, 32, 5, 0, time.UTC)
+	in := func(names ...string) func(string) bool {
+		set := map[string]bool{}
+		for _, n := range names {
+			set[n] = true
+		}
+		return func(n string) bool { return set[n] }
+	}
+	cases := []struct {
+		name  string
+		taken []string
+		want  string
+	}{
+		{"notes.txt", nil, "notes.txt"},
+		{"notes.txt", []string{"notes.txt"}, "notes 14.32.05.txt"},
+		{"notes.txt", []string{"notes.txt", "notes 14.32.05.txt"}, "notes 14.32.05 2.txt"},
+		{"notes.txt", []string{"notes.txt", "notes 14.32.05.txt", "notes 14.32.05 2.txt"}, "notes 14.32.05 3.txt"},
+		{"src", []string{"src"}, "src 14.32.05"},
+		{".env", []string{".env"}, ".env 14.32.05"},
+		{"archive.tar.gz", []string{"archive.tar.gz"}, "archive.tar 14.32.05.gz"},
+	}
+	for _, c := range cases {
+		if got := trashName(c.name, in(c.taken...), at); got != c.want {
+			t.Errorf("trashName(%q) with %v in the trash = %q, want %q", c.name, c.taken, got, c.want)
+		}
 	}
 }

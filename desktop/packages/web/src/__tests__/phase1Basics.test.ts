@@ -73,10 +73,18 @@ describe('shortcuts', () => {
   const ev = (k: string, mods: Partial<{ ctrl: boolean; shift: boolean; alt: boolean }> = {}) =>
     ({ key: k, ctrlKey: Boolean(mods.ctrl), shiftKey: Boolean(mods.shift), altKey: Boolean(mods.alt), metaKey: false }) as KeyboardEvent;
 
+  // The system is named: which key shortcuts are on depends on it, and these tests run on both.
   it('closes the active tab with Ctrl+W and renames with F2', () => {
-    expect(matchChord(ev('w', { ctrl: true }), chord('closeTab'))).toBe(true);
-    expect(matchChord(ev('F2'), chord('renameThread'))).toBe(true);
-    expect(matchChord(ev('w', { ctrl: true, shift: true }), chord('closeTab'))).toBe(false);
+    expect(matchChord(ev('w', { ctrl: true }), chord('closeTab'), false)).toBe(true);
+    expect(matchChord(ev('F2'), chord('renameThread'), false)).toBe(true);
+    expect(matchChord(ev('w', { ctrl: true, shift: true }), chord('closeTab'), false)).toBe(false);
+  });
+
+  it('on a Mac the tab closes with ⌘W, and Ctrl+W stays with the shell', () => {
+    const cmdW = { key: 'w', ctrlKey: false, shiftKey: false, altKey: false, metaKey: true } as KeyboardEvent;
+    expect(matchChord(cmdW, chord('closeTab'), true)).toBe(true);
+    expect(matchChord(ev('w', { ctrl: true }), chord('closeTab'), true)).toBe(false);
+    expect(matchChord(ev('F2'), chord('renameThread'), true)).toBe(true);
   });
 
   it('has no two actions on the same default keys', () => {

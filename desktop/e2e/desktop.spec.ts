@@ -234,6 +234,12 @@ test.describe.serial('Agent Companion Linux Desktop — Full Real-Electron E2E',
   });
 
   test('5. Inline !command, Side Chat (/btw), Files edit/save, Source Control commit, Terminal, Themes, Usage & Schedules', async () => {
+    // The turn of the test before this one has to be over: a command sent while it is still finishing lands in
+    // that turn's work log, which folds away the moment the turn ends (a fast machine gets here in time for that).
+    await expect(page.getByTestId('composer-stop-btn')).toBeHidden({ timeout: 30_000 });
+    const turnsDone = page.getByTestId('work-log-toggle');
+    await expect.poll(async () => (await turnsDone.count()) > 0, { timeout: 15_000 }).toBe(true);
+
     // Inline !command execution
     await page.getByTestId('composer-textarea').fill('!echo INLINE_E2E_OK');
     await page.getByTestId('composer-send-btn').click();
@@ -535,7 +541,7 @@ test.describe.serial('Multi-Host Isolation (Host A + Host B) — FilesPanel, Tra
     // Verify Sidebar "Health" button opens SettingsModal directly on Diagnostics & Health (Bug P4 fix)
     await win.getByTestId('sidebar-health-btn').click();
     await expect(win.getByTestId('settings-modal')).toBeVisible();
-    await expect(win.getByTestId('settings-modal')).toContainText('Linux Daemon Host Health');
+    await expect(win.getByTestId('settings-modal')).toContainText('Host health: memory, load and agent processes');
     await win.getByTestId('settings-close-btn').click();
   });
 
@@ -830,12 +836,13 @@ test.describe.serial('Codex + OpenRouter Full Workbench E2E', () => {
 
     // Expand completed turn work-log and verify inline edit diffs WITHOUT raw {"type":"diff"} JSON dump
     const editRows = win.getByTestId('tool-row').filter({ hasText: /Edit|Write/i });
-    // The work log of a turn folds away a moment after the turn ends. Depending on how fast the machine is,
-    // this arrives before or after that: open it only when it is closed.
-    await expect(async () => {
-      if (!(await editRows.first().isVisible())) await win.getByRole('button', { name: /Worked for/i }).last().click();
-      await expect(editRows.first()).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 20_000 });
+    // While a turn runs its steps are on screen; when it ends they fold away behind "Worked for…". Wait for
+    // that to have happened (the steps are gone), then open the log: opening it earlier, it would fold away
+    // again under the test.
+    await expect(win.getByTestId('composer-stop-btn')).toBeHidden({ timeout: 30_000 });
+    await expect(editRows).toHaveCount(0, { timeout: 15_000 });
+    await win.getByRole('button', { name: /Worked for/i }).last().click();
+    await expect(editRows.first()).toBeVisible();
     const editCount = await editRows.count();
     expect(editCount).toBeGreaterThanOrEqual(2);
     for (let i = 0; i < editCount; i++) {

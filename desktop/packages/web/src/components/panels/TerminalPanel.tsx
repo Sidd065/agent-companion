@@ -17,7 +17,7 @@ import { useApp, type RightTab } from '../../state/appStore.js';
 import { shortcutLabel } from '../../state/keybindings.js';
 import { TERMINAL_PASTE_EVENT, takeTerminalPaste } from '../../state/terminalBridge.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
-import { isMacPlatform } from '../../utils/platform.js';
+import { clientPlatform, isMacPlatform } from '../../utils/platform.js';
 import { confirmAction, promptText } from '../shell/ConfirmDialog.js';
 import {
   parseOsc52,
@@ -451,7 +451,7 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
             ended = true;
             setStatusMsg(`Error: ${msg}`);
           },
-        });
+        }, undefined, clientPlatform());
         streamRef.current = stream;
         stream.connect();
       };

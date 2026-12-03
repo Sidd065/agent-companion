@@ -29,6 +29,8 @@ export class TerminalStream {
     private readonly rows: number,
     private readonly listener: TerminalStreamListener,
     private readonly deviceName = 'Agent Companion Desktop',
+    /** What kind of client this is, as the daemon lists it ("linux-desktop", "macos-desktop"). */
+    private readonly platform = 'linux-desktop',
   ) {}
 
   connect(): void {
@@ -52,7 +54,7 @@ export class TerminalStream {
           cols: this.cols,
           rows: this.rows,
           name: this.deviceName,
-          platform: 'linux-desktop',
+          platform: this.platform,
           app: '0.6.9',
         },
       },

@@ -1,7 +1,7 @@
 # Agent Companion
 
-Run and orchestrate coding agents across all your Linux computers from a **Linux Desktop workbench**
-and an **Android phone**. It supports **[Claude Code](https://claude.com/claude-code)**, **agy** (Google's
+Run and orchestrate coding agents across all your Linux and macOS computers from a **desktop workbench**
+(Linux, macOS) and an **Android phone**. It supports **[Claude Code](https://claude.com/claude-code)**, **agy** (Google's
 Antigravity CLI, including Gemini Enterprise login), **OpenAI Codex CLI**, and **any custom ACP (Agent
 Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn checkpoints and diffs, GitHub
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
@@ -10,7 +10,7 @@ number of local or remote hosts, all end-to-end encrypted.
 **[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.9_amd64.deb)**
 · **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.9-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
-· [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install)
+· [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install) · [macOS](#macos)
 
 ```
  Linux Desktop ──┬─ Unix socket (one-click local pair) / wss:// (Noise IK) ─▶ agentc (Go, Proto v2) ──┬─ claude -p     (stream-json)
@@ -29,9 +29,10 @@ and terminals of all your computers together.
 
 **Linux Desktop Workbench & Protocol v2**
 
-- **Linux Desktop App** (`desktop/`, Electron + React 19 + Tailwind v4 + `xterm.js`): frameless Linux shell
-  packaged as `.deb` (with Ubuntu 24.04 `t64` fallback dependencies) and `.AppImage`, plus `agentc://`
-  deep-link handling. Pair with your local `agentc` daemon in one click over its `0600` Unix socket, or
+- **Desktop app for Linux and macOS** (`desktop/`, Electron + React 19 + Tailwind v4 + `xterm.js`): packaged
+  as `.deb` (with Ubuntu 24.04 `t64` fallback dependencies) and `.AppImage` for Linux, and as an app for
+  macOS (Apple silicon and Intel) that follows the Mac's habits: shortcuts on ⌘, the menu bar, the Dock.
+  Plus `agentc://` deep-link handling. Pair with your local `agentc` daemon in one click over its `0600` Unix socket, or
   paste any `agentc pair` link to manage multiple local and remote machines in one unified UI.
 - **Projects**: register local folders, initialize new Git repos, or clone URLs / GitHub `owner/repo` slugs,
   with setup scripts that run for you.
@@ -52,8 +53,13 @@ and terminals of all your computers together.
 - **Nothing you typed is lost**: every thread keeps its own unsent message (text, attachments and quoted
   context) on your computer. It survives switching threads, opening other views and restarting the app,
   and the sidebar marks threads that hold one. The app reopens on the thread, panels and sizes you left.
-- **Behaves like a desktop app**: right-click gives spelling suggestions (with a language choice), Copy and
-  Paste. Links to web pages open in your browser; links to files (`docs/guide.md`, `src/app.ts:42`) open
+- **Right-click anything**: a thread, a message, a code block, a link, a file, a terminal, a tab. The menu
+  holds what can be done with it in the state it is in: pin, settle, fork or hand off a thread; copy a
+  reply as written or as plain text, quote it, save it; paste a code block at the terminal prompt without
+  running it; copy a file's path from the thread's folder; rename a terminal. They are the system's own
+  menus, and nothing is only in a menu.
+- **Behaves like a desktop app**: in a text field, right-click gives spelling suggestions (with a language
+  choice), Copy and Paste. Escape closes the window in front. Links to web pages open in your browser; links to files (`docs/guide.md`, `src/app.ts:42`) open
   in the Files panel. Nothing can navigate the app window away. Rename a thread with `F2`, a double-click
   on its title, the pencil in the sidebar or `/rename`; export it as Markdown from the thread's `⋯` menu
   or `/export`.
@@ -147,7 +153,7 @@ and terminals of all your computers together.
 
 ### 1. On each computer
 
-You need Linux with systemd, [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/),
+You need Linux with systemd (or macOS: see [below](#macos)), [`cloudflared`](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/),
 `tmux`, and at least one agent: [Claude Code](https://claude.com/claude-code) (signed in) and/or `agy`.
 
 ```sh
@@ -169,18 +175,49 @@ Direct downloads: [agentc-linux-amd64](https://github.com/Sidd065/agent-companio
 
 ### macOS
 
-From a checkout of this repository (needs [Homebrew](https://brew.sh) and the Xcode Command Line Tools):
+The daemon and the laptop app both run on macOS, on Apple silicon and Intel. The daemon is kept running by
+launchd (a user agent, `dev.agentc.agentc`), which is what the systemd user service is on Linux, and
+`agentc install` sets that up the same way on both.
+
+**From a checkout of this repository** (needs [Homebrew](https://brew.sh) and the Xcode Command Line Tools):
 
 ```sh
-./install-mac.sh             # build agentc, install it to ~/.local/bin, run it as a launchd user agent
-./install-mac.sh --desktop   # also build "Agent Companion.app" into /Applications (+ a .dmg in desktop/release/)
+./install-mac.sh             # build agentc and run `agentc install`
+./install-mac.sh --desktop   # also build "Agent Companion.app" into /Applications (+ .dmg and .zip in desktop/release/)
 ./install-mac.sh --uninstall # remove the service, binaries and app (keeps config, keys and paired devices)
 ```
 
 The script installs any missing `go`, `cloudflared` and `tmux` (and `node` for `--desktop`) with Homebrew.
-The service is `~/Library/LaunchAgents/dev.agentc.agentc.plist`, and it logs to `~/Library/Logs/agentc/agentc.log`.
-To restart it, run `launchctl kickstart -k gui/$(id -u)/dev.agentc.agentc`. Run the script again to upgrade.
-The tunnel URL and paired devices are kept.
+Run it again to upgrade: the tunnel URL and paired devices are kept, and when the restart would interrupt
+agents at work, it says which and asks first (`--force` goes ahead).
+
+**From a release** (releases after 0.6.9 carry macOS files; 0.6.9 itself has none, so use the checkout for
+now):
+
+```sh
+arch=$(uname -m | sed 's/x86_64/amd64/')          # arm64 on Apple silicon
+curl -fLO "https://github.com/Sidd065/agent-companion/releases/latest/download/agentc-darwin-$arch"
+chmod +x "agentc-darwin-$arch" && "./agentc-darwin-$arch" install
+```
+
+and the app from `Agent-Companion-<version>-mac-<arch>.dmg`: open it and drag the app into Applications.
+The app is not signed with an Apple Developer ID, so macOS asks before the first start of a downloaded
+copy: open it once, then allow it under System Settings → Privacy & Security → "Open Anyway". Downloading
+with `curl`, as above, does not mark a file as downloaded, so the daemon starts without that step.
+
+Where things are on a Mac:
+
+| | |
+|---|---|
+| The service | `~/Library/LaunchAgents/dev.agentc.agentc.plist`; `launchctl print gui/$(id -u)/dev.agentc.agentc` |
+| Its log | `~/Library/Logs/agentc/agentc.log` |
+| Restarting it | `agentc install` (asks first when agents are at work), or `launchctl kickstart -k gui/$(id -u)/dev.agentc.agentc` |
+| Starting at login | automatic, for the user who installed it. Over ssh with nobody logged in at the Mac's screen, it runs until the Mac restarts: log in there once and run `agentc install` again |
+| Shortcuts | on ⌘, shown as Mac menus show them. Control is left to text fields and the shell |
+| Closing the window | Settings → General → "Keep running when the window is closed" leaves the app in the Dock, connected and notifying |
+| Updates | the app replaces itself from Settings → About or the pill in its title bar, when it is in Applications (not run from the disk image) |
+
+What is checked on a Mac, and how, is in [Tests](#tests).
 
 ### 2. On the phone
 
@@ -209,7 +246,7 @@ two options:
 - **Push notifications** through Firebase Cloud Messaging. Each computer needs the service account key of
   the Firebase project the app was built with:
   1. Save the key as `~/.config/agentc/firebase-service-account.json` (mode 600).
-  2. Run `systemctl --user restart agentc`.
+  2. Restart the daemon: `systemctl --user restart agentc` (on macOS, `agentc install`).
   3. In the app, use **Settings → Send test**.
 
   The released APK uses the maintainer's Firebase project, so for push on your own computers,
@@ -221,8 +258,11 @@ two options:
 2. Set the new version (the `package.json` files, the phone's `build.gradle.kts`, the download links above)
    and commit as `feat(...): ...; vX.Y.Z`; tag `vX.Y.Z`.
 3. Build: the daemon for `amd64` and `arm64` with `-ldflags "-s -w -X main.version=X.Y.Z"`, the laptop app
-   with `npm run package:linux`, the phone app with `./gradlew assembleRelease`. Publish them with a
-   `SHA256SUMS` file: the laptop app checks its update against it.
+   with `npm run package:linux`, the phone app with `./gradlew assembleRelease`. The macOS files need a Mac:
+   the `macOS` workflow (GitHub Actions) builds them on the tagged commit and keeps them as its artifacts
+   (`agentc-darwin-arm64`, `agentc-darwin-amd64`, and `Agent-Companion-X.Y.Z-mac-<arch>.dmg` and `.zip` for
+   `arm64` and `x64`); `gh run download` fetches them. Publish everything with one `SHA256SUMS` file: the
+   laptop app checks its update against it, on both systems.
 4. Try the packaged files, not only the development build: `scripts/release-check.sh --packaged <the folder
    with the release's files>` checks them and runs the everyday-use tests against the laptop app from its
    `.deb` and its AppImage; the phone app goes on a real phone ([ten minutes, with a list](docs/phone-check.md)).
@@ -230,7 +270,7 @@ two options:
 
 ### Upgrading
 
-Download the new `agentc-linux-*` binary and run `install` again. It upgrades in place and keeps the tunnel
+Download the new `agentc-linux-*` (or `agentc-darwin-*`) binary and run `install` again. It upgrades in place and keeps the tunnel
 URL and paired phones. The upgrade restarts the daemon: when that would interrupt threads at work, `install`
 lists them and asks first (`--force` restarts anyway; run from a script it changes nothing and exits with
 code 3). The laptop app updates itself from Settings → About or the pill in its title bar. Install the new
@@ -290,8 +330,9 @@ pair over LAN with `agentc pair --url http://192.168.1.5:9473` (plain `http://` 
 
 ```
 agentc install [--port N] [--force]
-                               install the binary, claudr/agyr and the systemd user service; asks before
-                               a restart that would interrupt threads at work (--force: restart anyway)
+                               install the binary, claudr/agyr and the service that keeps it running
+                               (systemd on Linux, launchd on macOS); asks before a restart that would
+                               interrupt threads at work (--force: restart anyway)
 agentc pair [--url URL]        QR code for pairing a phone (one-time, 10 minutes)
 agentc status                  daemon, tunnel URL, sessions, push, paired devices, and what a restart
                                would interrupt right now
@@ -327,14 +368,14 @@ logs, and per-session agent logs.
 
 ## Building from source
 
-You need Go (see `daemon/go.mod`), Node.js 22+ (for the Linux desktop app), and JDK 17 + Android SDK (for Android).
+You need Go (see `daemon/go.mod`), Node.js 22+ (for the desktop app), and JDK 17 + Android SDK (for Android).
 
 ```sh
 # 1. Go daemon
 cd daemon && go build -o agentc . && ./agentc install
 
-# 2. Linux Desktop App (.deb + .AppImage in desktop/release/)
-cd desktop && npm install && npm run build && npm run package:linux
+# 2. Desktop app: .deb + .AppImage on Linux, the app + .dmg + .zip on a Mac (in desktop/release/)
+cd desktop && npm ci && npm run package:linux      # on a Mac: npm run package:mac
 
 # 3. Android App
 cd android && ./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
@@ -375,6 +416,15 @@ cd android
 ./gradlew testDebugUnitTest                         # unit tests and the real screens against a real daemon
 ```
 
+**On a Mac.** Nobody who works on this has one at hand, so the macOS side is built and tested on GitHub's
+Mac machines by `.github/workflows/macos.yml`, on Apple silicon and on Intel, on every push to `main`: the
+daemon's unit and end-to-end tests; `scripts/mac-service-check.sh`, which installs the daemon as a real
+launchd service and takes it through an upgrade, a crash and a stop; the laptop app's unit and end-to-end
+tests; and then the packaged app (its signature, everyday use, the right-click menus, and
+`e2e/update-mac.spec.ts`, in which it really replaces itself with a release it downloaded). The tests that
+press real keys with `xdotool` are Linux-only and are skipped there. What no machine can check is in
+[docs/features.md](docs/features.md#macos).
+
 The tests start their own daemons with stand-in agents and never touch a daemon that is running. Three sets
 talk to real services and run only when asked for: `./run.sh --tier 4` and `OPENROUTER_ITEST=1 go test
 ./internal/server -run Live` use the OpenRouter key in `.open_router_api_key` (they cost money), and
@@ -388,6 +438,8 @@ removes something a user can do updates that list in the same commit.
 - `daemon/internal/`:
   - `secure`: Noise transport, pairing and the device registry.
   - `tunnel`: cloudflared.
+  - `procinfo`: what the daemon asks about processes and the machine (from `/proc` on Linux, from sysctl
+    and `ps` on macOS); `nettrust`: `SSL_CERT_FILE` on macOS.
   - `server`: RPC and terminals over the secure channel, and the pairing page.
   - `core`: sessions, transcripts, live tasks, subagents, artifacts and comments.
   - `claude`: the Claude Code stream-json driver behind an in-process ACP adapter, plus history, replay and
@@ -398,9 +450,9 @@ removes something a user can do updates that list in the same commit.
 - `desktop/`:
   - `packages/protocol`: Go-generated (`daemon/cmd/protogen`) TypeScript v2 protocol contracts & shared Noise vectors.
   - `packages/client-core`: Pure TypeScript Noise_IK / Noise_IKpsk1 crypto, pairing, RPC, `HostSupervisor` reconnect, `TerminalStream`, and transcript reducer.
-  - `packages/desktop-main`: Sandboxed Electron main/preload shell, local daemon Unix socket auto-detect/pair, `agentc://` deep links, tray & notifications.
-  - `packages/web`: React 19 + Tailwind v4 + `xterm.js` workbench UI (chat, diffs, files, git, PRs, side chat, usage, schedules, settings).
-  - `e2e/` & `packaging/`: Real-Electron Playwright E2E suite (hermetic daemon + `fakeacp`) and Linux `.deb`/`.AppImage` packager.
+  - `packages/desktop-main`: Sandboxed Electron main/preload shell, local daemon Unix socket auto-detect/pair, `agentc://` deep links, the system's menus (application menu, right-click menus), tray & notifications, self-update.
+  - `packages/web`: React 19 + Tailwind v4 + `xterm.js` workbench UI (chat, diffs, files, git, PRs, side chat, usage, schedules, settings). `src/menus/` holds what each right-click menu offers, one plain function per kind of thing.
+  - `e2e/` & `packaging/`: Real-Electron Playwright E2E suite (hermetic daemon + `fakeacp`) and the packagers: Linux `.deb`/`.AppImage`, macOS app/`.dmg`/`.zip`.
 - `android/app`:
   - `net/`: the Noise client, secure socket and RPC.
   - `core/`: models, pairing and Keystore-wrapped keys.

@@ -500,38 +500,14 @@ func (f FS) Delete(ctx context.Context, paths []string, permanent bool) error {
 				errs = append(errs, stErr.Error())
 				continue
 			}
-			cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-			out, err := exec.CommandContext(cctx, "gio", "trash", "--", p).CombinedOutput()
-			cancel()
+			unsupported, err := f.trash(ctx, p)
 			if err == nil {
 				continue
 			}
-			msg := strings.TrimSpace(string(out))
-			combined := strings.ToLower(msg + " " + err.Error())
-			tRashUnsupported := errors.Is(err, exec.ErrNotFound)
-			for _, sub := range []string{
-				"not supported",
-				"unable to find or create trash",
-				"trash portal",
-				"dbus",
-				"message bus",
-				"without x11",
-				"connection is closed",
-				"executable file not found",
-			} {
-				if strings.Contains(combined, sub) {
-					tRashUnsupported = true
-					break
-				}
-			}
-			if tRashUnsupported {
+			if unsupported {
 				errs = append(errs, "TRASH_UNSUPPORTED: the trash isn't available for "+p+"; delete it permanently instead")
 			} else {
-				reason := msg
-				if reason == "" {
-					reason = err.Error()
-				}
-				errs = append(errs, fmt.Sprintf("trash %s: %s", p, reason))
+				errs = append(errs, fmt.Sprintf("trash %s: %s", p, err.Error()))
 			}
 			continue
 		}
@@ -543,6 +519,29 @@ func (f FS) Delete(ctx context.Context, paths []string, permanent bool) error {
 		return errors.New(strings.Join(errs, "; "))
 	}
 	return nil
+}
+
+// trashName is the name a file gets in the trash: its own, or when that is
+// taken its own with the time of day added before the extension, the way the
+// Finder does it ("notes 14.32.05.txt"), and a counter after that.
+func trashName(name string, taken func(string) bool, now time.Time) string {
+	if !taken(name) {
+		return name
+	}
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	if base == "" { // ".env": all of it is the name
+		base, ext = name, ""
+	}
+	stamped := base + " " + now.Format("15.04.05")
+	if !taken(stamped + ext) {
+		return stamped + ext
+	}
+	for i := 2; ; i++ {
+		if n := fmt.Sprintf("%s %d%s", stamped, i, ext); !taken(n) {
+			return n
+		}
+	}
 }
 
 // Delete removes paths: to the desktop trash by default, permanently on request.

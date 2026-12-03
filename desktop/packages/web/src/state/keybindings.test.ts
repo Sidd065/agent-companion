@@ -14,10 +14,11 @@ describe('keybindings', () => {
       key: 'M',
     } as KeyboardEvent;
 
-    expect(formatEventChord(fakeEvent)).toBe('mod+shift+m');
-    expect(matchChord(fakeEvent, 'mod+shift+m')).toBe(true);
-    expect(matchChord(fakeEvent, 'mod+m')).toBe(false);
-    expect(displayChord('mod+shift+m')).toContain('Shift+M');
+    // The system is named throughout: which key shortcuts are on depends on it, and these tests run on both.
+    expect(formatEventChord(fakeEvent, false)).toBe('mod+shift+m');
+    expect(matchChord(fakeEvent, 'mod+shift+m', false)).toBe(true);
+    expect(matchChord(fakeEvent, 'mod+m', false)).toBe(false);
+    expect(displayChord('mod+shift+m', false)).toContain('Shift+M');
   });
 
   it('has unique default keybinding ids and chords', () => {

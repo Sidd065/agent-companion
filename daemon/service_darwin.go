@@ -14,8 +14,12 @@ import (
 
 // The daemon as a launchd agent (see launchd.go).
 
+// launchctl is found on the PATH, like systemctl on Linux, and not called by
+// its full name: the tests of `agentc install` put a stand-in first on the
+// PATH, and with the full name they would have reached the real launchd and
+// replaced the service of whoever ran them.
 func launchctl(args ...string) (string, error) {
-	out, err := exec.Command("/bin/launchctl", args...).CombinedOutput()
+	out, err := exec.Command("launchctl", args...).CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
 		return text, fmt.Errorf("launchctl %s: %v %s", strings.Join(args, " "), err, text)
@@ -56,9 +60,21 @@ func serviceSearchPath(home string) string {
 	})
 }
 
+// serviceStartHint says how to start the daemon, for the state the service is
+// in: known to launchd but not answering, set up but taken out of launchd, or
+// never set up.
 func serviceStartHint() string {
 	domain, _ := launchdDomain()
-	return fmt.Sprintf("start it with: launchctl kickstart %s/%s   (or: agentc install)", domain, launchdLabel)
+	home, _ := os.UserHomeDir()
+	plist := launchdPlistPath(home)
+	switch {
+	case launchdLoaded(domain + "/" + launchdLabel):
+		return fmt.Sprintf("start it with: launchctl kickstart -k %s/%s   (or: agentc install)", domain, launchdLabel)
+	case fileExists(plist):
+		return fmt.Sprintf("start it with: launchctl bootstrap %s %s   (or: agentc install)", domain, plist)
+	default:
+		return "set it up with: agentc install"
+	}
 }
 
 // installService writes the agent's description and (re)starts it.

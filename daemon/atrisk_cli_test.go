@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,17 +20,19 @@ import (
 )
 
 // What the command line does before it restarts the daemon. The daemon here is
-// a stand-in that answers on the local socket, and `systemctl` is a stand-in
-// too: nothing in these tests can reach the real service.
+// a stand-in that answers on the local socket, and the system's service
+// manager (`systemctl` on Linux, `launchctl` on macOS) is a stand-in too:
+// nothing in these tests can reach the real service.
 
 type stubDaemon struct {
 	root      string
-	systemctl string // where the stand-in writes down how it was called
+	systemctl string // where the stand-in systemctl writes down how it was called
+	launchctl string // the same for the stand-in launchctl
 }
 
-func (d stubDaemon) systemctlCalls(t *testing.T) []string {
+func readCalls(t *testing.T, file string) []string {
 	t.Helper()
-	b, err := os.ReadFile(d.systemctl)
+	b, err := os.ReadFile(file)
 	if os.IsNotExist(err) {
 		return nil
 	}
@@ -35,6 +40,55 @@ func (d stubDaemon) systemctlCalls(t *testing.T) []string {
 		t.Fatal(err)
 	}
 	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// serviceCalls is how the service manager of this system was called.
+func (d stubDaemon) serviceCalls(t *testing.T) []string {
+	t.Helper()
+	if runtime.GOOS == "darwin" {
+		return readCalls(t, d.launchctl)
+	}
+	return readCalls(t, d.systemctl)
+}
+
+func (d stubDaemon) forgetServiceCalls() {
+	_ = os.Remove(d.systemctl)
+	_ = os.Remove(d.launchctl)
+}
+
+// serviceFile is what `install` writes for the service manager.
+func (d stubDaemon) serviceFile() string {
+	if runtime.GOOS == "darwin" {
+		return launchdPlistPath(d.root)
+	}
+	return filepath.Join(d.root, "cfg", "systemd", "user", "agentc.service")
+}
+
+// assertRestarted checks that the service was (re)started exactly once. wasRunning: launchd has to take a
+// running service out before it can put the new one in; systemd restarts in one step either way.
+func (d stubDaemon) assertRestarted(t *testing.T, wasRunning bool) {
+	t.Helper()
+	calls := d.serviceCalls(t)
+	if runtime.GOOS != "darwin" {
+		if len(calls) != 3 || calls[2] != "--user restart agentc.service" {
+			t.Fatalf("systemctl calls: %q", calls)
+		}
+		return
+	}
+	var changes []string
+	for _, c := range calls {
+		if verb := strings.Fields(c)[0]; verb == "bootstrap" || verb == "bootout" || verb == "kickstart" {
+			changes = append(changes, c)
+		}
+	}
+	domain := fmt.Sprintf("gui/%d", os.Getuid())
+	want := []string{"bootstrap " + domain + " " + d.serviceFile()}
+	if wasRunning {
+		want = append([]string{"bootout " + domain + "/" + launchdLabel}, want...)
+	}
+	if !slices.Equal(changes, want) {
+		t.Fatalf("launchctl was asked to change:\n  %q\nwant:\n  %q\n(all calls: %q)", changes, want, calls)
+	}
 }
 
 // startStubDaemon points the command line at a private home and a local socket
@@ -47,13 +101,31 @@ func startStubDaemon(t *testing.T, atRisk func() []atRiskThread) stubDaemon {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	d := stubDaemon{root: root, systemctl: filepath.Join(root, "systemctl.log")}
+	d := stubDaemon{root: root, systemctl: filepath.Join(root, "systemctl.log"), launchctl: filepath.Join(root, "launchctl.log")}
 	bin := filepath.Join(root, "bin")
 	if err := os.MkdirAll(bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	fake := filepath.Join(bin, "systemctl")
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\necho \"$@\" >> '"+d.systemctl+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// The stand-in launchctl remembers whether the service was put in ("bootstrap") or taken out ("bootout"),
+	// and answers "print" the way launchd does: for the desktop session always, for the service only while
+	// it is in, and never for the background session.
+	loaded := filepath.Join(root, "launchctl.loaded")
+	fakeLaunchctl := filepath.Join(bin, "launchctl")
+	launchScript := "#!/bin/sh\necho \"$@\" >> '" + d.launchctl + "'\n" +
+		"case \"$1\" in\n" +
+		"  bootstrap) : > '" + loaded + "' ;;\n" +
+		"  bootout) rm -f '" + loaded + "' ;;\n" +
+		"  print)\n" +
+		"    case \"$2\" in\n" +
+		"      gui/*/*) [ -f '" + loaded + "' ] ;;\n" +
+		"      user/*/*) exit 1 ;;\n" +
+		"    esac ;;\n" +
+		"esac\n"
+	if err := os.WriteFile(fakeLaunchctl, []byte(launchScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", root)
@@ -65,6 +137,9 @@ func startStubDaemon(t *testing.T, atRisk func() []atRiskThread) stubDaemon {
 	t.Setenv("PATH", bin)
 	if got, err := exec.LookPath("systemctl"); err != nil || got != fake {
 		t.Fatalf("the real systemctl is within reach (%q, %v): not running this test", got, err)
+	}
+	if got, err := exec.LookPath("launchctl"); err != nil || got != fakeLaunchctl {
+		t.Fatalf("the real launchctl is within reach (%q, %v): not running this test", got, err)
 	}
 
 	sock := getPaths().localSock()
@@ -219,7 +294,7 @@ func TestInstallDoesNotRestartThreadsAtWorkUnlessTold(t *testing.T) {
 	risky := []atRiskThread{watchThread}
 	d := startStubDaemon(t, func() []atRiskThread { return risky })
 	installed := filepath.Join(d.root, ".local", "bin", "agentc")
-	unit := filepath.Join(d.root, "cfg", "systemd", "user", "agentc.service")
+	unit := d.serviceFile()
 
 	// Sent over ssh or run by a script: nobody to ask, so nothing happens.
 	var code int
@@ -231,7 +306,7 @@ func TestInstallDoesNotRestartThreadsAtWorkUnlessTold(t *testing.T) {
 		!strings.Contains(out, "Nothing was changed.") {
 		t.Fatalf("output:\n%s", out)
 	}
-	if calls := d.systemctlCalls(t); calls != nil {
+	if calls := d.serviceCalls(t); calls != nil {
 		t.Fatalf("the service was touched: %q", calls)
 	}
 	for _, f := range []string{installed, unit} {
@@ -248,10 +323,7 @@ func TestInstallDoesNotRestartThreadsAtWorkUnlessTold(t *testing.T) {
 	if !strings.Contains(out, "Restarting anyway (--force).") {
 		t.Fatalf("output:\n%s", out)
 	}
-	calls := d.systemctlCalls(t)
-	if len(calls) != 3 || calls[2] != "--user restart agentc.service" {
-		t.Fatalf("systemctl calls: %q", calls)
-	}
+	d.assertRestarted(t, false)
 	for _, f := range []string{installed, unit} {
 		if _, err := os.Stat(f); err != nil {
 			t.Fatalf("%s is missing after the install: %v", f, err)
@@ -260,14 +332,12 @@ func TestInstallDoesNotRestartThreadsAtWorkUnlessTold(t *testing.T) {
 
 	// Nothing at work any more: no question, no --force needed.
 	risky = nil
-	_ = os.Remove(d.systemctl)
+	d.forgetServiceCalls()
 	out = captureStdout(t, func() { code = install(nil) })
 	if code != 0 || strings.Contains(out, "would interrupt") {
 		t.Fatalf("exit code %d, output:\n%s", code, out)
 	}
-	if calls := d.systemctlCalls(t); len(calls) != 3 {
-		t.Fatalf("systemctl calls: %q", calls)
-	}
+	d.assertRestarted(t, true)
 }
 
 func TestInstallOverAnOlderDaemonGoesAhead(t *testing.T) {
@@ -279,9 +349,7 @@ func TestInstallOverAnOlderDaemonGoesAhead(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code %d, output:\n%s", code, out)
 	}
-	if calls := d.systemctlCalls(t); len(calls) != 3 || calls[2] != "--user restart agentc.service" {
-		t.Fatalf("systemctl calls: %q", calls)
-	}
+	d.assertRestarted(t, false)
 }
 
 func TestStatusShowsWhatARestartWouldInterrupt(t *testing.T) {

@@ -55,6 +55,20 @@ jobs:
       - name: The daemon as a real launchd service
         if: ${{ !cancelled() }}
         run: scripts/mac-service-check.sh
+      - name: The installer script, start to finish
+        if: ${{ !cancelled() }}
+        run: |
+          # No tunnel: a build machine must not open an address on the internet.
+          mkdir -p ~/.config/agentc
+          printf '{"port": 19473, "tunnel": "none"}\n' > ~/.config/agentc/config.json
+          ./install-mac.sh < /dev/null
+          ~/.local/bin/agentc status
+          launchctl print "gui/$(id -u)/dev.agentc.agentc" | grep -E '^\s*(state|pid) = '
+          ./install-mac.sh --uninstall
+          if launchctl print "gui/$(id -u)/dev.agentc.agentc" >/dev/null 2>&1; then echo "the service is still there"; exit 1; fi
+          test ! -e ~/.local/bin/agentc
+          test ! -e ~/Library/LaunchAgents/dev.agentc.agentc.plist
+          pkill -f 'tmux -S .*agentc' || true
       - name: The daemon for this kind of Mac
         if: ${{ !cancelled() }}
         working-directory: daemon

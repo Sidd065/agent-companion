@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { openExternalSafe } from './shell.js';
-import { installMacBundle } from './updater-mac.js';
+import { installMacBundle, removeTree } from './updater-mac.js';
 import {
   compareVersions,
   detectInstallKind,
@@ -204,7 +204,7 @@ export class Updater {
     if (!expected) throw new Error(`The release publishes no checksum for ${asset.name}`);
 
     fs.mkdirSync(this.updatesDir, { recursive: true, mode: 0o700 });
-    for (const old of fs.readdirSync(this.updatesDir)) fs.rmSync(path.join(this.updatesDir, old), { recursive: true, force: true });
+    for (const old of fs.readdirSync(this.updatesDir)) removeTree(path.join(this.updatesDir, old));
     const target = path.join(this.updatesDir, asset.name);
     const part = `${target}.part`;
 

@@ -9,6 +9,9 @@ with one side empty is either work to be done or a decision, and the note says w
 
 ✓ is there · — is not there · the note says what is different or why.
 
+"Laptop" is the desktop app, on Linux and on macOS: one program, the same features on both. Where the two
+differ it is in how a thing is done, not whether (see [macOS](#macos)).
+
 ## A thread
 
 | What you can do | Phone | Laptop | Notes |
@@ -28,7 +31,7 @@ with one side empty is either work to be done or a decision, and the note says w
 | Search threads and what was said in them | ✓ | ✓ | |
 | Notes on a thread | ✓ | ✓ | Kept on the device. |
 | Pin, archive, mark as settled | ✓ | ✓ | |
-| Snooze a thread | — | ✓ | Not planned for the phone. |
+| Snooze a thread | — | — | The laptop's command palette can set a time ("Snooze Current Thread for 1 Hour"), but nothing acts on it: the thread stays where it is, on both apps. To be finished or taken out. |
 
 ## Reading what the agent does
 
@@ -58,10 +61,11 @@ with one side empty is either work to be done or a decision, and the note says w
 | --- | :-: | :-: | --- |
 | Open a shared terminal, type, resize | ✓ | ✓ | The same tmux terminal can be open on both at once. |
 | Open a link, also one that wraps over several rows | ✓ | ✓ | Phone: the Links list. Laptop: a click. |
-| Select and copy any number of lines | ✓ | ✓ | Phone: the Select text page (⋮, or the last entry of the long-press menu). Laptop: the mouse, Ctrl+Shift+C. |
-| Paste | ✓ | ✓ | |
+| Select and copy any number of lines | ✓ | ✓ | Phone: the Select text page (⋮, or the last entry of the long-press menu). Laptop: the mouse; Ctrl+Shift+C, or ⌘C on a Mac. |
+| Paste | ✓ | ✓ | Laptop: Ctrl+Shift+V (⌘V on a Mac), the right-click menu, and on Linux a middle click. |
+| Paste a command or a code block from the thread at the prompt, without running it | — | ✓ | Laptop: right-click the code block or the command. Not planned for the phone, where a long-press copies. |
 | Attach again by itself after the connection was lost | ✓ | ✓ | |
-| Rename a terminal | ✓ | — | To do on the laptop. |
+| Rename a terminal | ✓ | ✓ | Laptop: right-click the terminal or its tab. |
 
 ## Connection, restarts and updates
 
@@ -72,7 +76,7 @@ with one side empty is either work to be done or a decision, and the note says w
 | Notifications raised while the app was away are shown on return | ✓ | ✓ | |
 | Notifications while the app is closed | ✓ | — | Phone: push. The laptop app has to be running. |
 | A thread that a restart cut off says what it lost and is marked Interrupted | ✓ | ✓ | The agent is told with the next message. |
-| The app updates itself | — | ✓ | Phone: install the new APK over the old one. |
+| The app updates itself | — | ✓ | Linux: the `.deb` (asks for the password once) and the AppImage. macOS: the app in Applications. Phone: install the new APK over the old one. |
 
 ## Files on the computer
 
@@ -96,6 +100,64 @@ with one side empty is either work to be done or a decision, and the note says w
 | Projects: add a folder, clone, start a repository; scripts | — | ✓ | The phone lists projects. |
 | Several colour themes and a key bindings editor | — | ✓ | The phone has light, dark and the system's colours. |
 | Which notifications to get | ✓ | ✓ | |
+
+## Right-click menus (laptop)
+
+Everything on screen answers a right-click with what can be done with it, in the state it is in. The menus
+are the system's own. Nothing is only in a menu: each entry is also a button, a shortcut or a command
+somewhere else, except the two rows marked ✓ for the laptop above that had no place before (renaming a
+terminal, pasting from the thread into the terminal). A text field keeps the editing menu (spelling, Cut,
+Copy, Paste).
+
+| Right-click on | What the menu offers |
+| --- | --- |
+| A thread (its row in the sidebar, its title in the title bar) | Open · Rename · Pin · Settle · New thread in this folder · Fork · Hand off to another agent · Continue in a terminal · Compact context · Show folder in Files · Export as Markdown · Copy its title, folder path, branch name or thread ID · Archive · Delete |
+| A project | New thread in it · Show only its threads · Show folder in Files · Open a terminal there · Copy folder path |
+| A computer (its chip in the sidebar, its name in a thread's header) | New thread on it · Show only its threads · Reconnect · Health and processes · Copy address · Rename, unpair |
+| The sidebar itself | New thread · Add a project · Pair a computer · Group threads by project · Keep working threads in their own section · Archived threads |
+| A message | What is under the pointer first: a link (open, copy its address), a code block (copy, paste into the terminal, quote), a picture (open, copy, save), the selection (copy, quote). Then the message: copy it as written or as plain text, quote it, save a reply as a file. Then: fork from here, rewind to here |
+| A step of the agent's work | Copy the command or the output · Paste the command into the terminal · Quote the output · Open the file in Files · Copy its path · Expand, collapse, show the whole output |
+| What a turn changed | Show what it changed · Put the folder back to before it |
+| The thread, between messages | Find in this thread · Go to the latest message · Show or hide all steps · Export as Markdown |
+| A file or folder | Open · Mention in my message · Copy its path, its path from the thread's folder, its name · New thread or terminal in a folder · Rename · Delete |
+| The file list | New file · New folder · Upload a file · New thread or terminal here · Copy folder path · Show hidden files · Refresh |
+| A line of an open file | Copy the line, or its path and line number · Quote it in my message |
+| A tab of the side panel | Close · Close other tabs · Close all · Reopen closed tab · Use the whole window |
+| A terminal, and its tab | Copy · Paste · Select everything on screen · Quote the selection · Copy folder path · New terminal · Rename · End |
+| A command left running in the background | Show or hide its output · Copy the command or the output · Paste the command into the terminal · Stop it |
+| A scheduled task | Run now · Edit · Pause or resume · Copy its prompt or schedule · Delete |
+| Something attached to the message being written | Turn a quote into text · Copy · Remove |
+| The line that says the connection is down | Try again now · Computers and pairing · Copy what it says |
+
+## macOS
+
+The daemon and the laptop app run on macOS (Apple silicon and Intel) with the same features as on Linux.
+What is done differently there:
+
+| | Linux | macOS |
+| --- | --- | --- |
+| What keeps the daemon running | a systemd user service | a launchd agent of the user (`dev.agentc.agentc`); `agentc install` sets up either |
+| Where the daemon's log is | the journal | `~/Library/Logs/agentc/agentc.log` |
+| Running while nobody is logged in | `loginctl enable-linger` | not without a login at the Mac's screen: installed over ssh alone, it runs until the Mac restarts |
+| Shortcuts | on Ctrl | on ⌘, written as Mac menus write them. Control is left to text fields and the shell. "Previous thread" is ⌃Tab |
+| Copy and paste in a terminal | Ctrl+Shift+C / Ctrl+Shift+V, a middle click | ⌘C / ⌘V |
+| The menu bar | hidden | at the top of the screen, as for every Mac program |
+| "Keep running when the window is closed" | in the system tray | in the Dock |
+| Memory pressure in the health view | PSI figures | not measured by macOS; the view says so |
+| "Open in editor" (Advanced) | the editor's command | the editor by its name |
+| Deleting a file from the Files panel | to the trash | to the Trash (`~/.Trash`); a file on another disk is deleted for good, after asking a second time |
+| Packages | `.deb`, AppImage | the app in a `.dmg`, and a `.zip` for its self-update. Not signed with an Apple Developer ID: macOS asks before the first start of a downloaded copy |
+
+How the macOS side is checked: nobody who works on this has a Mac at hand, so it is built and tested on
+GitHub's Mac machines (`.github/workflows/macos.yml`; see the README's Tests). That covers the daemon, the
+real launchd service, the app's tests and the packaged app replacing itself. It does not cover what only a
+person at a Mac sees:
+
+- how the app looks there (the title bar beside the window buttons, the menus, the Dock icon);
+- the first start of a downloaded copy, with macOS asking whether to open it;
+- notifications as macOS shows them, and their click bringing the window back;
+- the terminal with real keys (the tests that press them need `xdotool`, which is Linux-only);
+- a Mac reached only over ssh, with nobody logged in at its screen.
 
 ## Laptop only, behind Settings → Advanced
 

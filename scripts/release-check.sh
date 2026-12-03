@@ -14,21 +14,29 @@
 #                                            only the files of a release, as they will be downloaded: checksums,
 #                                            one version everywhere, the phone app's signing key, and the
 #                                            everyday-use tests against the laptop app from its .deb and from its
-#                                            AppImage with the agentc binary beside them (about 5 minutes)
+#                                            AppImage with the agentc binary beside them (about 5 minutes).
+#                                            The macOS files (built by the macOS workflow, see the README) have
+#                                            to be there too, in the same version; they are tested on a Mac by
+#                                            that workflow, not here.
+#   scripts/release-check.sh --packaged DIR --without-macos
+#                                            for a release that deliberately has no macOS files
 #
-# Needs: go, node and npm, xvfb-run, a JDK and the Android SDK (ANDROID_HOME), tmux, git; --packaged also dpkg-deb.
+# Needs: go, node and npm, xvfb-run, a JDK and the Android SDK (ANDROID_HOME), tmux, git; --packaged also dpkg-deb
+# and unzip.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 QUICK=0
 OLD_DAEMON=""
 PACKAGED=""
+WITHOUT_MACOS=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --quick) QUICK=1; shift ;;
     --old-daemon) OLD_DAEMON="${2:-}"; shift 2 ;;
     --packaged) PACKAGED="${2:-}"; shift 2 ;;
-    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --without-macos) WITHOUT_MACOS=1; shift ;;
+    -h|--help) sed -n '2,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2 ;;
   esac
 done
@@ -95,8 +103,33 @@ packaged_files() {
     [[ -f "$PACKAGED/$f" ]] || { echo "missing: $f"; missing=1; }
     [[ "$f" == SHA256SUMS ]] || grep -q "  $f\$" "$PACKAGED/SHA256SUMS" || { echo "not in SHA256SUMS: $f"; missing=1; }
   done
+  # The macOS side: the daemon and the laptop app for both kinds of Mac. A release without them is a decision
+  # (--without-macos), not something to slip through: the Mac app looks for its update by exactly these names.
+  local mac_files=(agentc-darwin-arm64 agentc-darwin-amd64 "Agent-Companion-${v}-mac-arm64.dmg" "Agent-Companion-${v}-mac-arm64.zip" "Agent-Companion-${v}-mac-x64.dmg" "Agent-Companion-${v}-mac-x64.zip")
+  if [[ "$WITHOUT_MACOS" == "1" ]]; then
+    echo "macOS files: left out on request (--without-macos)"
+  else
+    for f in "${mac_files[@]}"; do
+      [[ -f "$PACKAGED/$f" ]] || { echo "missing: $f (from the macOS workflow's artifacts; --without-macos for a release that has none)"; missing=1; }
+      grep -q "  $f\$" "$PACKAGED/SHA256SUMS" || { echo "not in SHA256SUMS: $f"; missing=1; }
+    done
+  fi
   [[ "$missing" == "0" ]] || return 1
   (cd "$PACKAGED" && sha256sum -c SHA256SUMS) || return 1
+  if [[ "$WITHOUT_MACOS" != "1" ]]; then
+    file "$PACKAGED/agentc-darwin-arm64" | grep -q "Mach-O.*arm64" || { echo "agentc-darwin-arm64 is not a program for Apple silicon"; return 1; }
+    file "$PACKAGED/agentc-darwin-amd64" | grep -q "Mach-O.*x86_64" || { echo "agentc-darwin-amd64 is not a program for an Intel Mac"; return 1; }
+    local arch got
+    for arch in arm64 amd64; do
+      grep -a -q -F "$v" "$PACKAGED/agentc-darwin-$arch" || { echo "agentc-darwin-$arch does not carry version $v"; return 1; }
+    done
+    # The app inside each archive must say the release's version: the running app refuses an update that does not.
+    for arch in arm64 x64; do
+      got="$(unzip -p "$PACKAGED/Agent-Companion-${v}-mac-${arch}.zip" 'Agent Companion.app/Contents/Info.plist' 2>/dev/null | tr -d '\n' | sed -n 's/.*<key>CFBundleShortVersionString<\/key>[[:space:]]*<string>\([^<]*\)<\/string>.*/\1/p')"
+      [[ "$got" == "$v" ]] || { echo "the Mac app for $arch says version '$got', not $v"; return 1; }
+    done
+    echo "macOS: the daemon and the app for Apple silicon and Intel, version $v"
+  fi
   # One version everywhere.
   [[ "$(dpkg-deb -f "$PACKAGED/agent-companion_${v}_amd64.deb" Version)" == "$v" ]] || { echo "the .deb says version $(dpkg-deb -f "$PACKAGED/agent-companion_${v}_amd64.deb" Version)"; return 1; }
   file "$PACKAGED/agentc-linux-arm64" | grep -q aarch64 || { echo "agentc-linux-arm64 is not an arm64 program"; return 1; }

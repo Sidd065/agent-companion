@@ -215,7 +215,15 @@ class H(http.server.BaseHTTPRequestHandler):
         else:
             self.send_response(404)
             self.end_headers()
-srv = http.server.HTTPServer((host, int(port)), H)
+import socket, socketserver
+class Server(http.server.HTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        note("bound")
+        self.server_name = socket.getfqdn(self.server_address[0])
+        self.server_port = self.server_address[1]
+        note("named " + self.server_name)
+srv = Server((host, int(port)), H)
 note("listening")
 srv.serve_forever()
 `
