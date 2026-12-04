@@ -1155,7 +1155,7 @@ fun TurnRow(item: Item, actions: TranscriptActions? = null) {
     val t = item.turn ?: return
     val label = when (t.stopReason) {
         "end_turn" -> "Done"
-        "cancelled" -> "Interrupted"
+        "cancelled" -> if (t.stoppedBy.isNotBlank()) "Stopped by ${t.stoppedBy}, through a shared link" else "Interrupted"
         "max_tokens" -> "Stopped: output limit"
         "max_turn_requests" -> "Stopped: turn limit"
         "refusal" -> "Refused"

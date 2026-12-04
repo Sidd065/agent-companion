@@ -256,6 +256,7 @@ type Session struct {
 	agy        agyRunState // agy's run state from its agent state stream
 	autoFrom   int         // transcript length when the agent started its own turn
 	autoCancel          bool // the user stopped the agent's own turn
+	stoppedBy           string // the name on the share link whose holder asked for the turn in progress to stop
 	awaitAck            bool // a prompt went to agy, which hasn't produced output since
 	deferredDone        bool // a turn ended with background tasks/subagents active; emit "done" once fully idle
 	pendingTurnProgress bool // waiting for agy state stream IDLE update to classify turn as "done" vs "progress"
@@ -1615,6 +1616,7 @@ func (s *Session) beginTurnLocked() {
 	s.meta.Attention = ""
 	s.meta.LastError = ""
 	s.lastActivity = time.Now()
+	s.stoppedBy = ""
 }
 
 func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock) {
@@ -1745,7 +1747,12 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 					s.meta.Checkpoints = append(s.meta.Checkpoints, *cp)
 				}
 			}
-			s.queueOpsLocked(s.tr.AddTurn(&Turn{TurnIndex: turnNum, StopReason: res.StopReason, Usage: res.Usage, DurationMs: dur, Checkpoint: cp}))
+			by := ""
+			if res.StopReason == "cancelled" {
+				by = s.stoppedBy
+			}
+			s.stoppedBy = ""
+			s.queueOpsLocked(s.tr.AddTurn(&Turn{TurnIndex: turnNum, StopReason: res.StopReason, Usage: res.Usage, DurationMs: dur, Checkpoint: cp, StoppedBy: by}))
 		}
 	}
 	s.inflight--
@@ -1880,8 +1887,21 @@ func IsPlanArtifact(t *Tool) bool {
 }
 
 // Cancel interrupts the running turn.
-func (s *Session) Cancel() error {
+func (s *Session) Cancel() error { return s.cancel("") }
+
+// CancelBy stops the turn in progress for the holder of a share link. The
+// record of the turn then says that it was them, under the name on the link:
+// its owner did not stop it, and is not to read that they did.
+func (s *Session) CancelBy(name string) error {
+	if strings.TrimSpace(name) == "" {
+		name = "Someone with a link"
+	}
+	return s.cancel(name)
+}
+
+func (s *Session) cancel(by string) error {
 	s.mu.Lock()
+	s.stoppedBy = by
 	p := s.proc
 	id := s.meta.ID
 	if s.autoTurn {

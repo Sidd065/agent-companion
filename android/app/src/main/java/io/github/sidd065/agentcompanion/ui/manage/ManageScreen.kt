@@ -299,13 +299,15 @@ fun ManageScreen() {
             if (conn.canShare) {
                 val shareCtx = LocalContext.current
                 val known by conn.sessions.collectAsState()
-                val (links, setLinks) = io.github.sidd065.agentcompanion.ui.chat.rememberShareLinks(conn, null, known.sumOf { it.shares + it.viewers })
+                val linksState = io.github.sidd065.agentcompanion.ui.chat.rememberShareLinks(conn, null, known.sumOf { it.shares + it.viewers })
+                val (links, setLinks) = linksState
                 Block("Shared links") {
                     Text(
                         "Sessions that someone who is not paired can open in a browser. Make a link from a session's menu (Share…).",
                         style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted,
                     )
                     when {
+                        links == null && linksState.failed -> Text("Could not ask ${conn.config.label} for its links. Trying again…")
                         links == null -> Text("Loading…")
                         links.isEmpty() -> Text("No session on ${conn.config.label} is shared.")
                         else -> links.forEach { l ->

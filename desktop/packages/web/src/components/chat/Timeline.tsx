@@ -1021,6 +1021,8 @@ export const Timeline: React.FC<Props> = ({
             const onlySteps = guest && visibleWork.every((w) => w.kind === 'step');
             const turnDur = g.turnItem?.turn?.durationMs ?? 0;
             const wasStopped = g.turnItem?.turn?.stopReason === 'cancelled';
+            // Who stopped it, when it was the holder of a share link and not the owner.
+            const stoppedBy = g.turnItem?.turn?.stoppedBy;
             const turnError = g.turnItem?.turn?.error;
 
             return (
@@ -1137,7 +1139,9 @@ export const Timeline: React.FC<Props> = ({
                         {workExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                         <span>
                           {wasStopped
-                            ? `${guest ? 'Stopped' : 'You stopped'} after ${formatDuration(turnDur)}`
+                            ? stoppedBy && !guest
+                              ? `${stoppedBy} stopped it after ${formatDuration(turnDur)}, through a shared link`
+                              : `${guest ? 'Stopped' : 'You stopped'} after ${formatDuration(turnDur)}`
                             : `Worked for ${formatDuration(turnDur)}`}
                         </span>
                         <span className="text-[11px] opacity-70">

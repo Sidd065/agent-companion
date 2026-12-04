@@ -83,15 +83,25 @@ export const ShareLinkRow: React.FC<{
 function useShareLinks(hostId: string | undefined, sessionId: string | undefined, tick: unknown) {
   const { callHost, pushToast } = useApp();
   const [links, setLinks] = useState<ShareInfo[] | null>(null);
+  // The computer could not be asked. Not known is not the same as none: nothing here may then say that
+  // nobody can see the thread.
+  const [failed, setFailed] = useState(false);
   const [busyId, setBusyId] = useState('');
+
+  // Another thread, another list: the one before is not shown in its place while the new one is fetched.
+  useEffect(() => {
+    setLinks(null);
+    setFailed(false);
+  }, [hostId, sessionId]);
 
   const refresh = useCallback(async () => {
     if (!hostId) return;
     try {
       const got = await callHost<ShareInfo[]>(hostId, 'share.list', sessionId ? { sessionId } : {});
       setLinks(Array.isArray(got) ? got : []);
+      setFailed(false);
     } catch {
-      setLinks((prev) => prev ?? []);
+      setFailed(true);
     }
   }, [callHost, hostId, sessionId]);
 
@@ -127,7 +137,7 @@ function useShareLinks(hostId: string | undefined, sessionId: string | undefined
     [callHost, hostId, pushToast],
   );
 
-  return { links, busyId, refresh, copy, revoke, setLinks };
+  return { links, failed, busyId, refresh, copy, revoke, setLinks };
 }
 
 export const ShareDialog: React.FC = () => {
@@ -158,7 +168,7 @@ export const ShareDialog: React.FC = () => {
     setError('');
   }, [openKey]);
 
-  const { links, busyId, copy, revoke, setLinks } = useShareLinks(
+  const { links, failed, busyId, copy, revoke, setLinks } = useShareLinks(
     shareFor?.hostId,
     shareFor?.sessionId,
     `${session?.shares ?? 0}:${session?.viewers ?? 0}`,
@@ -370,11 +380,18 @@ export const ShareDialog: React.FC = () => {
             </div>
             <div data-testid="share-links-list" className="space-y-1.5">
               {links === null ? (
-                <div className="text-xs text-[var(--text-muted)]">Loading…</div>
+                <div data-testid="share-links-unknown" className="text-xs text-[var(--text-muted)]">
+                  {failed ? `Could not ask ${hostName} for this thread's links. Trying again…` : 'Loading…'}
+                </div>
               ) : links.length === 0 ? (
                 <div className="text-xs text-[var(--text-muted)]">None yet. Nobody but your paired devices can see this thread.</div>
               ) : (
                 links.map((l) => <ShareLinkRow key={l.id} link={l} onCopy={(x) => void copy(x)} onRevoke={(x) => void revoke(x)} busy={busyId === l.id} />)
+              )}
+              {links !== null && failed && (
+                <div data-testid="share-links-stale" className="text-[11px] text-[var(--text-muted)]">
+                  {hostName} cannot be asked right now: this list may be out of date.
+                </div>
               )}
             </div>
           </div>
@@ -405,12 +422,12 @@ export const SharedLinksSection: React.FC = () => {
 };
 
 const HostLinks: React.FC<{ hostId: string; hostName: string; several: boolean; tick: number }> = ({ hostId, hostName, several, tick }) => {
-  const { links, busyId, copy, revoke } = useShareLinks(hostId, undefined, tick);
+  const { links, failed, busyId, copy, revoke } = useShareLinks(hostId, undefined, tick);
   return (
     <div data-testid={`shared-links-${hostId}`} className="space-y-1.5">
       {several && <div className="text-[11px] font-medium text-[var(--text-secondary)]">{hostName}</div>}
       {links === null ? (
-        <div className="text-xs text-[var(--text-muted)]">Loading…</div>
+        <div className="text-xs text-[var(--text-muted)]">{failed ? `Could not ask ${hostName} for its links. Trying again…` : 'Loading…'}</div>
       ) : links.length === 0 ? (
         <div className="text-xs text-[var(--text-muted)]">No thread on {hostName} is shared.</div>
       ) : (

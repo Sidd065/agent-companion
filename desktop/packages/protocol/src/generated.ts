@@ -192,6 +192,7 @@ export interface TurnInfo {
   durationMs: number;
   error?: string;
   checkpoint?: TurnCheckpoint | null;
+  stoppedBy?: string;
 }
 
 export interface TranscriptItem {

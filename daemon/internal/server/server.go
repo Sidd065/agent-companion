@@ -587,7 +587,7 @@ func (s *Server) LocalHandler() http.Handler {
 			writeJSON(w, 404, map[string]any{"error": err.Error()})
 			return
 		}
-		info, err := s.ShareCreate(sid, in.Label, in.Prompt, in.Show, in.TTLSeconds, "the command line")
+		info, err := s.ShareCreate(r.Context(), sid, in.Label, in.Prompt, in.Show, in.TTLSeconds, "the command line")
 		if err != nil {
 			writeJSON(w, 400, map[string]any{"error": err.Error()})
 			return

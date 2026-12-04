@@ -40,9 +40,21 @@ const (
 
 var (
 	shareAgentOnce sync.Once
+	shareAgentDir  string
 	shareAgentBin  string
 	shareAgentErr  error
 )
+
+// The test agent is built once for all the tests here, into a folder of its
+// own. It is removed when they are done: left behind, every run added 5 MB to
+// the temporary folder, which on some machines is a RAM disk with a limit.
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if shareAgentDir != "" {
+		_ = os.RemoveAll(shareAgentDir)
+	}
+	os.Exit(code)
+}
 
 type shareHarness struct {
 	srv       *Server
@@ -63,6 +75,7 @@ func newShareHarness(t *testing.T, page bool) *shareHarness {
 			shareAgentErr = err
 			return
 		}
+		shareAgentDir = dir
 		shareAgentBin = filepath.Join(dir, "fakeacp")
 		if out, err := exec.Command("go", "build", "-o", shareAgentBin, "../../cmd/fakeacp").CombinedOutput(); err != nil {
 			shareAgentErr = err
@@ -541,6 +554,17 @@ func TestShareLink_ToSendStraightToTheAgent(t *testing.T) {
 		t.Errorf("share.cancel: %q", msg)
 	}
 	h.idle(t, sid, 3)
+	// The owner's thread says who stopped it: not the owner. The holder of a link is not told a name.
+	stopped := ownerLog.wait(t, "the end of the stopped turn", func(ev string, d map[string]any) bool {
+		return strings.Contains(asJSON(d), `"stopReason":"cancelled"`)
+	})
+	if !strings.Contains(asJSON(stopped), `"stoppedBy":"Riya"`) {
+		t.Errorf("the owner is not told who stopped the turn: %s", asJSON(stopped))
+	}
+	log.settle(300 * time.Millisecond)
+	if all := log.dump(); !strings.Contains(all, `"stopReason":"cancelled"`) || strings.Contains(all, "stoppedBy") {
+		t.Errorf("what the holder of the link is told about the stopped turn: %s", all)
+	}
 
 	// A question of the agent's they can answer; a request to run something they cannot.
 	time.Sleep(1600 * time.Millisecond)
@@ -724,6 +748,46 @@ func TestShareLink_Ends_WhenRevoked_WhenItRunsOut_AndWithItsSession(t *testing.T
 	}
 	if _, msg := h.owner.try(t, "share.create", map[string]any{"sessionId": sid}); msg == "" {
 		t.Errorf("a deleted session was shared")
+	}
+}
+
+// A conversation that is only in an agent's own records so far (started in a
+// terminal, never opened in an app) is shared like any other: the daemon takes
+// it up, as it does when an app opens it.
+func TestShareLink_AConversationTheDaemonNeverOpened_IsTakenUpWhenItIsShared(t *testing.T) {
+	h := newShareHarness(t, true)
+	home := filepath.Dir(h.work)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	const id = "bbbbbbbb-1111-2222-3333-444444444444"
+	proj := filepath.Join(home, ".claude", "projects", "-work-demo")
+	if err := os.MkdirAll(proj, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"parentUuid":null,"isSidechain":false,"type":"user","uuid":"u1","timestamp":"2026-12-01T10:00:00Z","cwd":"/work/demo","sessionId":"` + id + `","message":{"role":"user","content":"Which train goes to Pune?"}}`,
+		`{"parentUuid":"u1","isSidechain":false,"type":"assistant","uuid":"a1","timestamp":"2026-12-01T10:00:05Z","sessionId":"` + id + `","message":{"role":"assistant","content":[{"type":"text","text":"The Deccan Queen, at 17:10."}]}}`,
+	}
+	if err := os.WriteFile(filepath.Join(proj, id+".jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h.mgr.Get(id) != nil {
+		t.Fatal("the daemon holds the conversation before anyone asked for it")
+	}
+
+	_, linkID, key := h.link(t, id, nil)
+	_, _, snap := h.guest(t, linkID, key)
+	if text := asJSON(snap); !strings.Contains(text, "Which train goes to Pune?") || !strings.Contains(text, "The Deccan Queen, at 17:10.") {
+		t.Errorf("what was said in the conversation is missing: %s", text)
+	}
+	// From now on it is a thread of the owner's like any other, and says that it is shared.
+	if sum := h.owner.call(t, "session.open", map[string]any{"id": id}).(map[string]any); sum["shares"] == nil || int(sum["shares"].(float64)) != 1 {
+		t.Errorf("the session after it was shared: %v", sum)
+	}
+
+	// What is in nobody's records cannot be shared, and the answer says so.
+	res, msg := h.owner.try(t, "share.create", map[string]any{"sessionId": "cccccccc-1111-2222-3333-444444444444"})
+	if msg == "" || !strings.Contains(msg, "cannot be shared") {
+		t.Errorf("a link to a session that does not exist: %v %q", res, msg)
 	}
 }
 

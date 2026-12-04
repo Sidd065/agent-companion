@@ -85,6 +85,9 @@ type Turn struct {
 	DurationMs int64                       `json:"durationMs"`
 	Error      string                      `json:"error,omitempty"`
 	Checkpoint *checkpoints.TurnCheckpoint `json:"checkpoint,omitempty"`
+	// StoppedBy says who stopped the turn when it was not the owner: the name on
+	// the share link whose holder did.
+	StoppedBy string `json:"stoppedBy,omitempty"`
 }
 
 // Op is a transcript mutation streamed to subscribers.

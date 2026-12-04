@@ -258,6 +258,8 @@ data class Turn(
     val durationMs: Long = 0,
     val error: String? = null,
     val checkpoint: TurnCheckpoint? = null,
+    /** Who stopped the turn when it was not the owner: the name on the share link whose holder did. */
+    val stoppedBy: String = "",
 )
 
 @Serializable

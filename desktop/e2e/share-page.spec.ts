@@ -40,6 +40,16 @@ async function ownerSends(text: string): Promise<void> {
   await expect(owner.getByTestId('composer-stop-btn')).toBeHidden({ timeout: 30_000 });
 }
 
+/**
+ * How many of the user's messages the page shows, once it shows the thread as far as its owner has it. (Counting
+ * right after the page opened counted nothing now and then: the page was there, the thread not yet.)
+ */
+async function saidOnPage(page: Page): Promise<number> {
+  const said = await owner.getByTestId('user-message').count();
+  await expect(page.getByTestId('user-message')).toHaveCount(said, { timeout: 30_000 });
+  return said;
+}
+
 /** The id of a link, from the link. */
 const linkId = (url: string) => new URL(url).pathname.replace(/^.*\/s\//, '');
 
@@ -191,7 +201,7 @@ test.describe.serial('a share link in a browser', () => {
     const { page, problems } = await openLink(link.url);
     await expect(page.getByTestId('share-access')).toHaveText('You can send messages');
     await expect(page.getByTestId('share-composer-note')).toContainText('as Riya');
-    const before = await page.getByTestId('user-message').count();
+    const before = await saidOnPage(page);
 
     await page.getByTestId('share-composer').fill('Hello from the browser');
     await page.getByTestId('share-send').click();
@@ -225,6 +235,10 @@ test.describe.serial('a share link in a browser', () => {
     await page.getByTestId('share-stop').click();
     await expect(page.getByTestId('share-stop')).toHaveCount(0);
     await expect(page.getByTestId('share-status')).toContainText('Live');
+    // The owner's thread says who stopped it: it was not the owner.
+    await expect(owner.getByTestId('work-log-toggle').last()).toContainText('Riya stopped it after');
+    await expect(owner.getByTestId('work-log-toggle').last()).toContainText('through a shared link');
+    await expect(page.locator('body')).not.toContainText('stopped it');
     await page.screenshot({ path: test.info().outputPath('share-write.png') });
     expect(problems).toEqual([]);
   });
@@ -248,7 +262,10 @@ test.describe.serial('a share link in a browser', () => {
     await expect(page.getByTestId('user-message')).toHaveCount(0);
 
     const good = await makeLink();
-    const flipped = good.url.slice(0, -1) + (good.url.endsWith('A') ? 'B' : 'A');
+    // A key with one character changed. Its first one: the last character of a key holds two bits that
+    // mean nothing, so that "A" for "B" there is the same key, and this test failed once in sixteen runs.
+    const key = good.url.split('#')[1];
+    const flipped = good.url.replace(/#.*/, '#' + (key.startsWith('A') ? 'B' : 'A') + key.slice(1));
     for (const bad of [flipped, good.url.replace(/#.*/, ''), good.url.replace(/\/s\/[^#]+/, '/s/AAAAAAAAAAAA')]) {
       const { page: p } = await openLink(bad);
       await expect(p.getByTestId('share-message')).toContainText('This link does not work');
@@ -322,7 +339,7 @@ test.describe.serial('a share link in a browser', () => {
 
     const { page, problems } = await openLink(url);
     await expect(page.getByTestId('share-composer-note')).toContainText('reads each message from Sam');
-    const said = await page.getByTestId('user-message').count();
+    const said = await saidOnPage(page);
     await page.getByTestId('share-composer').fill('Could you also list the hidden files?');
     await page.getByTestId('share-send').click();
 
@@ -377,13 +394,28 @@ test.describe.serial('a share link in a browser', () => {
   test('the page finds its way back when the connection drops', async () => {
     const link = await makeLink();
     const { page } = await openLink(link.url);
-    const before = await page.getByTestId('user-message').count();
+    const before = await saidOnPage(page);
+    // The owner has the thread's links open meanwhile.
+    await owner.keyboard.press('ControlOrMeta+k');
+    await owner.getByTestId('command-palette-input').fill('Share Current');
+    await owner.keyboard.press('Enter');
+    const dialog = owner.getByTestId('share-dialog');
+    await expect(dialog.getByTestId(`share-link-row-${linkId(link.url)}`)).toBeVisible();
+    await expect(dialog.getByTestId('share-links-stale')).toHaveCount(0);
+
     await daemon.stop({ keepTerminals: true });
     await expect(page.getByTestId('share-status')).toContainText('Connection lost', { timeout: 20_000 });
     // What was there stays on the page.
     await expect(page.getByTestId('user-message')).toHaveCount(before);
+    // The owner's list cannot be brought up to date now. It says so, and does not pass for the state of things.
+    await expect(dialog.getByTestId('share-links-stale')).toBeVisible({ timeout: 25_000 });
+    await expect(dialog.getByTestId(`share-link-row-${linkId(link.url)}`)).toBeVisible();
+
     await daemon.start();
     await expect(page.getByTestId('share-status')).toContainText('Live', { timeout: 40_000 });
+    await expect(dialog.getByTestId('share-links-stale')).toHaveCount(0, { timeout: 40_000 });
+    await owner.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
     await expect(owner.getByTestId('composer-textarea')).toBeEnabled({ timeout: 40_000 });
     await ownerSends('Said after the daemon came back');
     await expect(page.getByTestId('user-message').last()).toContainText('Said after the daemon came back', { timeout: 30_000 });

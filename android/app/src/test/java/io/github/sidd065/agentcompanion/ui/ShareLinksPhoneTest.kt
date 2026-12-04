@@ -15,6 +15,7 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.ui.chat.ChatScreen
+import io.github.sidd065.agentcompanion.ui.chat.ShareSheet
 import io.github.sidd065.agentcompanion.ui.chat.shareAccessLabel
 import io.github.sidd065.agentcompanion.ui.chat.shareLifeLabel
 import io.github.sidd065.agentcompanion.ui.chat.shareOpenedLabel
@@ -178,6 +179,22 @@ class ShareLinksPhoneTest : PhoneScreenTestBase() {
     }
 
     @Test
+    fun aTurnThatTheHolderOfALinkStopped_saysThatItWasThem() {
+        val c = box.connect(app).also { conn = it }
+        val id = box.startThread(c, "Stopped from outside", "hello")
+        val link = runBlocking { c.shareCreate(id, "Sam", "direct", "messages", 3600) }
+        val guest = box.guest(link.url).also { guests += it }
+        composeRule.setContent { Harness { ChatScreen(sessionId = id, prefill = "") } }
+        waitFor("the conversation") { shown("hello") }
+
+        assertTrue(guest.call("share.prompt", "text" to "[slow:20000] take your time").contains("\"state\":\"sent\""))
+        waitFor("the guest's message") { shown("Sam · through a shared link") }
+        Thread.sleep(400)
+        guest.call("share.cancel")
+        waitFor("word of who stopped the turn", 30_000) { shown("Stopped by Sam, through a shared link") }
+    }
+
+    @Test
     fun theListOfSessions_saysWhichIsShared_andWhichHasAMessageWaiting() {
         val c = box.connect(app).also { conn = it }
         val id = box.startThread(c, "Shared one", "hello")
@@ -224,6 +241,25 @@ class ShareLinksPhoneTest : PhoneScreenTestBase() {
         waitFor("the link to go") { !tagged("share-link-${toRead.id}") }
         assertTrue(tagged("share-link-${toWrite.id}"))
         assertEquals(listOf(toWrite.id), runBlocking { c.shareList(null) }.map { it.id })
+    }
+
+    @Test
+    fun whenTheComputerCannotBeAsked_theSheetDoesNotSayThatNobodyCanSeeTheSession() {
+        // A daemon of its own, to be stopped: the one the other tests share stays up.
+        val other = TestDaemon.start()
+        var c: HostConnection? = null
+        try {
+            c = other.connect(app)
+            val id = other.startThread(c, "Not known", "hello")
+            runBlocking { c.shareCreate(id, "Riya", "", "messages", 3600) }
+            other.stop()
+            composeRule.setContent { Harness { ShareSheet(c, id, "Not known", skipPermissions = false, shares = 1, viewers = 0, onDismiss = {}) } }
+            waitFor("word that the links are not known", 40_000, passTime = true) { tagged("share-unknown") }
+            assertFalse("on screen: ${textsOnScreen()}", shown("Nobody but your paired devices") || tagged("share-none"))
+        } finally {
+            runCatching { c?.close() }
+            runCatching { other.stop() }
+        }
     }
 
     @Test

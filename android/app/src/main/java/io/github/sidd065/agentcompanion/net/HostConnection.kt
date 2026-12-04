@@ -259,7 +259,8 @@ class HostConnection(
 
     /** The links to one session, or all of this computer's when [sessionId] is null. */
     suspend fun shareList(sessionId: String?): List<ShareInfo> =
-        rpc.call("share.list", params { if (sessionId != null) put("sessionId", sessionId) }).decode(ListSerializer(ShareInfo.serializer()))
+        // Without a connection this gives up soon: whoever shows the list says that it is not known, and asks again.
+        rpc.call("share.list", params { if (sessionId != null) put("sessionId", sessionId) }, connectWaitMs = 4_000).decode(ListSerializer(ShareInfo.serializer()))
 
     /**
      * Makes a link. [send]: "" its holder reads, "ask" they write and each message waits for the owner, "direct"

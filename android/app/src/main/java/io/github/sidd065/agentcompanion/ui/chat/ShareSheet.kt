@@ -59,6 +59,8 @@ import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.ui.components.AppSheet
 import io.github.sidd065.agentcompanion.ui.components.copyText
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
@@ -118,12 +120,35 @@ internal fun ShareLinkRow(link: ShareInfo, showSession: Boolean, onCopy: () -> U
  * on a timer.
  */
 @Composable
-internal fun rememberShareLinks(conn: HostConnection, sessionId: String?, tick: Any?): Pair<List<ShareInfo>?, (List<ShareInfo>) -> Unit> {
+internal fun rememberShareLinks(conn: HostConnection, sessionId: String?, tick: Any?): ShareLinksState {
     var links by remember(conn.config.id, sessionId) { mutableStateOf<List<ShareInfo>?>(null) }
+    var failed by remember(conn.config.id, sessionId) { mutableStateOf(false) }
     LaunchedEffect(conn.config.id, sessionId, tick) {
-        runCatching { conn.shareList(sessionId) }.onSuccess { links = it }.onFailure { if (links == null) links = emptyList() }
+        // Asked again until there is an answer. Without one the links are not known, which is not the same
+        // as there being none.
+        while (true) {
+            try {
+                links = conn.shareList(sessionId)
+                failed = false
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed = true
+            }
+            delay(3000)
+        }
     }
-    return links to { links = it }
+    return ShareLinksState(links, failed) { links = it }
+}
+
+/**
+ * The links as far as they are known: [links] is null until the computer has answered once, and [failed] says
+ * that it could not be asked last time (what is listed may then be out of date).
+ */
+internal class ShareLinksState(val links: List<ShareInfo>?, val failed: Boolean, val set: (List<ShareInfo>) -> Unit) {
+    operator fun component1() = links
+    operator fun component2() = set
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -140,7 +165,8 @@ fun ShareSheet(conn: HostConnection, sessionId: String, title: String, skipPermi
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var made by remember { mutableStateOf<ShareInfo?>(null) }
-    val (links, setLinks) = rememberShareLinks(conn, sessionId, shares to viewers)
+    val linksState = rememberShareLinks(conn, sessionId, shares to viewers)
+    val (links, setLinks) = linksState
     val focus = LocalFocusManager.current
     // What was just made is shown where it can be seen, also on a small screen or under large type.
     val madeView = remember { BringIntoViewRequester() }
@@ -245,6 +271,10 @@ fun ShareSheet(conn: HostConnection, sessionId: String, title: String, skipPermi
             HorizontalDivider(Modifier.padding(vertical = 14.dp))
             Text("Links to this session" + (links?.let { " (${it.size})" } ?: ""), style = MaterialTheme.typography.labelLarge)
             when {
+                links == null && linksState.failed -> Text(
+                    "Could not ask ${conn.config.label} for this session's links. Trying again…",
+                    style = MaterialTheme.typography.bodySmall, color = ex.warning, modifier = Modifier.testTag("share-unknown"),
+                )
                 links == null -> Text("Loading…", style = MaterialTheme.typography.bodySmall, color = ex.muted)
                 links.isEmpty() -> Text("None yet. Nobody but your paired devices can see this session.", style = MaterialTheme.typography.bodySmall, color = ex.muted, modifier = Modifier.testTag("share-none"))
                 else -> links.forEach { l ->
@@ -261,6 +291,9 @@ fun ShareSheet(conn: HostConnection, sessionId: String, title: String, skipPermi
                         },
                     )
                 }
+            }
+            if (links != null && linksState.failed) {
+                Text("${conn.config.label} cannot be asked right now: this list may be out of date.", style = MaterialTheme.typography.labelSmall, color = ex.warning)
             }
             Spacer(Modifier.height(8.dp))
         }

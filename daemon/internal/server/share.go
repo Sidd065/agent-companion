@@ -160,12 +160,14 @@ func (s *Server) shareInfo(l core.ShareLink) ShareInfo {
 }
 
 // ShareCreate makes a link (for the apps' method and for the CLI).
-func (s *Server) ShareCreate(sessionID, label, prompt, show string, ttlSec int64, by string) (ShareInfo, error) {
+func (s *Server) ShareCreate(ctx context.Context, sessionID, label, prompt, show string, ttlSec int64, by string) (ShareInfo, error) {
 	if !shareweb.Available() {
 		return ShareInfo{}, errors.New("this daemon was built without the page that share links open")
 	}
-	if s.Mgr.Get(sessionID) == nil {
-		return ShareInfo{}, errors.New("unknown session (open it once before sharing it)")
+	// A link leads to a session the daemon holds. A conversation that is only in
+	// an agent's own records so far is taken up first, as opening it in an app does.
+	if _, err := s.sessionWith(ctx, sessionID, nil); err != nil {
+		return ShareInfo{}, fmt.Errorf("this session cannot be shared: %w", err)
 	}
 	l, err := s.Mgr.Shares.Create(sessionID, label, prompt, show, time.Duration(ttlSec)*time.Second, by)
 	if err != nil {
@@ -208,13 +210,20 @@ func (s *Server) findSession(ctx context.Context, named string) (string, error) 
 	}
 	var found []core.Summary
 	for _, sum := range s.Mgr.List(ctx, false) {
-		if strings.Contains(strings.ToLower(sum.Title), strings.ToLower(named)) && s.Mgr.Get(sum.ID) != nil {
+		if sum.ID == named {
+			return named, nil
+		}
+		if strings.Contains(strings.ToLower(sum.Title), strings.ToLower(named)) {
 			found = append(found, sum)
 		}
 	}
 	switch len(found) {
 	case 0:
-		return "", fmt.Errorf("no session with %q in its name (one that was never opened here cannot be shared)", named)
+		// Not a name, then: the id of a conversation the list does not show, perhaps.
+		if _, err := s.sessionWith(ctx, named, nil); err == nil {
+			return named, nil
+		}
+		return "", fmt.Errorf("no session has %q in its name, or as its id", named)
 	case 1:
 		return found[0].ID, nil
 	}
@@ -238,7 +247,7 @@ func (s *Server) registerShareMethods() {
 		if err != nil {
 			return nil, err
 		}
-		return s.ShareCreate(in.SessionID, in.Label, in.Prompt, in.Show, in.TTLSec, c.Device)
+		return s.ShareCreate(ctx, in.SessionID, in.Label, in.Prompt, in.Show, in.TTLSec, c.Device)
 	}
 	m["share.list"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
@@ -523,7 +532,7 @@ func (g *guest) cancel(ctx context.Context, p json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"ok": true}, ss.Cancel()
+	return map[string]any{"ok": true}, ss.CancelBy(g.link.Label)
 }
 
 func (g *guest) answer(ctx context.Context, p json.RawMessage) (any, error) {
