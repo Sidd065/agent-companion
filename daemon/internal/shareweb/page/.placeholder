@@ -1,0 +1,2 @@
+The page that a share link opens is built into this folder by scripts/build-share-page.sh,
+from desktop/packages/web (its share entry). A daemon built without it does not offer share links.

@@ -5,6 +5,7 @@ import {
   MAX_FRAGMENT,
   MAX_LOGICAL_MESSAGE,
   MODE_CONNECT,
+  type HandshakeMode,
   NoiseInitiator,
   type NoiseKeyPair,
   type NoiseSession,
@@ -17,7 +18,8 @@ export interface SecureSocketOptions {
   daemonKey: Uint8Array;
   deviceKeys: NoiseKeyPair;
   hello: WireHello;
-  mode?: 'conn' | 'pair';
+  mode?: HandshakeMode;
+  /** The pairing code's id, or the share link's. */
   pairId?: string;
   psk?: Uint8Array | null;
   handshakeTimeoutMs?: number;
@@ -74,7 +76,7 @@ export class SecureSocket {
           this.opts.deviceKeys,
           this.opts.daemonKey,
           prologue(mode, pairId),
-          mode === 'pair' ? (this.opts.psk ?? null) : null,
+          mode === 'pair' || mode === 'share' ? (this.opts.psk ?? null) : null,
         );
         this.initiator = init;
         const helloPayload = encoder.encode(JSON.stringify({ ...this.opts.hello, v: this.opts.hello.v || 1 }));

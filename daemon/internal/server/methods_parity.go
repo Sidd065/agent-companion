@@ -42,6 +42,9 @@ var Capabilities = []string{
 	"providers.agy.gemini",
 	"providers.claude.setupToken",
 	"search.fulltext",
+	// A session can be shown to someone who is not paired, through a link
+	// (share.go). Left out by a daemon built without the page a link opens.
+	"share.links",
 	"customModels",
 	"tunnel.cloudflare",
 	"notifications.filter",

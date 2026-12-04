@@ -21,6 +21,9 @@ export const FLAG_BINARY = 2;
 export const PROLOGUE_PREFIX = 'agentc/1 ';
 export const MODE_CONNECT = 'conn';
 export const MODE_PAIR = 'pair';
+/** The holder of a share link: the pairing pattern, with the key the link carries (see share.ts). */
+export const MODE_SHARE = 'share';
+export type HandshakeMode = typeof MODE_CONNECT | typeof MODE_PAIR | typeof MODE_SHARE;
 
 export interface NoiseKeyPair {
   privateKey: Uint8Array;
@@ -30,9 +33,9 @@ export interface NoiseKeyPair {
 const EMPTY = new Uint8Array(0);
 const encoder = new TextEncoder();
 
-export function prologue(mode: 'conn' | 'pair', pairId = ''): Uint8Array {
-  if (mode === MODE_PAIR) {
-    return encoder.encode(`${PROLOGUE_PREFIX}${MODE_PAIR}\n${pairId}`);
+export function prologue(mode: HandshakeMode, pairId = ''): Uint8Array {
+  if (mode === MODE_PAIR || mode === MODE_SHARE) {
+    return encoder.encode(`${PROLOGUE_PREFIX}${mode}\n${pairId}`);
   }
   return encoder.encode(`${PROLOGUE_PREFIX}${MODE_CONNECT}\n`);
 }

@@ -8,6 +8,11 @@
 //     the pairing secret; its static key is then registered as a device.
 //   - Connecting: Noise_IK_25519_ChaChaPoly_SHA256. Only registered device keys
 //     are accepted, and only the real daemon can complete the handshake.
+//   - A share link (a browser page for someone who is not paired): the pairing
+//     pattern again, Noise_IKpsk1, with the key the link carries after its "#".
+//     Whoever holds the link can complete the handshake, as often as they like
+//     until the link ends; nothing is registered, and the connection reaches
+//     one session and no more (the server sees to that, not this package).
 //
 // After the handshake every WebSocket message is one Noise transport message
 // whose plaintext is [flags][data]; flags bit0 = final fragment, bit1 = binary.
@@ -38,12 +43,17 @@ const (
 	ProloguePrefix = "agentc/1 "
 	ModeConnect    = "conn"
 	ModePair       = "pair"
+	ModeShare      = "share"
 )
 
-// Prologue returns the handshake prologue for a mode.
+// Prologue returns the handshake prologue for a mode. pairID is the pairing
+// code's id, or the share link's.
 func Prologue(mode, pairID string) []byte {
-	if mode == ModePair {
+	switch mode {
+	case ModePair:
 		return []byte(ProloguePrefix + ModePair + "\n" + pairID)
+	case ModeShare:
+		return []byte(ProloguePrefix + ModeShare + "\n" + pairID)
 	}
 	return []byte(ProloguePrefix + ModeConnect + "\n")
 }

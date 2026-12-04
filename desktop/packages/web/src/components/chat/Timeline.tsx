@@ -164,7 +164,8 @@ function renderLinkifiedText(
 const ToolRow: React.FC<{
   item: TranscriptItem;
   defaultOpen?: boolean;
-  onCite: (label: string, content: string) => void;
+  /** Puts output into the message being written. Left out where there is no such message (a shared thread). */
+  onCite?: (label: string, content: string) => void;
   /** Asks the host for the whole item; the thread holds a shortened copy of anything large. */
   onLoadFull?: (itemId: string) => Promise<TranscriptItem | null>;
   /** For the right-click menu: say "copied", hand text to the terminal, show a file. */
@@ -258,7 +259,7 @@ const ToolRow: React.FC<{
               copied: (what) => onCopied?.(what),
               toggle: () => setOpen((v) => !v),
               copyOutput: () => void copyOutput().then(() => onCopied?.('Output')),
-              quoteOutput: () => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``),
+              quoteOutput: () => onCite?.(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``),
               showAll: () => void (shortened ? loadFull().then((got) => got && setShowAll(true)) : setShowAll(true)),
               pasteIntoTerminal: (text) => onPasteToTerminal?.(text),
               openFile: (path) => onOpenFile?.(path),
@@ -411,14 +412,16 @@ const ToolRow: React.FC<{
                       {copied ? <Check className="w-3 h-3 text-[var(--success)]" /> : <Copy className="w-3 h-3" />}
                       {copied ? 'Copied' : 'Copy'}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
-                    >
-                      <Quote className="w-3 h-3" />
-                      Cite
-                    </button>
+                    {onCite && (
+                      <button
+                        type="button"
+                        onClick={() => onCite(`${tool.name || 'Tool'} output`, `\`\`\`\n${outStr.slice(0, 1500)}\n\`\`\``)}
+                        className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer"
+                      >
+                        <Quote className="w-3 h-3" />
+                        Cite
+                      </button>
+                    )}
                   </span>
                 </div>
                 <pre
@@ -610,6 +613,12 @@ interface Props {
   findQuery: string;
   activeMatchIdx: number;
   onMatchCountChange?: (count: number) => void;
+  /**
+   * Set on the page a share link opens (src/share): the thread is shown to someone who is not its owner.
+   * Nothing that acts on the session or on the computer is offered then (fork, rewind, revert, quoting into
+   * the message box, the terminal, files), and the steps such a reader is not shown are counted, not listed.
+   */
+  guest?: boolean;
 }
 
 export const Timeline: React.FC<Props> = ({
@@ -620,6 +629,7 @@ export const Timeline: React.FC<Props> = ({
   findQuery,
   activeMatchIdx,
   onMatchCountChange,
+  guest = false,
 }) => {
   const {
     settings,
@@ -885,6 +895,15 @@ export const Timeline: React.FC<Props> = ({
     },
     [pushToast],
   );
+  /**
+   * Who sent a message, where that is not plain: to the owner, the name on the link a guest sent it through;
+   * to a guest, "You" for their own (the daemon marks those with their link) and who else it is from.
+   */
+  const senderLabel = (it: TranscriptItem): string => {
+    if (guest) return it.link ? 'You' : it.from || 'Owner';
+    return it.from || it.link ? `${it.from || 'A guest'} · through a shared link` : '';
+  };
+
   // The message a thread starts with: there is nothing before it to fork from (the daemon refuses, and says to
   // start a new thread instead), so neither the button nor the menu offers it there.
   const firstUserId = useMemo(() => groups.find((g) => g.userItem)?.userItem?.id, [groups]);
@@ -948,7 +967,7 @@ export const Timeline: React.FC<Props> = ({
       >
         <div className="mx-auto space-y-5" style={{ maxWidth: settings.chatMaxWidth }}>
           {/* Stalled Turn Warning */}
-          {isStalled && (
+          {isStalled && !guest && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--warning)]/50 bg-[var(--warning)]/10 px-3.5 py-2.5 text-xs">
               <div className="flex items-center gap-2 text-[var(--warning)]">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -975,7 +994,13 @@ export const Timeline: React.FC<Props> = ({
 
           {groups.length === 0 && !isRunning && (
             <div className="py-16 text-center text-sm text-[var(--text-muted)]">
-              No messages yet. Type a prompt below or run <code className="font-mono">!command</code>.
+              {guest ? (
+                'Nothing has been said in this session yet.'
+              ) : (
+                <>
+                  No messages yet. Type a prompt below or run <code className="font-mono">!command</code>.
+                </>
+              )}
             </div>
           )}
 
@@ -992,6 +1017,8 @@ export const Timeline: React.FC<Props> = ({
               g.turnItem?.turn?.checkpoint ??
               (g.turnItem?.turn?.turnIndex ? checkpointByTurn.get(g.turnItem.turn.turnIndex) : undefined);
 
+            // What a guest is not shown comes as steps without content: there is nothing to open.
+            const onlySteps = guest && visibleWork.every((w) => w.kind === 'step');
             const turnDur = g.turnItem?.turn?.durationMs ?? 0;
             const wasStopped = g.turnItem?.turn?.stopReason === 'cancelled';
             const turnError = g.turnItem?.turn?.error;
@@ -1009,12 +1036,17 @@ export const Timeline: React.FC<Props> = ({
                     }`}
                   >
                     <div className="max-w-[82%] space-y-1">
+                      {senderLabel(g.userItem) && (
+                        <div data-testid="message-from" className="pr-1 text-right text-[10.5px] text-[var(--text-muted)]">
+                          {senderLabel(g.userItem)}
+                        </div>
+                      )}
                       <div className="rounded-2xl rounded-tr-sm border border-[var(--border-strong)] bg-[var(--bg-elevated)] px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap break-words">
                         {renderLinkifiedText(g.userItem.text, (href) => {
                           if (href.startsWith('http://') || href.startsWith('https://')) {
                             if (window.agentcDesktop) void window.agentcDesktop.openExternal(href);
                             else window.open(href, '_blank', 'noopener,noreferrer');
-                          } else if (href.startsWith('file://')) {
+                          } else if (href.startsWith('file://') && !guest) {
                             const rawP = decodeURIComponent(href.slice('file://'.length)).split('#')[0];
                             const sl = rawP.lastIndexOf('/');
                             openRightTab({
@@ -1057,7 +1089,7 @@ export const Timeline: React.FC<Props> = ({
                           {copiedId === g.userItem.id ? <Check className="w-3 h-3 text-[var(--success)]" /> : <Copy className="w-3 h-3" />}
                           Copy
                         </button>
-                        {g.userItem.id !== firstUserId && (
+                        {!guest && g.userItem.id !== firstUserId && (
                           <button
                             type="button"
                             onClick={() => void handleFork(g.userItem!.id)}
@@ -1067,14 +1099,16 @@ export const Timeline: React.FC<Props> = ({
                             Fork
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRewind(g.userItem!.id)}
-                          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
-                        >
-                          <RotateCcw className="w-3 h-3" />
-                          Rewind
-                        </button>
+                        {!guest && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRewind(g.userItem!.id)}
+                            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)] cursor-pointer"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            Rewind
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -1083,7 +1117,15 @@ export const Timeline: React.FC<Props> = ({
                 {/* Collapsible Work-Log Summary (thinking + tools + plans) */}
                 {visibleWork.length > 0 && (
                   <div className="space-y-1.5">
-                    {hasCompletedTurn && (
+                    {hasCompletedTurn && onlySteps && (
+                      <div data-testid="work-log-summary" className="inline-flex items-center gap-1.5 px-2 py-1 text-xs text-[var(--text-muted)]">
+                        <span>{wasStopped ? `Stopped after ${formatDuration(turnDur)}` : `Worked for ${formatDuration(turnDur)}`}</span>
+                        <span className="text-[11px] opacity-70">
+                          ({visibleWork.length} {visibleWork.length === 1 ? 'step' : 'steps'})
+                        </span>
+                      </div>
+                    )}
+                    {hasCompletedTurn && !onlySteps && (
                       <button
                         type="button"
                         data-testid="work-log-toggle"
@@ -1095,7 +1137,7 @@ export const Timeline: React.FC<Props> = ({
                         {workExpanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                         <span>
                           {wasStopped
-                            ? `You stopped after ${formatDuration(turnDur)}`
+                            ? `${guest ? 'Stopped' : 'You stopped'} after ${formatDuration(turnDur)}`
                             : `Worked for ${formatDuration(turnDur)}`}
                         </span>
                         <span className="text-[11px] opacity-70">
@@ -1104,7 +1146,7 @@ export const Timeline: React.FC<Props> = ({
                       </button>
                     )}
 
-                    {(workExpanded || !hasCompletedTurn) && (
+                    {(workExpanded || !hasCompletedTurn) && !onlySteps && (
                       <div className="space-y-1.5 pl-1 border-l-2 border-[var(--border)] ml-1.5">
                         {visibleWork.map((w) => {
                           const hit = matchedIds.includes(w.id);
@@ -1133,11 +1175,11 @@ export const Timeline: React.FC<Props> = ({
                                 <ToolRow
                                   item={w}
                                   defaultOpen={Boolean(settings.expandToolCalls)}
-                                  onCite={handleCite}
+                                  onCite={guest ? undefined : handleCite}
                                   onLoadFull={loadFullItem}
                                   onCopied={sayCopied}
-                                  onPasteToTerminal={pasteIntoTerminal}
-                                  onOpenFile={openFileInPanel}
+                                  onPasteToTerminal={guest ? undefined : pasteIntoTerminal}
+                                  onOpenFile={guest ? undefined : openFileInPanel}
                                 />
                               </div>
                             );
@@ -1212,10 +1254,10 @@ export const Timeline: React.FC<Props> = ({
                       {a.text && (
                         <MarkdownRenderer
                           text={a.text}
-                          citable
+                          citable={!guest}
                           ownMenu={false}
                           hostId={hostId}
-                          baseDir={session.worktreePath || session.cwd || undefined}
+                          baseDir={guest ? undefined : session.worktreePath || session.cwd || undefined}
                         />
                       )}
                       {a.text && (
@@ -1227,13 +1269,15 @@ export const Timeline: React.FC<Props> = ({
                           >
                             {copiedId === a.id ? 'Copied' : 'Copy'}
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => void handleFork(a.id)}
-                            className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                          >
-                            Fork
-                          </button>
+                          {!guest && (
+                            <button
+                              type="button"
+                              onClick={() => void handleFork(a.id)}
+                              className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                            >
+                              Fork
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
@@ -1269,7 +1313,7 @@ export const Timeline: React.FC<Props> = ({
                 )}
 
                 {/* Per-Turn Checkpoint Changed Files Card */}
-                {turnCp && (
+                {turnCp && !guest && (
                   <CheckpointCard
                     cp={turnCp}
                     reverting={reverting}

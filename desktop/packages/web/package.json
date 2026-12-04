@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:share": "vite build --config vite.share.config.ts"
   },
   "dependencies": {
     "@agentc/client-core": "*",

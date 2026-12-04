@@ -71,6 +71,9 @@ var exportedTypes = []namedType{
 	{"ReviewComment", reflect.TypeOf(core.Comment{})},
 	{"SkillEntry", reflect.TypeOf(core.SkillEntry{})},
 	{"SearchHit", reflect.TypeOf(core.SearchHit{})},
+	{"ShareInfo", reflect.TypeOf(server.ShareInfo{})},
+	{"Proposal", reflect.TypeOf(core.Proposal{})},
+	{"GuestSession", reflect.TypeOf(core.GuestSession{})},
 	{"ManagedProcess", reflect.TypeOf(core.ManagedProcess{})},
 	{"HostHealth", reflect.TypeOf(core.HostHealth{})},
 

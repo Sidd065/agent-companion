@@ -16,7 +16,20 @@ type Client struct {
 	subs    map[string]bool
 	closed  bool
 	OnClose func()
+	// view is set for the holder of a share link, who is no app: every event
+	// for them passes through it, and what it does not know is dropped.
+	view *GuestView
 }
+
+// NewGuestClient creates the client of someone who opened a share link.
+func NewGuestClient(id string, view *GuestView) *Client {
+	c := NewClient(id)
+	c.view = view
+	return c
+}
+
+// Guest returns the view of a share link's holder, nil for an app.
+func (c *Client) Guest() *GuestView { return c.view }
 
 // NewClient creates a client with a bounded send queue.
 func NewClient(id string) *Client {
@@ -48,6 +61,12 @@ func (c *Client) SendBytes(b []byte) {
 
 // Event sends a server event.
 func (c *Client) Event(name string, data any) {
+	if c.view != nil {
+		var ok bool
+		if data, ok = c.view.Filter(name, data); !ok {
+			return
+		}
+	}
 	b, err := json.Marshal(map[string]any{"event": name, "data": data})
 	if err != nil {
 		return
@@ -87,10 +106,58 @@ func (c *Client) Subscribed(id string) bool {
 type Hub struct {
 	mu      sync.RWMutex
 	clients map[*Client]bool
+	// guests are the holders of share links that are connected. They are kept
+	// apart from the apps: they do not count as the owner looking at a session,
+	// are not listed as devices, and get nothing that is not sent through
+	// their view.
+	guests map[*Client]bool
 }
 
 // NewHub creates an empty hub.
-func NewHub() *Hub { return &Hub{clients: map[*Client]bool{}} }
+func NewHub() *Hub { return &Hub{clients: map[*Client]bool{}, guests: map[*Client]bool{}} }
+
+// AddGuest registers the client of a share link's holder.
+func (h *Hub) AddGuest(c *Client) {
+	h.mu.Lock()
+	if h.guests == nil {
+		h.guests = map[*Client]bool{}
+	}
+	h.guests[c] = true
+	h.mu.Unlock()
+}
+
+// RemoveGuest unregisters it.
+func (h *Hub) RemoveGuest(c *Client) {
+	h.mu.Lock()
+	delete(h.guests, c)
+	h.mu.Unlock()
+}
+
+// Guests returns the connected holders of links to a session, or all of them
+// when sessionID is empty.
+func (h *Hub) Guests(sessionID string) []*Client {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var out []*Client
+	for c := range h.guests {
+		if sessionID == "" || (c.view != nil && c.view.SessionID == sessionID) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// GuestCount is the number of connections through links to a session; with a
+// link's id, through that link.
+func (h *Hub) GuestCount(sessionID, linkID string) int {
+	n := 0
+	for _, c := range h.Guests(sessionID) {
+		if linkID == "" || c.view.LinkID == linkID {
+			n++
+		}
+	}
+	return n
+}
 
 // Add registers a client.
 func (h *Hub) Add(c *Client) {
@@ -133,6 +200,10 @@ func (h *Hub) Broadcast(name string, data any) {
 	for _, c := range h.Clients() {
 		c.SendBytes(b)
 	}
+	// Each guest gets what its view makes of it: of nearly everything, nothing.
+	for _, g := range h.Guests("") {
+		g.Event(name, data)
+	}
 }
 
 // ToSubscribers sends an event to clients following a session.
@@ -150,6 +221,11 @@ func (h *Hub) ToSubscribers(sessionID, name string, data any) {
 			}
 		}
 		c.SendBytes(b)
+	}
+	for _, g := range h.Guests(sessionID) {
+		if g.Subscribed(sessionID) {
+			g.Event(name, data)
+		}
 	}
 }
 

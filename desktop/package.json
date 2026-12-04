@@ -11,6 +11,7 @@
     "typecheck": "npm --workspace=@agentc/protocol run typecheck && npm --workspace=@agentc/client-core run typecheck && npm --workspace=@agentc/web run typecheck && npm --workspace=@agentc/desktop-main run typecheck",
     "build:web": "npm --workspace=@agentc/web run build",
     "build:main": "npm --workspace=@agentc/desktop-main run build",
+    "build:share": "npm --workspace=@agentc/web run build:share",
     "build": "npm run build:web && npm run build:main",
     "dev": "npm --workspace=@agentc/web run dev",
     "test:e2e": "playwright test",

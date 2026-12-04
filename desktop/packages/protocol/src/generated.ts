@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 2 as const;
 
-export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags"] as const;
+export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags"] as const;
 export type ServerCapability = (typeof SERVER_CAPABILITIES)[number];
 
 export interface WireHello {
@@ -209,6 +209,8 @@ export interface TranscriptItem {
   turn?: TurnInfo | null;
   trunc?: boolean;
   ref?: string;
+  from?: string;
+  link?: string;
 }
 
 export interface TranscriptOp {
@@ -272,6 +274,9 @@ export interface SessionSummary {
   rateLimitedUntil?: number;
   rateLimitType?: string;
   lowPriorityOffer?: boolean;
+  shares?: number;
+  viewers?: number;
+  proposalCount?: number;
 }
 
 export interface SessionDetail {
@@ -326,6 +331,9 @@ export interface SessionDetail {
   rateLimitedUntil?: number;
   rateLimitType?: string;
   lowPriorityOffer?: boolean;
+  shares?: number;
+  viewers?: number;
+  proposalCount?: number;
   addDirs?: string[];
   sandbox?: boolean;
   agentName?: string;
@@ -337,6 +345,7 @@ export interface SessionDetail {
   info?: Record<string, unknown>;
   resumeAt?: string;
   checkpoints?: TurnCheckpoint[];
+  proposals?: Proposal[];
 }
 
 export interface SessionFlags {
@@ -436,6 +445,42 @@ export interface SearchHit {
   updatedAt?: number;
   tier?: number;
   weak?: number;
+}
+
+export interface ShareInfo {
+  id: string;
+  sessionId: string;
+  title?: string;
+  label?: string;
+  prompt?: string;
+  show: string;
+  createdAt: number;
+  expiresAt?: number;
+  lastOpened?: number;
+  opens?: number;
+  createdBy?: string;
+  url: string;
+  local?: boolean;
+  viewers: number;
+}
+
+export interface Proposal {
+  id: string;
+  link: string;
+  from?: string;
+  text: string;
+  ts: number;
+}
+
+export interface GuestSession {
+  id: string;
+  title: string;
+  agent: string;
+  state: string;
+  attention?: string;
+  updatedAt: number;
+  turnStart?: number;
+  queued?: number;
 }
 
 export interface ManagedProcess {

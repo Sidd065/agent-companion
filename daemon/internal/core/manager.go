@@ -87,6 +87,8 @@ type HistEntry struct {
 
 // Manager owns all sessions.
 type Manager struct {
+	// Shares are the links through which sessions are shown to people who are not paired.
+	Shares *Shares
 	cfg Config
 	hub *Hub
 	// live-state watchers of running, subscribed sessions (see live.go)
@@ -180,6 +182,7 @@ func NewManager(cfg Config, hub *Hub) *Manager {
 	} else {
 		log.Printf("scheduler: %v", err)
 	}
+	m.Shares = OpenShares(filepath.Join(cfg.StateDir, "shares.json"))
 	m.loadSessions()
 	go m.janitor()
 	go m.liveLoop()
@@ -1423,7 +1426,7 @@ func (m *Manager) Forget(id string) {
 	delete(m.sessions, id)
 	m.mu.Unlock()
 	_ = os.Remove(m.sessionFile(id))
-	m.hub.Broadcast("session.removed", map[string]any{"id": id})
+	m.announceRemoved(id)
 }
 
 func expandHome(p, home string) string {

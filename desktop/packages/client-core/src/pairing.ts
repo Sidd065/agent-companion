@@ -1,5 +1,5 @@
 import { sha256 } from '@noble/hashes/sha2';
-import { DH_LEN } from './noise.js';
+import { DH_LEN, type HandshakeMode } from './noise.js';
 
 export interface PairLink {
   base: string;
@@ -94,7 +94,7 @@ export function parsePairLink(raw: string): PairLink | null {
   }
 }
 
-export function buildWsUrl(base: string, mode: 'conn' | 'pair', pairId = ''): string {
+export function buildWsUrl(base: string, mode: HandshakeMode, pairId = ''): string {
   const u = new URL(base.replace(/\/+$/, ''));
   if (u.protocol === 'https:' || u.protocol === 'wss:') {
     u.protocol = 'wss:';
@@ -105,7 +105,7 @@ export function buildWsUrl(base: string, mode: 'conn' | 'pair', pairId = ''): st
   }
   u.pathname = u.pathname.replace(/\/+$/, '') + '/v1/ws';
   u.searchParams.set('m', mode);
-  if (mode === 'pair') {
+  if (mode === 'pair' || mode === 'share') {
     u.searchParams.set('p', pairId);
   }
   return u.toString();

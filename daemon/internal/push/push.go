@@ -47,7 +47,7 @@ var DefaultEvents = []string{"input", "done", "halted"}
 // categories ("input", "done", "halted", "progress"), or "" for control/test events.
 func Category(kind string) string {
 	switch strings.ToLower(strings.TrimSpace(kind)) {
-	case "permission", "question", "plan", "term_blocked":
+	case "permission", "question", "plan", "term_blocked", "proposal":
 		return "input"
 	case "done", "term_done", "aside":
 		return "done"

@@ -1422,7 +1422,7 @@ func (m *Manager) deleteCodex(ctx context.Context, id string) error {
 		}
 	}
 	m.invalidateHistory()
-	m.hub.Broadcast("session.removed", map[string]any{"id": id})
+	m.announceRemoved(id)
 	return nil
 }
 

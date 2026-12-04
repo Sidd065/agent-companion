@@ -1197,6 +1197,7 @@ func (s *Server) registerMethods() {
 		return s.CLI.Run(ctx, t, in.Args...)
 	}
 	s.registerParityMethods()
+	s.registerShareMethods()
 }
 
 func firstNonEmpty(v ...string) string {

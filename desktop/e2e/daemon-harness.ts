@@ -36,6 +36,8 @@ export interface HermeticDaemon {
    */
   stop(opts?: { keepTerminals?: boolean }): Promise<void>;
   createPairLink(): Promise<string>;
+  /** Asks the daemon over its own socket, the way its command line does (`agentc share ...`). */
+  local<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T>;
   cleanup(): Promise<void>;
 }
 
@@ -649,6 +651,7 @@ export async function createHermeticDaemon(
     start,
     stop,
     createPairLink,
+    local: <T,>(method: 'GET' | 'POST', reqPath: string, body?: unknown) => unixRequest<T>(socketPath, method, reqPath, body),
     cleanup,
   };
 }

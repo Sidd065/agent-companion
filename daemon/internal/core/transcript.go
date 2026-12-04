@@ -28,6 +28,10 @@ type Item struct {
 	// Ref is the agent's own id for a user message (Claude message uuid),
 	// used to fork and rewind at that message.
 	Ref string `json:"ref,omitempty"`
+	// From and Link are set on a message that was not sent by the owner but by
+	// the holder of a share link: who the link is for, and which link.
+	From string `json:"from,omitempty"`
+	Link string `json:"link,omitempty"`
 }
 
 // Block is a non-text part of a user message.

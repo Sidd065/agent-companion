@@ -35,6 +35,7 @@ const (
 var (
 	ErrUnknownDevice = errors.New("unknown device")
 	ErrPairing       = errors.New("pairing code is invalid or expired")
+	ErrShare         = errors.New("share link is invalid or has ended")
 	ErrHandshake     = errors.New("handshake failed")
 )
 
@@ -57,7 +58,8 @@ type Conn struct {
 	dec    *noise.CipherState
 	wmu    sync.Mutex
 	rmu    sync.Mutex
-	Device *Device // the authenticated peer (server side)
+	Device *Device // the authenticated peer (server side); nil for the holder of a share link
+	Share  string  // the id of the share link the peer holds (server side), "" for a device
 	Hello  Hello   // the client's hello (server side)
 	Reply  map[string]any
 	closed chan struct{}
@@ -192,6 +194,10 @@ type ServerConfig struct {
 	Reply func(d *Device, h Hello) map[string]any
 	// OnPaired is called after a new device pairs.
 	OnPaired func(d Device)
+	// ShareKey returns the key of a share link that is still good.
+	ShareKey func(id string) ([]byte, bool)
+	// ShareReply builds the handshake response for the holder of a share link.
+	ShareReply func(id string, h Hello) map[string]any
 }
 
 // Accept performs the responder side of the handshake on a fresh WebSocket.
@@ -215,6 +221,15 @@ func Accept(ws *websocket.Conn, mode, pairID string, cfg ServerConfig) (*Conn, e
 			return nil, ErrPairing
 		}
 		hc.PresharedKey, hc.PresharedKeyPlacement = tok.PSK, 1
+	case ModeShare:
+		if cfg.ShareKey == nil {
+			return nil, ErrShare
+		}
+		key, ok := cfg.ShareKey(pairID)
+		if !ok || len(key) != 32 {
+			return nil, ErrShare
+		}
+		hc.PresharedKey, hc.PresharedKeyPlacement = key, 1
 	case ModeConnect:
 	default:
 		return nil, ErrHandshake
@@ -225,8 +240,11 @@ func Accept(ws *websocket.Conn, mode, pairID string, cfg ServerConfig) (*Conn, e
 	}
 	payload, _, _, err := hs.ReadMessage(nil, msg1)
 	if err != nil {
-		if mode == ModePair {
+		switch mode {
+		case ModePair:
 			return nil, ErrPairing
+		case ModeShare:
+			return nil, ErrShare
 		}
 		return nil, ErrHandshake
 	}
@@ -238,7 +256,10 @@ func Accept(ws *websocket.Conn, mode, pairID string, cfg ServerConfig) (*Conn, e
 	}
 	peer := hs.PeerStatic()
 	var dev *Device
-	if mode == ModePair {
+	if mode == ModeShare {
+		// Knowing the link's key is all there is to prove. The key the browser
+		// made up for this visit is not kept.
+	} else if mode == ModePair {
 		// Single use: only the first successful handshake may claim the code.
 		if !cfg.Tokens.Take(pairID) {
 			return nil, ErrPairing
@@ -261,7 +282,11 @@ func Accept(ws *websocket.Conn, mode, pairID string, cfg ServerConfig) (*Conn, e
 		cfg.Devices.Touch(dev.ID, hello.App)
 	}
 	reply := map[string]any{"v": 1}
-	if cfg.Reply != nil {
+	if mode == ModeShare {
+		if cfg.ShareReply != nil {
+			reply = cfg.ShareReply(pairID, hello)
+		}
+	} else if cfg.Reply != nil {
 		reply = cfg.Reply(dev, hello)
 	}
 	rb, _ := json.Marshal(reply)
@@ -279,6 +304,9 @@ func Accept(ws *websocket.Conn, mode, pairID string, cfg ServerConfig) (*Conn, e
 	_ = ws.SetReadDeadline(time.Time{})
 	c := newConn(ws, cs2, cs1)
 	c.Device, c.Hello = dev, hello
+	if mode == ModeShare {
+		c.Share = pairID
+	}
 	return c, nil
 }
 
@@ -311,7 +339,7 @@ func WSURL(base, mode, pairID string) (string, error) {
 	}
 	u.Path = strings.TrimRight(u.Path, "/") + "/v1/ws"
 	q := url.Values{"m": {mode}}
-	if mode == ModePair {
+	if mode == ModePair || mode == ModeShare {
 		q.Set("p", pairID)
 	}
 	u.RawQuery = q.Encode()
@@ -337,7 +365,7 @@ func Dial(ctx context.Context, cfg ClientConfig) (*Conn, error) {
 	}
 	hc := noise.Config{CipherSuite: Suite, Pattern: noise.HandshakeIK, Initiator: true,
 		StaticKeypair: cfg.DeviceKey, PeerStatic: cfg.DaemonKey, Prologue: Prologue(cfg.Mode, cfg.PairID)}
-	if cfg.Mode == ModePair {
+	if cfg.Mode == ModePair || cfg.Mode == ModeShare {
 		hc.PresharedKey, hc.PresharedKeyPlacement = cfg.PSK, 1
 	}
 	hs, err := noise.NewHandshakeState(hc)

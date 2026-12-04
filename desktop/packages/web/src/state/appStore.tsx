@@ -318,7 +318,11 @@ interface AppContextValue {
   subscribeSession: (hostId: string, sessionId: string) => Promise<void>;
 }
 
-const AppContext = createContext<AppContextValue | null>(null);
+/**
+ * Exported for the page a share link opens (src/share), which shows a thread with the app's own components
+ * around a store of its own that can do next to nothing.
+ */
+export const AppContext = createContext<AppContextValue | null>(null);
 
 const LS_HOSTS = 'agentc.desktop.hosts.v1';
 const LS_SETTINGS = 'agentc.desktop.settings.v1';

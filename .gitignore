@@ -12,6 +12,9 @@ android/captures/
 *.aab
 
 # Daemon build outputs
+# The page a share link opens: built by scripts/build-share-page.sh
+daemon/internal/shareweb/page/*
+!daemon/internal/shareweb/page/.placeholder
 daemon/agentc
 daemon/agentc-*
 daemon/agentctl
@@ -20,6 +23,7 @@ daemon/agentctl
 .research/
 node_modules/
 dist/
+dist-share/
 release/
 
 # Secrets: never commit these

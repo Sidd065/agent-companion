@@ -1171,7 +1171,7 @@ func (m *Manager) deleteClaude(id string) error {
 	}
 	_ = m.setClaudePinned(id, false)
 	m.invalidateHistory()
-	m.hub.Broadcast("session.removed", map[string]any{"id": id})
+	m.announceRemoved(id)
 	return nil
 }
 

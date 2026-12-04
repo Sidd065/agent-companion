@@ -464,6 +464,8 @@ func main() {
 		os.Exit(pairCmd(args[1:]))
 	case "devices", "device":
 		os.Exit(devicesCmd(args[1:]))
+	case "share", "shares":
+		os.Exit(shareCmd(args[1:]))
 	case "tunnel":
 		os.Exit(tunnelCmd(args[1:]))
 	case "config":
@@ -494,6 +496,11 @@ usage:
   agentc pair                        show a QR code that pairs a phone (one-time, expires in 10 min)
   agentc status                      show the daemon, tunnel and paired devices
   agentc devices [revoke ID|revoke-all]  list paired devices, or unpair one / all
+  agentc share SESSION [--send ask|direct] [--show all] [--for NAME] [--ttl 7d]
+                                     make a link that shows a session in a browser to someone who is
+                                     not paired: to read, or with --send to write to it (ask: each
+                                     message waits for you; direct: it goes to the agent)
+  agentc share list | revoke ID      list the links, or end one
   agentc tunnel [status|auth|quick|clear-auth|reload|stop]
                                      configure static Cloudflare tunnels (with free quick-tunnel fallback)
   agentc serve [--listen ADDR] [--openrouter-api-key KEY] [--openrouter-api-key-file FILE] [--codex-path PATH]
@@ -1290,6 +1297,122 @@ func devicesCmd(args []string) int {
 	}
 	tw.Flush()
 	return 0
+}
+
+// shareTTL reads how long a link is to be good for: "1h", "36h", "7d", "never".
+func shareTTL(v string) (int64, error) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "", "never", "none", "0":
+		return 0, nil
+	}
+	if strings.HasSuffix(v, "d") {
+		n, err := strconv.Atoi(strings.TrimSuffix(v, "d"))
+		if err != nil || n <= 0 {
+			return 0, fmt.Errorf("--ttl %s: give a time like 1h, 7d or never", v)
+		}
+		return int64(n) * 86400, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d <= 0 {
+		return 0, fmt.Errorf("--ttl %s: give a time like 1h, 7d or never", v)
+	}
+	return int64(d.Seconds()), nil
+}
+
+func shareCmd(args []string) int {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		var links []map[string]any
+		if err := localGet("/local/shares", &links); err != nil {
+			return notRunning(err)
+		}
+		if len(links) == 0 {
+			fmt.Println("no share links — `agentc share SESSION` makes one")
+			return 0
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tSESSION\tFOR\tMAY\tSEES\tGOOD UNTIL\tLAST OPENED\tLOOKING NOW")
+		at := func(v any) string {
+			if ms := int64(toF(v)); ms > 0 {
+				return time.UnixMilli(ms).Format("2006-01-02 15:04")
+			}
+			return "-"
+		}
+		for _, l := range links {
+			may := map[string]string{"": "read", "ask": "send (you approve)", "direct": "send to the agent"}[fmt.Sprint(firstNonNil(l["prompt"], ""))]
+			until := at(l["expiresAt"])
+			if until == "-" {
+				until = "revoked"
+			}
+			fmt.Fprintf(tw, "%v\t%v\t%v\t%s\t%v\t%s\t%s\t%v\n", l["id"], firstNonNil(l["title"], l["sessionId"]), firstNonNil(l["label"], "-"), may, l["show"], until, at(l["lastOpened"]), l["viewers"])
+		}
+		tw.Flush()
+		return 0
+	}
+	if args[0] == "revoke" || args[0] == "rm" || args[0] == "remove" {
+		if len(args) < 2 {
+			fmt.Fprintln(os.Stderr, "usage: agentc share revoke ID   (the ids: agentc share list)")
+			return 2
+		}
+		var out map[string]any
+		code, err := localPost("/local/shares/revoke", map[string]any{"id": args[1]}, &out)
+		if err != nil {
+			return notRunning(err)
+		}
+		if code != 200 {
+			fmt.Fprintln(os.Stderr, out["error"])
+			return 1
+		}
+		fmt.Println("revoked", args[1], "— whoever had it open has been disconnected")
+		return 0
+	}
+	// agentc share SESSION [flags]: the session first, as it is said, then the flags.
+	session := args[0]
+	fs := flag.NewFlagSet("share", flag.ContinueOnError)
+	send := fs.String("send", "", "let its holder send messages: ask (each waits for you) or direct (to the agent)")
+	show := fs.String("show", "messages", "what its holder sees: messages (what was said) or all (the whole thread)")
+	who := fs.String("for", "", "who the link is for; stands on what they send")
+	ttl := fs.String("ttl", "7d", "how long it is good for: 1h, 7d, never")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	secs, err := shareTTL(*ttl)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
+	var out map[string]any
+	code, err := localPost("/local/shares/create", map[string]any{"session": session, "label": *who, "prompt": *send, "show": *show, "ttlSeconds": secs}, &out)
+	if err != nil {
+		return notRunning(err)
+	}
+	if code != 200 {
+		fmt.Fprintln(os.Stderr, out["error"])
+		return 1
+	}
+	fmt.Println(out["url"])
+	what := "to read"
+	switch *send {
+	case "ask":
+		what = "to read and to write; what they write waits for you to send it on"
+	case "direct":
+		what = "to read and to write; what they write goes straight to the agent, which can run commands on this computer"
+	}
+	fmt.Fprintf(os.Stderr, "\nAnyone with this link can open %q %s.\n", fmt.Sprint(out["title"]), what)
+	if out["local"] == true {
+		fmt.Fprintln(os.Stderr, "This daemon has no public address: the link only works on this computer's own network.")
+	}
+	fmt.Fprintf(os.Stderr, "End it with: agentc share revoke %v\n", out["id"])
+	return 0
+}
+
+func firstNonNil(v ...any) any {
+	for _, x := range v {
+		if x != nil && x != "" {
+			return x
+		}
+	}
+	return ""
 }
 
 func tunnelCmd(args []string) int {

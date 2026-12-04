@@ -115,6 +115,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/ws", s.handleSecure)
 	mux.HandleFunc("GET /p/{id}", s.handlePairPage)
 	mux.HandleFunc("GET /p/{id}/app.apk", s.handlePairAPK)
+	// What a share link opens (share.go).
+	mux.HandleFunc("GET /s/{id}", s.handleSharePage)
+	mux.HandleFunc("GET /s/a/{file...}", s.handleShareAsset)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	return mux
 }
@@ -146,7 +149,7 @@ func (s *Server) fs() fsops.FS {
 
 func (s *Server) info(ctx context.Context) map[string]any {
 	m := map[string]any{
-		"name": "agentc", "version": Version, "protocolVersion": ProtocolVersion, "capabilities": Capabilities,
+		"name": "agentc", "version": Version, "protocolVersion": ProtocolVersion, "capabilities": s.capabilities(),
 		"openRouterConfigured": s.Mgr.OpenRouterConfigured(),
 		"host":                 s.hostName(), "home": s.fs().HomeDir(), "uptimeSec": int(time.Since(s.Started).Seconds()),
 		"agents": s.Mgr.Agents(), "stats": s.Mgr.Stats(), "apk": s.apkInfo(),
@@ -223,12 +226,24 @@ func (s *Server) handleSecure(w http.ResponseWriter, r *http.Request) {
 	conn, err := secure.Accept(ws, mode, pairID, secure.ServerConfig{
 		Identity: s.Identity, Devices: s.Devices, Tokens: s.Tokens,
 		Reply: func(d *secure.Device, h secure.Hello) map[string]any {
-			return map[string]any{"v": 1, "protocolVersion": ProtocolVersion, "capabilities": Capabilities, "host": s.hostName(), "hostId": s.Identity.ID(), "version": Version,
+			return map[string]any{"v": 1, "protocolVersion": ProtocolVersion, "capabilities": s.capabilities(), "host": s.hostName(), "hostId": s.Identity.ID(), "version": Version,
 				"deviceId": d.ID, "deviceName": d.Name, "publicUrl": s.publicURL()}
 		},
 		OnPaired: func(d secure.Device) {
 			log.Printf("paired new device %q (%s) from %s", d.Name, d.ID, ip)
 			s.Mgr.Hub().Broadcast("devices.changed", s.Devices.List())
+		},
+		// The holder of a share link: the link's key is what they prove to know.
+		ShareKey: func(id string) ([]byte, bool) {
+			l, ok := s.Mgr.Shares.Get(id)
+			if !ok {
+				return nil, false
+			}
+			key := l.KeyBytes()
+			return key, key != nil
+		},
+		ShareReply: func(id string, h secure.Hello) map[string]any {
+			return map[string]any{"v": 1, "protocolVersion": ProtocolVersion, "version": Version}
 		},
 	})
 	<-s.pending
@@ -240,10 +255,18 @@ func (s *Server) handleSecure(w http.ResponseWriter, r *http.Request) {
 			reason = "unpaired"
 		case errors.Is(err, secure.ErrPairing):
 			reason = "pairing-invalid"
+		case errors.Is(err, secure.ErrShare):
+			reason = "share-invalid"
 		}
 		log.Printf("rejected connection from %s (%s): %v", ip, mode, err)
 		_ = ws.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.ClosePolicyViolation, reason), time.Now().Add(2*time.Second))
 		_ = ws.Close()
+		return
+	}
+	if conn.Share != "" {
+		// Not an app: someone with a link to one session. They get the share
+		// endpoint's few methods and none of what follows.
+		s.serveShare(conn, ip)
 		return
 	}
 	switch conn.Hello.Purpose {
@@ -545,6 +568,42 @@ func (s *Server) LocalHandler() http.Handler {
 	})
 	mux.HandleFunc("GET /local/devices", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, s.Devices.List())
+	})
+	// Share links, for `agentc share` (share.go).
+	mux.HandleFunc("GET /local/shares", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, s.ShareList(""))
+	})
+	mux.HandleFunc("POST /local/shares/create", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			Session    string `json:"session"` // its id, or part of its name
+			Label      string `json:"label"`
+			Prompt     string `json:"prompt"`
+			Show       string `json:"show"`
+			TTLSeconds int64  `json:"ttlSeconds"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		sid, err := s.findSession(r.Context(), in.Session)
+		if err != nil {
+			writeJSON(w, 404, map[string]any{"error": err.Error()})
+			return
+		}
+		info, err := s.ShareCreate(sid, in.Label, in.Prompt, in.Show, in.TTLSeconds, "the command line")
+		if err != nil {
+			writeJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, info)
+	})
+	mux.HandleFunc("POST /local/shares/revoke", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		if err := s.ShareRevoke(in.ID); err != nil {
+			writeJSON(w, 404, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true})
 	})
 	mux.HandleFunc("POST /local/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {

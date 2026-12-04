@@ -84,6 +84,9 @@ type SessionMeta struct {
 	// Asides are side questions (/btw) asked about the conversation; kept
 	// here, not in the transcript, because they aren't part of it.
 	Asides []Aside `json:"asides,omitempty"`
+	// Proposals are messages that holders of share links want to send and that
+	// wait for the owner to send them on (see share.go).
+	Proposals []Proposal `json:"proposals,omitempty"`
 	// LastPrompt is when the user last sent the agent a message from here
 	// (ms). It settles review requests made before it.
 	LastPrompt int64 `json:"lastPrompt,omitempty"`
@@ -168,6 +171,12 @@ type Summary struct {
 	RateLimitedUntil  int64                       `json:"rateLimitedUntil,omitempty"`
 	RateLimitType     string                      `json:"rateLimitType,omitempty"`
 	LowPriorityOffer  bool                        `json:"lowPriorityOffer,omitempty"`
+	// Share links: how many lead to this session, how many connections are
+	// open through them now, and how many messages of their holders wait for
+	// the owner.
+	Shares        int `json:"shares,omitempty"`
+	Viewers       int `json:"viewers,omitempty"`
+	ProposalCount int `json:"proposalCount,omitempty"`
 }
 
 // Detail is the full view sent when a client opens a session.
@@ -184,6 +193,8 @@ type Detail struct {
 	Info          map[string]any               `json:"info,omitempty"`
 	ResumeAt      string                       `json:"resumeAt,omitempty"`
 	Checkpoints   []checkpoints.TurnCheckpoint `json:"checkpoints,omitempty"`
+	// Proposals are the messages of share links' holders that wait for the owner.
+	Proposals []Proposal `json:"proposals,omitempty"`
 }
 
 type pendingPerm struct {
@@ -344,6 +355,13 @@ func (s *Session) summaryLocked() Summary {
 			sum.LiveElse = firstNonEmpty(ls.Status, "running")
 		}
 	}
+	sum.ProposalCount = len(m.Proposals)
+	if s.m != nil {
+		sum.Shares = s.m.Shares.Count(m.ID)
+		if s.m.hub != nil {
+			sum.Viewers = s.m.hub.GuestCount(m.ID, "")
+		}
+	}
 	return sum
 }
 
@@ -357,7 +375,8 @@ func (s *Session) Summary() Summary {
 func (s *Session) detailLocked() Detail {
 	return Detail{Summary: s.summaryLocked(), AddDirs: s.meta.AddDirs, Sandbox: s.meta.Sandbox, AgentName: s.meta.AgentName, ExtraArgs: s.meta.ExtraArgs,
 		Models: s.meta.Models, Modes: s.meta.Modes,
-		ConfigOptions: s.meta.ConfigOptions, Commands: s.meta.Commands, Info: s.meta.Info, ResumeAt: s.meta.ResumeAt, Checkpoints: append([]checkpoints.TurnCheckpoint(nil), s.meta.Checkpoints...)}
+		ConfigOptions: s.meta.ConfigOptions, Commands: s.meta.Commands, Info: s.meta.Info, ResumeAt: s.meta.ResumeAt, Checkpoints: append([]checkpoints.TurnCheckpoint(nil), s.meta.Checkpoints...),
+		Proposals: append([]Proposal(nil), s.meta.Proposals...)}
 }
 
 // ---- op streaming ----
@@ -1446,6 +1465,10 @@ type PromptInput struct {
 	Text        string       `json:"text"`
 	Attachments []Attachment `json:"attachments,omitempty"`
 	Delivery    string       `json:"delivery,omitempty"` // queue|steer|"" (agy setting)
+	// From and Link are set by the daemon, never by an app, for a message of
+	// the holder of a share link: who the link is for, and which link.
+	From string `json:"-"`
+	Link string `json:"-"`
 }
 
 // Attachment is an image/file attached from the phone or the host.
@@ -1461,7 +1484,12 @@ func (s *Session) buildBlocks(in PromptInput) ([]acp.ContentBlock, []Block, erro
 	var blocks []acp.ContentBlock
 	var shown []Block
 	if strings.TrimSpace(in.Text) != "" {
-		blocks = append(blocks, acp.ContentBlock{Type: "text", Text: in.Text})
+		text := in.Text
+		if in.Link != "" {
+			// The agent is told whose words these are; the thread shows them as typed.
+			text = guestPreface(in.From) + text
+		}
+		blocks = append(blocks, acp.ContentBlock{Type: "text", Text: text})
 	}
 	id := s.ID()
 	for _, a := range in.Attachments {
@@ -1527,7 +1555,7 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 	}
 	if busy && delivery == "queue" {
 		it, op := s.tr.AddUser(in.Text, shown, "queued")
-		it.Ref = ref
+		it.Ref, it.From, it.Link = ref, in.From, in.Link
 		s.queueOpsLocked(op)
 		s.meta.Queue = append(s.meta.Queue, QueuedPrompt{ItemID: it.ID, Ref: ref, Blocks: blocks})
 		s.mu.Unlock()
@@ -1535,7 +1563,7 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 		return map[string]any{"queued": true, "itemId": it.ID}, nil
 	}
 	it, op := s.tr.AddUser(in.Text, shown, "sent")
-	it.Ref = ref
+	it.Ref, it.From, it.Link = ref, in.From, in.Link
 	s.queueOpsLocked(op)
 	s.cancelPendingAutoResumeLocked()
 	if s.inflight == 0 {
