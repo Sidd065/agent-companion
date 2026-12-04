@@ -57,8 +57,9 @@ and terminals of all your computers together.
   attachments stay on the device they were added on.) The app reopens on the thread, panels and sizes you left.
 - **A computer's desktop**: see and use the graphical desktop of a paired computer from the laptop app
   and from the phone or a tablet, with touch, an on-screen keyboard, or a keyboard and mouse plugged into
-  the tablet. GNOME on Wayland is shown by the daemon itself, as video; a Raspberry Pi's desktop through
-  `wayvnc`; anything else through its own VNC server. See [docs/features.md](docs/features.md#a-computers-desktop).
+  the tablet. GNOME on Wayland and X11 sessions (Xfce, MATE, xrdp's…) are shown by the daemon itself; a
+  Raspberry Pi's desktop through `wayvnc`; anything else through its own VNC server. See
+  [docs/features.md](docs/features.md#a-computers-desktop).
 - **Right-click anything**: a thread, a message, a code block, a link, a file, a terminal, a tab. The menu
   holds what can be done with it in the state it is in: pin, settle, fork or hand off a thread; copy a
   reply as written or as plain text, quote it, save it; paste a code block at the terminal prompt without

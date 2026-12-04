@@ -175,9 +175,9 @@ func (m *Manager) pick() backend {
 }
 
 // finders are the ways to a desktop this build knows, the better ones first:
-// GNOME through its own interface (gnome.go), then any other Wayland session
-// through wayvnc (vnc.go).
-var finders = []func(m *Manager) backend{findGnome, findWlroots}
+// GNOME through its own interface (gnome.go), any other Wayland session
+// through wayvnc (vnc.go), then an X session (x11_linux.go).
+var finders = []func(m *Manager) backend{findGnome, findWlroots, findX11}
 
 // Info says what an app may know about the desktop.
 func (m *Manager) Info() Info {
@@ -187,7 +187,7 @@ func (m *Manager) Info() Info {
 	b := m.pick()
 	if b == nil {
 		return Info{Problem: "This computer has no graphical session that agentc can show.",
-			Hint: "It shows the desktop of GNOME (Wayland), of wlroots compositors (labwc, sway…) where wayvnc is installed, and of any computer whose own VNC server or screen sharing is named in agentc's configuration (desktopVnc)."}
+			Hint: "It shows the desktop of GNOME (Wayland), of wlroots compositors (labwc, sway…) where wayvnc is installed, of X11 sessions (Xfce, MATE, KDE on X11, xrdp's…), and of any computer whose own VNC server or screen sharing is named in agentc's configuration (desktopVnc)."}
 	}
 	i := b.info()
 	m.mu.Lock()

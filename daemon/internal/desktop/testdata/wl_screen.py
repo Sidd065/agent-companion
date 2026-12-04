@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""A window for the tests of a wlroots desktop: something to look at, and a record of what is done to it.
+"""A window for the tests of a wlroots desktop and of an X11 one: something to look at, and a record of what is
+done to it.
 
 The same as gnome_screen.py, for GTK 3 (what a Raspberry Pi has): four quarters in plain colours (red, green,
 blue, yellow from the top left) and a text field at the bottom that has the keyboard. Every pointer event, the
@@ -9,8 +10,11 @@ command line, one JSON object per line:
   F8  copies a fixed text to the clipboard
   F9  writes down what the clipboard holds
 
-No GApplication: the window needs no session bus, so the test's compositor can run without one.
+No GApplication: the window needs no session bus, so the test's compositor can run without one. Where there is
+no window manager to make it fill the screen (an X server of a test's own), SCREEN_SIZE=1280x720 gives it that
+size, at the top left.
 """
+import os
 import json
 import sys
 
@@ -21,7 +25,7 @@ gi.require_version('Gtk', '3.0')
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 out = open(sys.argv[1], 'a', buffering=1)
-COPIED = 'copied in the wlroots session — ñ ✓'
+COPIED = 'copied in the test session — ñ ✓'
 
 
 def log(**kw):
@@ -101,6 +105,11 @@ def on_key(widget, e):
 
 win.connect('key-press-event', on_key)
 win.connect('destroy', Gtk.main_quit)
+size = os.environ.get('SCREEN_SIZE')
+if size:
+    sw, sh = (int(v) for v in size.split('x'))
+    win.set_default_size(sw, sh)
+    win.move(0, 0)
 win.fullscreen()
 win.show_all()
 entry.grab_focus()

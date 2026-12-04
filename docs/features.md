@@ -150,11 +150,15 @@ a computer whose daemon has it (after 0.6.9) and that has a desktop the daemon c
   (`gstreamer1.0-pipewire`), and `x264enc` or `vp8enc` for video; without those it sends still pictures.
 - **wlroots compositors** (labwc on a Raspberry Pi, sway, wayfire): through `wayvnc`, which has to be
   installed. The daemon starts one of its own while somebody looks, on a socket only that user can reach.
-- **Anything else with a VNC server or screen sharing of its own** (a Mac's Screen Sharing, KDE's, x11vnc):
-  name it in the daemon's configuration (`desktopVnc`, see the README). The daemon signs in to it; the apps
-  never see its password.
+- **X11 sessions** (Xfce, MATE, Cinnamon, KDE or i3 on X11, and the sessions xrdp keeps for a remote
+  login): the daemon shows them itself, with the session's own X key, and nothing has to be installed. The
+  pictures are tiles, or video where GStreamer with `x264enc` or `vp8enc` is installed. The screen keeps
+  its size (an xrdp session has the size of the RDP client that last connected).
+- **Anything else with a VNC server or screen sharing of its own** (a Mac's Screen Sharing, KDE's on
+  Wayland, x11vnc): name it in the daemon's configuration (`desktopVnc`, see the README). The daemon signs
+  in to it; the apps never see its password.
 
-Not shown yet: X11 sessions without a VNC server, and a computer nobody is logged in to graphically.
+Not shown yet: a computer nobody is logged in to graphically.
 
 | What you can do | Phone | Laptop | Notes |
 | --- | :-: | :-: | --- |
@@ -163,7 +167,7 @@ Not shown yet: X11 sessions without a VNC server, and a computer nobody is logge
 | Choose between a sharp picture and a light one | ✓ | ✓ | Sharp, Balanced, Data saver. |
 | Click, right-click, middle-click, drag, scroll | ✓ | ✓ | Phone: a tap is a click where it lands, a long press the right button, a tap and then a drag holds the button down; two fingers scroll, or zoom the picture. Or use the screen as a touchpad. |
 | A mouse and a keyboard plugged into the phone or tablet | ✓ | n/a | All buttons and the wheel; the side buttons go to the desktop instead of closing the page. From Android 16 QPR2 the keys Android keeps for itself (Alt+Tab, the Windows key) go to the desktop too while it is open. |
-| Type with the keyboard on the screen, in any script | ✓ | n/a | Also what the computer's keyboard layout has no key for (₹, é, emoji), on GNOME and on wlroots desktops. Through another VNC server: what that server can type. |
+| Type with the keyboard on the screen, in any script | ✓ | n/a | Also what the computer's keyboard layout has no key for (₹, é, emoji), on GNOME, wlroots and X11 desktops. Through another VNC server: what that server can type. |
 | The key combinations the device keeps for itself | ✓ | ✓ | From a list: Ctrl+Alt+Del, Alt+Tab, the Super key and others. The laptop also hands its own shortcuts to the desktop while it has the keys. |
 | Copy on one, paste on the other | ✓ | ✓ | Text, both ways. |
 | A screen that is locked | ✓ | ✓ | GNOME: the app says so and can unlock it; the daemon locks it again when the last viewer has left. |

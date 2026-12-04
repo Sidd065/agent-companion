@@ -265,7 +265,9 @@ func Serve(t Transport, src Source, opt Options) error {
 	}
 	go v.writer()
 	go v.reader()
-	v.sendJSON(map[string]any{"type": "ready", "name": src.Name(), "width": first.W, "height": first.H, "smoothScroll": true, "quality": v.quality.Name})
+	// A desktop that knows only clicks of a wheel says so: the apps then turn a finger's scrolling into clicks themselves.
+	_, wheels := src.(interface{ wheelOnly() })
+	v.sendJSON(map[string]any{"type": "ready", "name": src.Name(), "width": first.W, "height": first.H, "smoothScroll": !wheels, "quality": v.quality.Name})
 	v.run(w, first.W, first.H)
 	v.letGo()
 	v.drain(time.Second)

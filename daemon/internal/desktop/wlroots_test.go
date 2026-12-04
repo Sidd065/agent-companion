@@ -213,7 +213,7 @@ func TestWlroots_TheDesktopIsShownThroughWayvnc_AndUsed(t *testing.T) {
 	waitFor(t, "the desktop's text at the viewer", func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return len(c.clips) > 0 && whole(c.clips[len(c.clips)-1], "copied in the wlroots session — ñ ✓")
+		return len(c.clips) > 0 && whole(c.clips[len(c.clips)-1], "copied in the test session — ñ ✓")
 	})
 
 	// wayvnc runs while somebody looks, and no longer.
