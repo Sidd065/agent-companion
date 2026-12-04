@@ -1,9 +1,11 @@
 package desktop
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -492,5 +494,119 @@ func TestVNC_TheTestScreenThroughTheStandInServer(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the viewer's leaving was not noticed")
+	}
+}
+
+// typed keeps what a keyTyper was asked to type, and when: between which of the pieces that were passed on.
+type typed struct {
+	log    []string
+	refuse bool
+}
+
+func (k *typed) wants(sym uint32) bool { return sym >= 0xa0 && sym < 0xff00 || sym >= 0x01000000 }
+func (k *typed) typeKey(sym uint32, down bool) bool {
+	if k.refuse {
+		return false
+	}
+	k.log = append(k.log, fmt.Sprintf("key %x %v", sym, down))
+	return true
+}
+
+// What a viewer sends is cut into the protocol's messages, so that the keys the
+// VNC server cannot type are typed by the daemon, in their place among the rest.
+func TestVNC_TheKeysTheServerCannotType_AreTakenOutOfWhatIsPassedOn_InTheirOrder(t *testing.T) {
+	be := binary.BigEndian
+	key := func(sym uint32, down bool) []byte {
+		b := []byte{4, 0, 0, 0, 0, 0, 0, 0}
+		if down {
+			b[1] = 1
+		}
+		be.PutUint32(b[4:], sym)
+		return b
+	}
+	cut := func(n int32, body []byte) []byte {
+		return append(be.AppendUint32([]byte{6, 0, 0, 0}, uint32(n)), body...)
+	}
+	// One of every message the two apps send, with keys of both kinds among them.
+	msgs := [][]byte{
+		append([]byte{0, 0, 0, 0}, make([]byte, 16)...), // pixel format
+		append([]byte{2, 0, 0, 3}, make([]byte, 12)...), // three encodings
+		{3, 1, 0, 0, 0, 0, 5, 0, 2, 0xd0},               // update request
+		key('a', true), key('a', false),                 // a key the server has
+		key(0x10020b9, true), key(0x10020b9, false), // ₹: the daemon's to type
+		{5, 1, 0, 10, 0, 20},                                               // pointer
+		{5, 0x81, 0, 10, 0, 20, 2},                                         // pointer with a button beyond the seventh
+		cut(5, []byte("hello")),                                            // clipboard, the plain kind
+		cut(-6, []byte{0, 0, 0, 1, 9, 9}),                                  // clipboard, the kind that carries any text
+		{248, 0, 0, 0, 0, 0, 0, 1, 2, 7, 7},                                // fence
+		{150, 1, 0, 0, 0, 0, 5, 0, 2, 0xd0},                                // continuous updates
+		append([]byte{251, 0, 5, 0, 2, 0xd0, 1, 0}, make([]byte, 16)...),   // desktop size, one screen
+		{255, 0, 0, 1, 0, 0, 0, 0x61, 0, 0, 0, 0x1e},                       // QEMU key
+		key(0xe9, true), key('b', true), key(0xe9, false), key('b', false), // é and b, overlapping
+	}
+	var all, want []byte
+	for _, m := range msgs {
+		all = append(all, m...)
+		if m[0] == 4 && be.Uint32(m[4:]) >= 0xa0 {
+			continue
+		}
+		want = append(want, m...)
+	}
+	for _, step := range []int{1, 3, 7, 64, len(all)} {
+		k := &typed{}
+		var got []byte
+		s := clientStream{keys: k, forward: func(b []byte) error {
+			got = append(got, b...)
+			k.log = append(k.log, "passed on")
+			return nil
+		}}
+		for i := 0; i < len(all); i += step {
+			if err := s.feed(all[i:min(len(all), i+step)]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("in pieces of %d: passed on\n%v\nnot\n%v", step, got, want)
+		}
+		var keys []string
+		for _, l := range k.log {
+			if l != "passed on" {
+				keys = append(keys, l)
+			}
+		}
+		if g := strings.Join(keys, ", "); g != "key 10020b9 true, key 10020b9 false, key e9 true, key e9 false" {
+			t.Errorf("in pieces of %d: typed %s", step, g)
+		}
+		// In their order: what came before a key was passed on before the key was typed.
+		if first := strings.Join(k.log, ", "); !strings.HasPrefix(first, "passed on") || strings.Contains(first, "key 10020b9 false, key e9 true") {
+			t.Errorf("in pieces of %d: the order was %s", step, first)
+		}
+	}
+
+	// A typer that cannot type after all: its keys go to the server as they came.
+	k := &typed{refuse: true}
+	var got []byte
+	s := clientStream{keys: k, forward: func(b []byte) error { got = append(got, b...); return nil }}
+	_ = s.feed(all)
+	if !bytes.Equal(got, all) {
+		t.Errorf("with a typer that refuses, not everything was passed on")
+	}
+
+	// Something this code does not know: from there on everything is passed on as it comes, keys too.
+	k = &typed{}
+	got = nil
+	s = clientStream{keys: k, forward: func(b []byte) error { got = append(got, b...); return nil }}
+	odd := append(append(append([]byte{}, key(0xe9, true)...), 99, 1, 2, 3), key(0x10020b9, true)...)
+	_ = s.feed(odd)
+	_ = s.feed(key(0xe9, false))
+	if want := append(append([]byte{99, 1, 2, 3}, key(0x10020b9, true)...), key(0xe9, false)...); !bytes.Equal(got, want) || len(k.log) != 1 {
+		t.Errorf("after a message nobody knows: passed on %v, typed %v", got, k.log)
+	}
+	// And nothing is cut at all where nobody types.
+	got = nil
+	s = clientStream{forward: func(b []byte) error { got = append(got, b...); return nil }}
+	_ = s.feed(all[:5])
+	if !bytes.Equal(got, all[:5]) {
+		t.Errorf("without a typer, a piece was held back")
 	}
 }

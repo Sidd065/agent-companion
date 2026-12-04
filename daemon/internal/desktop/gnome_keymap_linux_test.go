@@ -204,3 +204,21 @@ func TestGnome_CharactersTheKeyboardLayoutLacks_AreTypedAllTheSame(t *testing.T)
 		t.Errorf("the session still has the keymap with the added keys")
 	}
 }
+
+// The keymap of the daemon's own keyboard in a wlroots session: one key for each character it was asked for.
+func TestKeymap_OfTheDaemonsOwnKeyboard_HoldsWhatItWasAskedToType(t *testing.T) {
+	text := virtualKeymap([]uint32{0x10020b9, 0xe9, 0x6d6, 0x101f600})
+	for _, want := range []string{
+		"minimum = 8;", "maximum = 255;",
+		"<K0> = 9;", "<K3> = 12;",
+		"key <K0> { [ U20B9 ] };", "key <K1> { [ 0xe9 ] };", "key <K2> { [ 0x6d6 ] };", "key <K3> { [ U1F600 ] };",
+		`xkb_types "agentc" { include "complete" };`, `xkb_compatibility "agentc" { include "complete" };`,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the keymap lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "{") != strings.Count(text, "}") {
+		t.Errorf("the keymap's brackets do not match:\n%s", text)
+	}
+}

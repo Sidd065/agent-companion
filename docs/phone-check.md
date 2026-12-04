@@ -107,6 +107,17 @@ times a second)
       it. The line between the panes hides the list when tapped and resizes it when dragged.
 - [ ] Turn the tablet: what is open stays open. A desktop has the whole window in both directions.
 
+**Two devices** (a second phone or a tablet on the same computer: `adb -s <its serial> reverse tcp:19573
+tcp:19573`, pair it too; `ANDROID_SERIAL` picks which one a script talks to)
+
+- [ ] Open a session on one and type without sending. On the other, within two seconds, the session is
+      first in the list under "Unsent", with "Draft:" and the beginning of what was typed.
+- [ ] Open it there: the text is in the box. Type on: the first device's box follows, also with its
+      keyboard up. Send from the second: the message is in the thread on both, both boxes are empty, and
+      "Unsent" is gone from both lists.
+- [ ] Notes (the note icon above the thread): they say "On all your devices, kept by …". What is typed
+      on one device is on the other's row in the list and above its box ("Next: …").
+
 **The rest, briefly**
 
 - [ ] Files: open a folder and a file. Host: the daemon's version and this phone under Paired devices.

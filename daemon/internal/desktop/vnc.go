@@ -199,9 +199,154 @@ func signInVNC(up net.Conn, password string) error {
 	return nil
 }
 
-// relayVNC hands a viewer to the VNC server at the other end of up. kind is
-// what the apps are told the pictures come through.
-func relayVNC(t Transport, up net.Conn, password, name string, logf func(string, ...any)) error {
+// keyTyper types some of a viewer's keys itself, in the place of the VNC
+// server the viewer is handed to: the ones that server has no way of typing
+// (wlkeyboard_linux.go).
+type keyTyper interface {
+	// wants says whether a key is one of them.
+	wants(keysym uint32) bool
+	// typeKey presses or lets go of it, and says whether it did.
+	typeKey(keysym uint32, down bool) bool
+}
+
+// clientMessageLen is how long the message at the start of what a viewer
+// sent is: 0 while more of it has to come, -1 for something this code does
+// not know.
+func clientMessageLen(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	need := func(n int) bool { return len(b) >= n }
+	n := 0
+	switch b[0] {
+	case 0: // SetPixelFormat
+		n = 20
+	case 2: // SetEncodings
+		if !need(4) {
+			return 0
+		}
+		n = 4 + 4*int(binary.BigEndian.Uint16(b[2:]))
+	case 3: // FramebufferUpdateRequest
+		n = 10
+	case 4: // KeyEvent
+		n = 8
+	case 5: // PointerEvent; with the buttons beyond the seventh, a byte more
+		if !need(2) {
+			return 0
+		}
+		n = 6
+		if b[1]&0x80 != 0 {
+			n = 7
+		}
+	case 6: // ClientCutText, also the kind that carries any text (a length below nought)
+		if !need(8) {
+			return 0
+		}
+		l := int64(int32(binary.BigEndian.Uint32(b[4:])))
+		if l < 0 {
+			l = -l
+		}
+		if l > 64<<20 {
+			return -1
+		}
+		n = 8 + int(l)
+	case 150: // EnableContinuousUpdates
+		n = 10
+	case 248: // ClientFence
+		if !need(9) {
+			return 0
+		}
+		n = 9 + int(b[8])
+	case 251: // SetDesktopSize
+		if !need(7) {
+			return 0
+		}
+		n = 8 + 16*int(b[6])
+	case 255: // QEMU's messages: the key event with a scan code is the one there is
+		if !need(2) {
+			return 0
+		}
+		if b[1] != 0 {
+			return -1
+		}
+		n = 12
+	default:
+		return -1
+	}
+	if !need(n) {
+		return 0
+	}
+	return n
+}
+
+// clientStream passes on what a viewer sends, except the keys a keyTyper
+// types itself. For that it cuts the stream into the protocol's messages; the
+// moment it meets one it does not know, it stops looking and passes
+// everything on as it comes.
+type clientStream struct {
+	keys    keyTyper
+	forward func([]byte) error
+	buf     []byte
+	plain   bool
+	sentAt  time.Time
+}
+
+// settle is how long the VNC server is given to act on what it was sent
+// before the daemon types something itself: the two reach the desktop by
+// different roads, and the letters of a word must arrive in their order.
+const settle = 30 * time.Millisecond
+
+func (s *clientStream) feed(data []byte) error {
+	if s.keys == nil || s.plain {
+		return s.forward(data)
+	}
+	s.buf = append(s.buf, data...)
+	var out []byte
+	flush := func() error {
+		if len(out) == 0 {
+			return nil
+		}
+		err := s.forward(out)
+		out, s.sentAt = nil, time.Now()
+		return err
+	}
+	for len(s.buf) > 0 {
+		n := clientMessageLen(s.buf)
+		if n == 0 {
+			break
+		}
+		if n < 0 {
+			s.plain = true
+			out = append(out, s.buf...)
+			s.buf = nil
+			break
+		}
+		msg := s.buf[:n]
+		s.buf = s.buf[n:]
+		if msg[0] == 4 {
+			if sym := binary.BigEndian.Uint32(msg[4:]); s.keys.wants(sym) {
+				if err := flush(); err != nil {
+					return err
+				}
+				if wait := settle - time.Since(s.sentAt); wait > 0 {
+					time.Sleep(wait)
+				}
+				if s.keys.typeKey(sym, msg[1] != 0) {
+					continue
+				}
+			}
+		}
+		out = append(out, msg...)
+	}
+	if len(s.buf) == 0 {
+		s.buf = nil // (not the tail of a large message's memory, held for good)
+	}
+	return flush()
+}
+
+// relayVNC hands a viewer to the VNC server at the other end of up. keys, if
+// any, types what that server cannot.
+func relayVNC(t Transport, up net.Conn, password, name string, keys keyTyper, logf func(string, ...any)) error {
 	defer up.Close()
 	defer t.Close()
 	fail := func(err error) error {
@@ -308,8 +453,12 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 		}
 	}()
 	go func() {
+		stream := clientStream{keys: keys, forward: func(b []byte) error {
+			_, err := up.Write(b)
+			return err
+		}}
 		if len(in) > 0 {
-			if _, err := up.Write(in); err != nil {
+			if err := stream.feed(in); err != nil {
 				done <- gone
 				return
 			}
@@ -323,7 +472,7 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 			if !bin {
 				continue // what the daemon's own server would be told (quality, scrolling): a VNC server has no word for it
 			}
-			if _, err := up.Write(data); err != nil {
+			if err := stream.feed(data); err != nil {
 				done <- gone
 				return
 			}
@@ -388,7 +537,7 @@ func (b *vncBackend) serve(t Transport, req Request) error {
 		_ = t.Close()
 		return err
 	}
-	return relayVNC(t, up, b.cfg.Password, b.name(), b.m.cfg.Logf)
+	return relayVNC(t, up, b.cfg.Password, b.name(), nil, b.m.cfg.Logf)
 }
 
 // ---- wlroots: a wayvnc of the daemon's own ----
@@ -642,5 +791,8 @@ func (b *wlrootsBackend) serve(t Transport, req Request) error {
 		_ = t.Close()
 		return err
 	}
-	return relayVNC(t, up, "", "Desktop", b.m.cfg.Logf)
+	// What wayvnc's keyboard layout has no key for, the daemon types itself.
+	typer := newWlrootsTyper(waylandSocketPath(), b.m.cfg.Logf)
+	defer typer.close()
+	return relayVNC(t, up, "", "Desktop", typer, b.m.cfg.Logf)
 }

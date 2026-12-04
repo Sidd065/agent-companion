@@ -228,3 +228,33 @@ func TestWlroots_TheDesktopIsShownThroughWayvnc_AndUsed(t *testing.T) {
 	}
 	waitFor(t, "wayvnc to be stopped", func() bool { return !running() })
 }
+
+// A viewer's keyboard is not the desktop's: what wayvnc's keyboard layout has
+// no key for, the daemon types with a keyboard of its own in the session, and
+// the letters of a word that needs both arrive in their order.
+func TestWlroots_CharactersTheKeyboardLayoutLacks_AreTypedAllTheSame(t *testing.T) {
+	r := startWlroots(t)
+	m := NewManager(Config{Linger: 500 * time.Millisecond, Logf: t.Logf})
+	t.Cleanup(m.Close)
+	c, _ := look(t, m, Request{}, 0, pseudoDesktopSize, pseudoCursor)
+	waitFor(t, "the picture of the desktop", func() bool { return near(c.at(12, 12), FakeRed, 4) })
+	tap := func(keys ...uint32) {
+		for _, k := range keys {
+			c.key(k, true)
+			c.key(k, false)
+		}
+	}
+	// A plain letter, é (which a layout may or may not have), the rupee sign, a Cyrillic letter by its older
+	// name, an emoji, and a plain letter again.
+	tap('a', 0xe9, 0x10020b9, 0x6d6, 0x101f600, 'b')
+	r.wait(t, "the characters, in their order", func(e map[string]any) bool { return e["ev"] == "text" && e["text"] == "aé₹ж😀b" })
+	// Return still belongs to the session's own keyboard, and so does a combination.
+	tap(0xff0d)
+	r.wait(t, "Return after them", func(e map[string]any) bool { return e["ev"] == "enter" && e["text"] == "aé₹ж😀b" })
+	c.key(0xffe3, true)
+	tap('a')
+	c.key(0xffe3, false)
+	// A word typed as fast as a paste, a letter of each kind in turn.
+	tap('x', 0x10020b9, 'y', 0x10020b9, 'z', 0xe9, '1')
+	r.wait(t, "a word of both kinds of letters, in its order", func(e map[string]any) bool { return e["ev"] == "text" && e["text"] == "x₹y₹zé1" })
+}

@@ -102,7 +102,7 @@ func (b *standInBackend) serve(t Transport, req Request) error {
 	if err == nil {
 		var up net.Conn
 		if up, err = dialVNC(addr); err == nil {
-			return relayVNC(t, up, "", "Test screen", b.m.cfg.Logf)
+			return relayVNC(t, up, "", "Test screen", nil, b.m.cfg.Logf)
 		}
 	}
 	_ = t.WriteText(mustJSON(map[string]any{"type": "error", "message": "The stand-in VNC server could not be started: " + err.Error()}))
