@@ -76,6 +76,9 @@ AGENTC_BIN=~/release-vX.Y.Z/agentc-linux-amd64 AGENTC_PHONE_ROOT=/tmp/agentc-pho
 
 - [ ] The second computer shows up; New session on it has a folder chosen; a terminal's Links lists every
       link (the wrapped ones marked as put together from rows) and Select text works.
+- [ ] With both computers paired, start a session on one of them, close the app and open it again: the list
+      of sessions starts with that newest session, whichever computer answered first. (The computers do not
+      answer at the same moment; the one that answers second used to put its newer sessions above the screen.)
 
 ## Afterwards
 

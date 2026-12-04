@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.CallSplit
@@ -96,6 +97,7 @@ import io.github.sidd065.agentcompanion.ui.components.StatusDot
 import io.github.sidd065.agentcompanion.ui.components.TextPromptDialog
 import io.github.sidd065.agentcompanion.ui.components.baseName
 import io.github.sidd065.agentcompanion.ui.components.copyText
+import io.github.sidd065.agentcompanion.ui.components.KeepListAtTop
 import io.github.sidd065.agentcompanion.ui.components.dateBucket
 import io.github.sidd065.agentcompanion.ui.components.relTime
 import io.github.sidd065.agentcompanion.ui.components.rememberHomeDir
@@ -511,7 +513,10 @@ private fun SessionList(
         else -> rest.groupBy { dateBucket(it.second.updatedAt) }.toList()
     }
     val agyTerms = terms.filter { it.second.kind in setOf("agy", "claude", "codex") }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+    // Newest first, from the top, also when the newest come from a computer that answered after the others.
+    val listState = rememberLazyListState()
+    KeepListAtTop(listState, list, agyTerms, groupBy)
+    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
         if (agyTerms.isNotEmpty()) {
             item { GroupHeader("Live in terminals") }
             items(agyTerms, key = { "t:" + it.first.config.id + it.second.id }) { (c, t) -> TermRow(c, t, if (showHost) c.config.label else null) }

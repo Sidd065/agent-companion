@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.outlined.Folder
@@ -92,6 +93,7 @@ import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.activeConnection
 import io.github.sidd065.agentcompanion.ui.components.ConfirmDialog
 import io.github.sidd065.agentcompanion.ui.components.EmptyState
+import io.github.sidd065.agentcompanion.ui.components.KeepListAtTop
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
 import io.github.sidd065.agentcompanion.ui.components.Pill
 import io.github.sidd065.agentcompanion.ui.components.TextPromptDialog
@@ -148,7 +150,10 @@ fun TerminalsScreen() {
                 if (terms.isEmpty()) {
                     EmptyState(Icons.Outlined.Terminal, "No terminals", "Open a shell, agy, Claude Code or Codex on ${if (multi) "any of your computers" else conn.config.label}. On a computer, run `agyr` to start agy in a terminal you can pick up here.")
                 } else {
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                    // Newest first, from the top, also when the newest are on a computer that answered later.
+                    val listState = rememberLazyListState()
+                    KeepListAtTop(listState, terms)
+                    LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                         items(terms, key = { it.first.config.id + it.second.id }) { (tc, t) ->
                             val home = tc.rememberHomeDir()
                             Box {

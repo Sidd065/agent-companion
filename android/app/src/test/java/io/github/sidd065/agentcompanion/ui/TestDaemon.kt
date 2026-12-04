@@ -166,6 +166,37 @@ internal class TestDaemon private constructor(
     }
 
     /**
+     * Makes every thread on this computer look as if it was last used [days] days ago. The daemon is stopped
+     * for it and started again: what it knows about a thread is in a file of its own.
+     */
+    fun ageThreads(days: Int) {
+        goAway()
+        val shift = days * 86_400_000L
+        val files = File(tmp, "st/agentc/sessions").listFiles { f -> f.name.endsWith(".json") }.orEmpty()
+        check(files.isNotEmpty()) { "no threads to age in $tmp" }
+        for (f in files) {
+            // {"meta": {..., "createdAt": ms, "updatedAt": ms}, "seq": n, "items": [...]}
+            val saved = io.github.sidd065.agentcompanion.core.AppJson.parseToJsonElement(f.readText()).jsonObject
+            val meta = saved["meta"]!!.jsonObject
+            check("updatedAt" in meta) { "no updatedAt in ${f.name}: ${meta.keys}" }
+            val aged = buildJsonObject {
+                meta.forEach { (k, v) -> if (k == "updatedAt" || k == "createdAt") put(k, v.jsonPrimitive.content.toLong() - shift) else put(k, v) }
+            }
+            f.writeText(buildJsonObject { saved.forEach { (k, v) -> put(k, if (k == "meta") aged else v) } }.toString())
+        }
+        comeBack()
+    }
+
+    /**
+     * A connection to this computer that has not been started: nothing is known from it yet, as for a computer
+     * the app has not reached so far. [name] is what the app calls the computer.
+     */
+    fun newConnection(name: String = config.name): HostConnection = HostConnection(
+        config = config.copy(name = name), http = http, deviceName = "TestPhone",
+        onNotifySeq = { _, _ -> }, lastNotifSeq = { 0L }, keyPairProvider = { deviceKey },
+    )
+
+    /**
      * A live connection that the app's screens will use as the selected computer. [lastSeenNotification] is the
      * highest notification number the phone remembers from this computer (0: it never had one); the connection
      * keeps it up to date, as the app does in its settings.
@@ -198,6 +229,23 @@ internal class TestDaemon private constructor(
         c
     }
 
+    /** The same for several computers at once, in the order the app lists them; the first is the selected one. */
+    fun installAll(app: App, conns: List<HostConnection>) = runBlocking {
+        val graph = app.graph
+        graph.prefs.update { it.copy(hosts = conns.map { c -> c.config }, activeHostId = conns.first().config.id) }
+        val table = graph.javaClass.getDeclaredField("conns").apply { isAccessible = true }
+        val list = graph.javaClass.getDeclaredField("_connections").apply { isAccessible = true }
+        synchronized(graph) {
+            @Suppress("UNCHECKED_CAST")
+            val t = table.get(graph) as HashMap<String, HostConnection>
+            for (c in conns) t.put(c.config.id, c)?.takeIf { it !== c }?.close()
+            @Suppress("UNCHECKED_CAST")
+            (list.get(graph) as kotlinx.coroutines.flow.MutableStateFlow<List<HostConnection>>).value = conns
+        }
+        CurrentHost.id = conns.first().config.id
+        ExplicitHostChoice.hostId = conns.first().config.id
+    }
+
     /**
      * A terminal the size of a phone held upright, running [program] (a shell script that prints "READY" when
      * it has drawn everything and then keeps running).
@@ -210,6 +258,13 @@ internal class TestDaemon private constructor(
         withTimeout(15_000) { while (!conn.captureTerm(t.id, 0).text.contains("READY")) delay(100) }
         conn.refreshTerms()
         t
+    }
+
+    /** A plain shell terminal with a name of its own, returned as soon as the daemon has made it. */
+    fun startShell(conn: HostConnection, name: String): Term = runBlocking {
+        conn.rpc.call("term.create", params {
+            put("kind", "shell"); put("cwd", work.absolutePath); put("name", name); put("cols", 46); put("rows", 24)
+        }).decode(Term.serializer())
     }
 
     /** A thread with the test agent that has finished its first turn. */
