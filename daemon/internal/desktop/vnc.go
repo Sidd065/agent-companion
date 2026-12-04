@@ -574,6 +574,7 @@ func (w *wayvncProc) kill() {
 	w.cmd = nil
 	if w.socket != "" {
 		_ = os.Remove(w.socket)
+		_ = os.Remove(filepath.Join(filepath.Dir(w.socket), "wayvncctl.sock"))
 	}
 }
 

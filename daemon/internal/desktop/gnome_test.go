@@ -207,8 +207,16 @@ func startGnome(t *testing.T) *gnomeRig {
 }
 
 // seen returns what the test's window wrote down so far.
-func (r *gnomeRig) seen() []map[string]any {
-	f, err := os.Open(r.events)
+func (r *gnomeRig) seen() []map[string]any { return seenIn(r.events) }
+
+func (r *gnomeRig) wait(t *testing.T, what string, pred func(map[string]any) bool) map[string]any {
+	t.Helper()
+	return waitIn(t, r.events, what, pred)
+}
+
+// seenIn reads the record a test window keeps (testdata/gnome_screen.py, testdata/wl_screen.py).
+func seenIn(events string) []map[string]any {
+	f, err := os.Open(events)
 	if err != nil {
 		return nil
 	}
@@ -225,11 +233,12 @@ func (r *gnomeRig) seen() []map[string]any {
 	return out
 }
 
-func (r *gnomeRig) wait(t *testing.T, what string, pred func(map[string]any) bool) map[string]any {
+// waitIn waits for the test window to have written down something.
+func waitIn(t *testing.T, events, what string, pred func(map[string]any) bool) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		all := r.seen()
+		all := seenIn(events)
 		for _, e := range all {
 			if pred(e) {
 				return e

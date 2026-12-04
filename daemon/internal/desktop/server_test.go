@@ -78,19 +78,20 @@ type testClient struct {
 	conn *memEnd
 	buf  []byte
 
-	mu       sync.Mutex
-	fb       *image.RGBA
-	updates  int
-	fences   []uint32 // fences the server sent, by their number
-	texts    []map[string]any
-	clips    []string
-	sizes    [][4]int // w, h, reason, status of every size announcement
-	cursors  int
-	video    []videoRect
-	extMouse bool
-	contOK   bool
-	closed   bool
-	err      error
+	mu        sync.Mutex
+	fb        *image.RGBA
+	updates   int
+	fences    []uint32 // fences the server sent, by their number
+	texts     []map[string]any
+	clips     []string
+	sizes     [][4]int // w, h, reason, status of every size announcement
+	cursors   int
+	video     []videoRect
+	extMouse  bool
+	extClipOK bool // the server knows the clipboard that carries any text
+	contOK    bool
+	closed    bool
+	err       error
 
 	// How the client behaves.
 	answerFences bool
@@ -132,6 +133,12 @@ func (c *testClient) send(b []byte) { _ = c.conn.WriteBinary(b) }
 func connect(t *testing.T, conn *memEnd, encodings ...int32) *testClient {
 	t.Helper()
 	c := &testClient{t: t, conn: conn, answerFences: true, wantClip: true}
+	defer func() {
+		// A server that ends the connection instead of showing a desktop has said why.
+		if r := recover(); r != nil {
+			t.Fatalf("no desktop was shown (%v); the server said: %v", r, c.texts)
+		}
+	}()
 	if v := string(c.read(12)); v != "RFB 003.008\n" {
 		t.Fatalf("server version %q", v)
 	}
@@ -315,6 +322,9 @@ func (c *testClient) extClip(body []byte) {
 	flags := binary.BigEndian.Uint32(body)
 	switch {
 	case flags&clipCaps != 0:
+		c.mu.Lock()
+		c.extClipOK = true
+		c.mu.Unlock()
 	case flags&clipNotify != 0:
 		c.mu.Lock()
 		want := c.wantClip
