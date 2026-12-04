@@ -16,6 +16,7 @@ import (
 	"agentc/internal/acp"
 	"agentc/internal/checkpoints"
 	"agentc/internal/core"
+	"agentc/internal/desktop"
 	"agentc/internal/fsops"
 	"agentc/internal/github"
 	"agentc/internal/gitops"
@@ -72,6 +73,7 @@ var exportedTypes = []namedType{
 	{"SkillEntry", reflect.TypeOf(core.SkillEntry{})},
 	{"SearchHit", reflect.TypeOf(core.SearchHit{})},
 	{"ShareInfo", reflect.TypeOf(server.ShareInfo{})},
+	{"DesktopInfo", reflect.TypeOf(desktop.Info{})},
 	{"Proposal", reflect.TypeOf(core.Proposal{})},
 	{"GuestSession", reflect.TypeOf(core.GuestSession{})},
 	{"ManagedProcess", reflect.TypeOf(core.ManagedProcess{})},

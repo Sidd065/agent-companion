@@ -37,16 +37,18 @@ const CapShareLinks = "share.links"
 const maxGuestsPerLink = 24
 
 // capabilities is what this daemon tells an app it can do. Share links are
-// left out when the daemon was built without the page they open.
+// left out when the daemon was built without the page they open, the desktop
+// when it is switched off.
 func (s *Server) capabilities() []string {
-	if shareweb.Available() {
-		return Capabilities
-	}
 	out := make([]string, 0, len(Capabilities))
 	for _, c := range Capabilities {
-		if c != CapShareLinks {
-			out = append(out, c)
+		if c == CapShareLinks && !shareweb.Available() {
+			continue
 		}
+		if c == CapDesktop && s.Desktop == nil {
+			continue
+		}
+		out = append(out, c)
 	}
 	return out
 }

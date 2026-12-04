@@ -62,6 +62,7 @@ type shareHarness struct {
 	mgr       *core.Manager
 	owner     *testRPCClient
 	daemonPub []byte
+	devKey    noise.DHKey // the paired device's own key, for more connections of its
 	work      string
 }
 
@@ -140,7 +141,7 @@ func newShareHarness(t *testing.T, page bool) *shareHarness {
 	owner := dialTestRPC(t, ts.URL, daemonPub, devKey, secure.ModeConnect, "", nil)
 	t.Cleanup(func() { _ = owner.conn.Close() })
 	owner.call(t, "hello", map[string]any{"device": "Owner's laptop", "app": "test"})
-	return &shareHarness{srv: srv, ts: ts, mgr: mgr, owner: owner, daemonPub: daemonPub, work: work}
+	return &shareHarness{srv: srv, ts: ts, mgr: mgr, owner: owner, daemonPub: daemonPub, devKey: devKey, work: work}
 }
 
 // try calls a method and returns what it gave or the error it answered with.

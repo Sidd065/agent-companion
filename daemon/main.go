@@ -31,6 +31,7 @@ import (
 
 	"agentc/internal/agycli"
 	"agentc/internal/core"
+	"agentc/internal/desktop"
 	"agentc/internal/nettrust"
 	"agentc/internal/providers"
 	"agentc/internal/push"
@@ -73,6 +74,8 @@ type Config struct {
 	CloudflareForceDNS    bool     `json:"cloudflareForceDns,omitempty"`
 	CloudflareNoFallback  bool     `json:"cloudflareNoFallback,omitempty"`
 	NotifyEvents          []string `json:"notifyEvents,omitempty"`
+	// Desktop set to false keeps the computer's graphical desktop to itself: the apps are not offered it.
+	Desktop *bool `json:"desktop,omitempty"`
 	AgyPath       string `json:"agyPath,omitempty"`
 	// ClaudePath is the Claude Code executable (default ~/.local/bin/claude or PATH).
 	ClaudePath string `json:"claudePath,omitempty"`
@@ -653,6 +656,11 @@ func serve(args []string) int {
 	server.Version = version
 	srv := &server.Server{Mgr: mgr, Terms: terms, CLI: cli, Push: pusher, Identity: identity, Devices: devices,
 		Tokens: secure.NewTokens(), APKPath: *apk, Started: time.Now()}
+	// The computer's own desktop, for the apps to look at and use ("desktop": false in the configuration
+	// switches it off). AGENTC_DESKTOP_FAKE=1280x720 puts a test screen in its place.
+	srv.Desktop = desktop.NewManager(desktop.Config{Fake: os.Getenv("AGENTC_DESKTOP_FAKE"), FakeLog: os.Getenv("AGENTC_DESKTOP_FAKE_LOG"),
+		Disabled: cfg.Desktop != nil && !*cfg.Desktop, Logf: log.Printf})
+	defer srv.Desktop.Close()
 
 	// Public URL: static Cloudflare Named Tunnel when configured, falling back to a free quick tunnel
 	// unless the user explicitly configured "none" / manual PublicURL.

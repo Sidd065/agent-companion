@@ -1,0 +1,246 @@
+package desktop
+
+import (
+	"errors"
+	"sync"
+	"time"
+)
+
+// Manager is the daemon's desk for desktops: it knows what kind of desktop
+// this computer has, says so to the apps, and shows it to whoever asks. The
+// screen is captured while somebody looks and not otherwise.
+
+// Config is what the Manager is told at start.
+type Config struct {
+	// Fake makes the desktop the test screen of that size ("1280x720"), for
+	// tests of the daemon and of the apps.
+	Fake string
+	// FakeLog is the file the test screen writes down what it is told in.
+	FakeLog string
+	// Disabled switches the desktop off: the apps are told it is not offered.
+	Disabled bool
+	Logf     func(format string, args ...any)
+}
+
+// Info is what an app is told about the desktop of this computer.
+type Info struct {
+	// Available says whether the desktop can be shown right now.
+	Available bool `json:"available"`
+	// Kind is how it is captured: gnome, wlroots, x11, vnc, test; empty when there is no desktop.
+	Kind string `json:"kind,omitempty"`
+	// Name is what it is called, for a title.
+	Name string `json:"name,omitempty"`
+	// Locked says that the screen is locked and nothing can be shown until it is unlocked.
+	Locked bool `json:"locked,omitempty"`
+	// CanUnlock says that the daemon can unlock it when asked (desktop.unlock).
+	CanUnlock bool `json:"canUnlock,omitempty"`
+	// Video is the best kind of picture this computer can make: h264, vp8 or jpeg.
+	Video string `json:"video,omitempty"`
+	// Resizable says that the screen takes the size its viewer asks for.
+	Resizable bool `json:"resizable,omitempty"`
+	// Viewers is how many are looking now.
+	Viewers int `json:"viewers"`
+	// Problem says, in words for the user, why the desktop cannot be shown; Hint what to do about it.
+	Problem string `json:"problem,omitempty"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+// Request is what a viewer asks for when it connects.
+type Request struct {
+	// Width and Height are the size the viewer would like the screen to have, where the screen can be made to measure.
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Quality string `json:"quality"`
+}
+
+// backend is one way of getting at a desktop.
+type backend interface {
+	// info says whether this way works here and now.
+	info() Info
+	// open starts capturing. Called when the first viewer comes.
+	open(req Request) (Source, error)
+}
+
+// passThrough is a backend that has an RFB server of its own to hand a viewer to.
+type passThrough interface {
+	serve(t Transport, req Request) error
+}
+
+type Manager struct {
+	cfg Config
+
+	mu      sync.Mutex
+	back    backend
+	src     Source
+	viewers int
+	idle    *time.Timer
+}
+
+// NewManager makes the Manager. It looks at nothing yet.
+func NewManager(cfg Config) *Manager {
+	return &Manager{cfg: cfg}
+}
+
+func (m *Manager) logf(format string, args ...any) {
+	if m.cfg.Logf != nil {
+		m.cfg.Logf(format, args...)
+	}
+}
+
+// pick finds the way to this computer's desktop. It is looked for again every
+// time: a session may start or end while the daemon runs.
+func (m *Manager) pick() backend {
+	if m.cfg.Disabled {
+		return nil
+	}
+	if w, h, ok := ParseSize(m.cfg.Fake); ok {
+		return &fakeBackend{w: w, h: h, log: m.cfg.FakeLog}
+	}
+	for _, find := range finders {
+		if b := find(m); b != nil {
+			return b
+		}
+	}
+	return nil
+}
+
+// finders are the ways to a desktop this build knows, the better ones first.
+// Each file that has one adds it here.
+var finders []func(m *Manager) backend
+
+// Info says what an app may know about the desktop.
+func (m *Manager) Info() Info {
+	if m.cfg.Disabled {
+		return Info{Problem: "The desktop is switched off in this computer's agentc configuration."}
+	}
+	b := m.pick()
+	if b == nil {
+		return Info{Problem: "This computer has no graphical session that agentc can show.",
+			Hint: "It shows the desktop of GNOME (Wayland), of wlroots compositors with wayvnc installed, and any desktop with a VNC server that it was told about."}
+	}
+	i := b.info()
+	m.mu.Lock()
+	i.Viewers = m.viewers
+	m.mu.Unlock()
+	switch {
+	case CanH264():
+		i.Video = "h264"
+	case CanVP8():
+		i.Video = "vp8"
+	default:
+		i.Video = "jpeg"
+	}
+	return i
+}
+
+// Serve shows the desktop to one viewer until it leaves.
+func (m *Manager) Serve(t Transport, req Request) error {
+	b := m.pick()
+	if b == nil {
+		i := m.Info()
+		_ = t.WriteText(mustJSON(map[string]any{"type": "error", "message": i.Problem, "hint": i.Hint}))
+		_ = t.Close()
+		return errors.New(i.Problem)
+	}
+	if p, ok := b.(passThrough); ok {
+		m.count(1)
+		defer m.count(-1)
+		return p.serve(t, req)
+	}
+	src, err := m.acquire(b, req)
+	if err != nil {
+		_ = t.WriteText(mustJSON(map[string]any{"type": "error", "message": err.Error(), "locked": errors.Is(err, ErrLocked)}))
+		_ = t.Close()
+		return err
+	}
+	defer m.release(src)
+	_, pointer := src.(interface{ pointerInPicture() })
+	return Serve(t, src, Options{Quality: QualityOf(req.Quality), Encoders: DefaultEncoders, PointerInPicture: pointer, Logf: m.cfg.Logf})
+}
+
+func (m *Manager) count(d int) {
+	m.mu.Lock()
+	m.viewers += d
+	m.mu.Unlock()
+}
+
+// acquire returns the screen that is being captured, starting the capture if nobody looks yet.
+func (m *Manager) acquire(b backend, req Request) (Source, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.idle != nil {
+		m.idle.Stop()
+		m.idle = nil
+	}
+	if m.src != nil {
+		select {
+		case <-m.src.Done():
+			m.src = nil
+		default:
+		}
+	}
+	if m.src == nil {
+		// (Holding the lock while it starts: a second viewer that comes at the same moment waits for the same screen.)
+		src, err := b.open(req)
+		if err != nil {
+			return nil, err
+		}
+		m.src = src
+		m.logf("desktop: showing %s", src.Name())
+	}
+	m.viewers++
+	return m.src, nil
+}
+
+// release is a viewer leaving. The capture goes on for a moment: a viewer
+// whose connection broke is often back at once.
+func (m *Manager) release(src Source) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.viewers--
+	if m.viewers > 0 || m.src != src {
+		return
+	}
+	m.idle = time.AfterFunc(8*time.Second, func() {
+		m.mu.Lock()
+		if m.viewers > 0 || m.src != src {
+			m.mu.Unlock()
+			return
+		}
+		m.src = nil
+		m.mu.Unlock()
+		src.Close()
+		m.logf("desktop: nobody is looking any more")
+	})
+}
+
+// Close stops whatever is being captured.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	src := m.src
+	m.src = nil
+	if m.idle != nil {
+		m.idle.Stop()
+	}
+	m.mu.Unlock()
+	if src != nil {
+		src.Close()
+	}
+}
+
+// fakeBackend is the test screen as a desktop.
+type fakeBackend struct {
+	w, h int
+	log  string
+}
+
+func (f *fakeBackend) info() Info {
+	return Info{Available: true, Kind: "test", Name: "Test screen", Resizable: true}
+}
+
+func (f *fakeBackend) open(req Request) (Source, error) {
+	// As a real capture would: in the colours of the best video this computer makes.
+	return newFakeSource(f.w, f.h, f.log, !CanH264()), nil
+}
+
+func (s *FakeSource) pointerInPicture() {}

@@ -54,6 +54,9 @@ var Capabilities = []string{
 	"term.captureScreen",
 	// session.handoff accepts the launch flags for the thread it starts.
 	"handoff.flags",
+	// The computer's graphical desktop can be asked about and looked at
+	// (desktop.go). Whether there is one to show is what desktop.info says.
+	"desktop",
 }
 
 func (s *Server) registerParityMethods() {

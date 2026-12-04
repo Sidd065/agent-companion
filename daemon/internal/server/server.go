@@ -24,6 +24,7 @@ import (
 
 	"agentc/internal/agycli"
 	"agentc/internal/core"
+	"agentc/internal/desktop"
 	"agentc/internal/fsops"
 	"agentc/internal/projects"
 	"agentc/internal/push"
@@ -80,6 +81,8 @@ type Server struct {
 	Tunnel    func() map[string]any // tunnel status
 	Started   time.Time
 	Listeners func() []string
+	// Desktop shows the computer's graphical desktop (desktop.go). Nil: not offered.
+	Desktop *desktop.Manager
 	ConfigSet    func(map[string]any) (map[string]any, error)
 	ConfigGet    func() map[string]any
 	TunnelReload func() (map[string]any, error)
@@ -272,6 +275,8 @@ func (s *Server) handleSecure(w http.ResponseWriter, r *http.Request) {
 	switch conn.Hello.Purpose {
 	case "term":
 		s.serveTerm(conn)
+	case "desktop":
+		s.serveDesktop(conn)
 	default:
 		s.serveRPC(conn)
 	}

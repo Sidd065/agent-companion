@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 2 as const;
 
-export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags"] as const;
+export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags","desktop"] as const;
 export type ServerCapability = (typeof SERVER_CAPABILITIES)[number];
 
 export interface WireHello {
@@ -463,6 +463,19 @@ export interface ShareInfo {
   url: string;
   local?: boolean;
   viewers: number;
+}
+
+export interface DesktopInfo {
+  available: boolean;
+  kind?: string;
+  name?: string;
+  locked?: boolean;
+  canUnlock?: boolean;
+  video?: string;
+  resizable?: boolean;
+  viewers: number;
+  problem?: string;
+  hint?: string;
 }
 
 export interface Proposal {

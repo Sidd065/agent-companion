@@ -1198,6 +1198,7 @@ func (s *Server) registerMethods() {
 	}
 	s.registerParityMethods()
 	s.registerShareMethods()
+	s.registerDesktopMethods()
 }
 
 func firstNonEmpty(v ...string) string {
