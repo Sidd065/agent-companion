@@ -124,6 +124,12 @@ and terminals of all your computers together.
   across as many lines as you like, copy or share, without new output cancelling the selection.
 - **Hand off and compact** from the chat menu: hand a thread to another agent (or to a fresh thread of the
   same one) with the launch flags you use for that agent, or have the agent compact its conversation.
+- **Share a session as a link**: show a session to someone who has not paired, in their browser, with
+  nothing to install: to read along, or to write to it. You choose per link whether what they write waits
+  for you to send it on or goes straight to the agent, whether they see only what was said or the whole
+  thread, and how long the link is good for. Each link shows when it was last opened and in how many
+  browsers it is open now, and one tap ends it. From a session's menu on the phone and on the laptop, or
+  `agentc share` on the computer. [What its holder can and cannot do](docs/features.md#share-links).
 - **Launch flags** per agent (skip permissions, model, effort, permission mode, extra folders, …), saved on
   the phone and reused for new sessions and terminals.
 - **Commands**: the agent's own slash commands, plus `/status`, `/tasks`, `/btw`, `/model`, `/effort`,
@@ -257,7 +263,9 @@ two options:
 1. `scripts/release-check.sh --old-daemon <the previous release's agentc binary>` has to pass.
 2. Set the new version (the `package.json` files, the phone's `build.gradle.kts`, the download links above)
    and commit as `feat(...): ...; vX.Y.Z`; tag `vX.Y.Z`.
-3. Build: the daemon for `amd64` and `arm64` with `-ldflags "-s -w -X main.version=X.Y.Z"`, the laptop app
+3. Build: first `scripts/build-share-page.sh` (the page that share links open goes into the daemon's
+   binary; `--packaged` below refuses a daemon without it), then the daemon for `amd64` and `arm64` with
+   `-ldflags "-s -w -X main.version=X.Y.Z"`, the laptop app
    with `npm run package:linux`, the phone app with `./gradlew assembleRelease`. The macOS files need a Mac:
    the `macOS` workflow (GitHub Actions) builds them on the tagged commit and keeps them as its artifacts
    (`agentc-darwin-arm64`, `agentc-darwin-amd64`, and `Agent-Companion-X.Y.Z-mac-<arch>.dmg` and `.zip` for
@@ -292,8 +300,20 @@ it secret:
   and a one-time 256-bit secret. Pairing uses `Noise_IKpsk1`, so only someone holding the code can pair.
   The code works once, expires after 10 minutes, and is bound to the daemon key it names, which stops
   man-in-the-middle attacks. The secret is in the URL fragment, which browsers never send to servers.
-- **Minimal public surface.** Every path returns 404 except the encrypted WebSocket endpoint and a pairing
-  page that exists only while a code is open. Failed handshakes are throttled per client IP.
+- **Minimal public surface.** Every path returns 404 except the encrypted WebSocket endpoint, a pairing
+  page that exists only while a code is open, and the page that share links open: one page, the same for
+  every address under `/s/`, which holds nothing about any session and does not tell a link that exists
+  from one that does not. Failed handshakes are throttled per client IP.
+- **Share links.** A link (`https://<the computer's address>/s/<id>#<key>`) lets its holder into one
+  session and nothing else. The key is the part after `#`, which a browser does not send to any server;
+  the page and the daemon use it for the same kind of handshake as pairing (`Noise_IKpsk1`), so Cloudflare
+  relays only ciphertext here too. What a link shows and allows is decided by the daemon, not by the page:
+  through a link that shows what was said, thinking, tool calls, their output and file contents are never
+  sent; no link can approve a tool call or a plan, run a command, attach a file, or reach another session,
+  the files or a terminal. Anyone who has a link can use it until it runs out or is revoked
+  (`agentc share revoke ID`, or in the apps), so hand it on the way you would a password. As with the
+  pairing page, the page's code comes through the tunnel: whoever controls the tunnel's address could serve
+  another page.
 - **Device management.** Run `agentc devices` / `agentc devices revoke ID`, or use **Host → Paired devices**
   in the app. Unpairing a phone also drops its push tokens and closes its connections.
 - **Push privacy.** Push messages go through Google's FCM. With `"pushContent": "minimal"` they carry no
@@ -337,6 +357,11 @@ agentc pair [--url URL]        QR code for pairing a phone (one-time, 10 minutes
 agentc status                  daemon, tunnel URL, sessions, push, paired devices, and what a restart
                                would interrupt right now
 agentc devices [revoke ID]     list or unpair devices
+agentc share SESSION [--send ask|direct] [--show all] [--for NAME] [--ttl 7d]
+                               a link that shows a session (its id, or part of its name) in a browser to
+                               someone who is not paired: to read, or with --send to write to it (ask: each
+                               message waits for you; direct: it goes to the agent)
+agentc share list|revoke ID    the links there are, or end one
 agentc tunnel stop             stop the tunnel (a new one, with a new URL, starts within ~15 s)
 agentc term ls|attach|kill     shared terminals
 claudr [claude args…]          Claude Code in a shared terminal the phone can see (--safe drops skip-permissions)
@@ -371,7 +396,9 @@ logs, and per-session agent logs.
 You need Go (see `daemon/go.mod`), Node.js 22+ (for the desktop app), and JDK 17 + Android SDK (for Android).
 
 ```sh
-# 1. Go daemon
+# 1. Go daemon. The first line builds the page that share links open, which the daemon carries inside its
+#    binary; a daemon built without it works and offers no share links.
+(cd desktop && npm ci) && scripts/build-share-page.sh
 cd daemon && go build -o agentc . && ./agentc install
 
 # 2. Desktop app: .deb + .AppImage on Linux, the app + .dmg + .zip on a Mac (in desktop/release/)
@@ -426,6 +453,11 @@ tests; and then the packaged app (its signature, everyday use, the right-click m
 press real keys with `xdotool` are Linux-only and are skipped there. What no machine can check is in
 [docs/features.md](docs/features.md#macos).
 
+Share links are tested from both ends: the daemon's own tests connect as the holder of a link does and
+check what gets through and what does not (`daemon/internal/server/share_test.go`); `e2e/share-page.spec.ts`
+makes links in the real laptop app and opens them in Chrome; the phone's screen tests make, watch and end
+them against a real daemon.
+
 The tests start their own daemons with stand-in agents and never touch a daemon that is running. Three sets
 talk to real services and run only when asked for: `./run.sh --tier 4` and `OPENROUTER_ITEST=1 go test
 ./internal/server -run Live` use the OpenRouter key in `.open_router_api_key` (they cost money), and
@@ -441,7 +473,10 @@ removes something a user can do updates that list in the same commit.
   - `tunnel`: cloudflared.
   - `procinfo`: what the daemon asks about processes and the machine (from `/proc` on Linux, from sysctl
     and `ps` on macOS); `nettrust`: `SSL_CERT_FILE` on macOS.
-  - `server`: RPC and terminals over the secure channel, and the pairing page.
+  - `server`: RPC and terminals over the secure channel, the pairing page, and share links (`share.go`: what
+    the holder of a link may ask for).
+  - `shareweb`: the page that share links open, carried inside the binary (built into `page/` by
+    `scripts/build-share-page.sh`).
   - `core`: sessions, transcripts, live tasks, subagents, artifacts and comments.
   - `claude`: the Claude Code stream-json driver behind an in-process ACP adapter, plus history, replay and
     checkpoints.
@@ -452,7 +487,7 @@ removes something a user can do updates that list in the same commit.
   - `packages/protocol`: Go-generated (`daemon/cmd/protogen`) TypeScript v2 protocol contracts & shared Noise vectors.
   - `packages/client-core`: Pure TypeScript Noise_IK / Noise_IKpsk1 crypto, pairing, RPC, `HostSupervisor` reconnect, `TerminalStream`, and transcript reducer.
   - `packages/desktop-main`: Sandboxed Electron main/preload shell, local daemon Unix socket auto-detect/pair, `agentc://` deep links, the system's menus (application menu, right-click menus), tray & notifications, self-update.
-  - `packages/web`: React 19 + Tailwind v4 + `xterm.js` workbench UI (chat, diffs, files, git, PRs, side chat, usage, schedules, settings). `src/menus/` holds what each right-click menu offers, one plain function per kind of thing.
+  - `packages/web`: React 19 + Tailwind v4 + `xterm.js` workbench UI (chat, diffs, files, git, PRs, side chat, usage, schedules, settings). `src/menus/` holds what each right-click menu offers, one plain function per kind of thing. `src/share/` (entry `share.html`) is the page that share links open: the thread view of the app, without the app.
   - `e2e/` & `packaging/`: Real-Electron Playwright E2E suite (hermetic daemon + `fakeacp`) and the packagers: Linux `.deb`/`.AppImage`, macOS app/`.dmg`/`.zip`.
 - `android/app`:
   - `net/`: the Noise client, secure socket and RPC.

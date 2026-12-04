@@ -11,7 +11,7 @@ used is a separate one that leaves the installed `agentc` alone.
 ## Set-up
 
 ```sh
-scripts/phone/daemon.sh build           # agentc and the test agent from this checkout
+scripts/phone/daemon.sh build           # agentc (with the page that share links open) and the test agent from this checkout
 scripts/phone/daemon.sh start           # starts it; the phone's 127.0.0.1:19573 now leads to it
 adb install -r android/app/build/outputs/apk/release/app-release.apk
 scripts/phone/daemon.sh pair            # opens the pairing link on the phone: check the fingerprint, tap Pair
@@ -64,6 +64,20 @@ uninstalled first. Look at what it holds before doing that: uninstalling deletes
 - [ ] Search (the magnifier above the list) for a word that is in one session's name and was said in others:
       the named one is first, under *In the name*; then *In messages*, the newest first, each with who said
       it, when, and the place; what only a tool printed comes last. Closing the search brings the usual list back.
+
+**Share links** (the phone's own browser is the guest: the test daemon's address is one only this phone reaches)
+
+- [ ] In a thread: ⋮ → Share…. Type a name, with the keyboard up tap *Make link*: the keyboard goes away, the
+      link is shown and is on the clipboard.
+- [ ] Paste it into the browser's address bar. The session is there, without thinking and tool calls (they
+      are counted), and a new message sent from the app appears in the browser as it is answered.
+- [ ] Back in the app the link says *Opened once* and *Open in 1 browser now*. In the list, the session has
+      the link sign by its name and *Shared · open in 1 browser* under it, also when the line is long.
+- [ ] Make a second link: *Read and write*, *I look at each message first*. Open it in the browser and write
+      something. In the app it stands above the message box, the list says *Message waiting*, and with the app
+      in the background a notification arrives. *Send to the assistant*: it is in the conversation under the
+      name on the link, and the browser says that it was sent on. Write another and *Discard* it.
+- [ ] *Revoke* a link: the browser says that the link has ended. Host → Shared links lists what is left.
 
 **The rest, briefly**
 

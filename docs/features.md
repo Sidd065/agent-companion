@@ -26,6 +26,7 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Export a thread as Markdown | ✓ | ✓ | |
 | Fork from a message, rewind to a message | ✓ | ✓ | |
 | Hand the work off to another agent | ✓ | ✓ | |
+| Show a thread to someone who is not paired, in their browser: to read, or to write to it | ✓ | ✓ | A link: see [Share links](#share-links). Offered for a computer whose daemon has them (after 0.6.9). |
 | Compact the conversation | ✓ | ✓ | |
 | Ask a side question (`/btw`) | ✓ | ✓ | |
 | Search threads and what was said in them | ✓ | ✓ | The best match first, on both: see [What a search puts first](#what-a-search-puts-first). The laptop's command palette lists threads the same way. |
@@ -56,6 +57,51 @@ Each result says where the words were found (*You*, *Tool call*, *Thinking*…),
 The daemon does the looking and the ordering, so the first results it sends are the best ones and not merely
 the newest. With a computer whose daemon does not order its results yet (0.6.9 and before) the apps still
 show the four groups, newest first within each; only the finer order within a group is missing.
+
+## Share links
+
+A link shows one thread in a browser to someone who has not paired: nothing to install, no account. It
+follows the thread as it goes on, it is for that thread only, and it can be ended at any time.
+
+What is chosen when a link is made:
+
+| | The choices |
+| --- | --- |
+| What they can do | **Read** (as it comes). **Read and write, each message through you**: what they write waits in the thread until you send it on or discard it, and the assistant has not seen it until then. **Read and write, straight to the assistant**: their messages reach the assistant as yours do, and they can stop its turn and answer the questions it asks. |
+| What they see | **What was said** (as it comes): your messages and the assistant's answers. Thinking, commands, their output and file contents are left out by the daemon before anything is sent, and only counted ("12 steps"). **The whole thread**: all of it, as you see it. |
+| How long it is good for | 1 hour, 1 day, **7 days** (as it comes), 30 days, or until it is revoked. |
+| Who it is for | A name. It stands on every message they send, in the thread and in what the assistant is told. |
+
+Whatever the link, its holder cannot allow or deny a tool call, approve a plan, run a `!` command, attach a
+file, change the model or the permission mode, or see another thread, a file or a terminal. Those stay with
+paired devices.
+
+| What you can do | Phone | Laptop | Notes |
+| --- | :-: | :-: | --- |
+| Make a link to a thread | ✓ | ✓ | Phone: Share… in the thread's ⋮ menu, and in the menu of its row in the list (long-press). Laptop: Share… in the thread's right-click menu, the button on its info card, "Share Current Thread…" in the command palette. On the computer itself: `agentc share SESSION`. The link is put on the clipboard. |
+| A thread's links: who each is for, what it allows, until when, when it was last opened, in how many browsers it is open now | ✓ | ✓ | In the same place where a link is made. |
+| Copy a link again | ✓ | ✓ | The phone can also hand it to another app (Send…). |
+| Revoke a link | ✓ | ✓ | Whoever has it open is disconnected at once. `agentc share revoke ID`. |
+| All the links of a computer in one list | ✓ | ✓ | Phone: Host → Shared links. Laptop: Settings → Hosts & Devices. `agentc share list`. |
+| See in the list of threads which ones are shared, and whether one is open in a browser now | ✓ | ✓ | A link sign by the thread's name, and "Shared · open in 1 browser". |
+| A message that waits for you: read it, send it on to the assistant, or discard it | ✓ | ✓ | Above the message box. The thread says "Message waiting" in the list and a notification is raised. The guest is told what became of it. |
+| What came through a link is marked as such, with the name | ✓ | ✓ | "Riya · through a shared link" on the message. A turn that the holder of a link stopped says that it was them, not you. |
+
+Good to know:
+
+- **Anyone who has the link can use it**, until it runs out or is revoked. It is as good as a key: send it
+  the way you would send one.
+- The address is the computer's public one (its tunnel). A computer without one makes links that only work on
+  its own network, and the apps say so on the link.
+- The part after `#` is the link's key. A browser does not send that part to any server, and what the page
+  shows travels encrypted from the daemon to the browser, as it does for the apps.
+- A link outlives a restart of the daemon. It ends when it is revoked, when its time is up, or when its thread
+  is deleted.
+- Through one link, a message at a time: up to five can wait for you, each up to 16,000 characters.
+- Any thread in the list can be shared, also one that no app has opened yet (a conversation started in a
+  terminal, say): the daemon takes it up when the link is made, as it does when an app opens it.
+- When the computer cannot be asked for a thread's links (no connection), the apps say that they do not
+  know them. They do not say that there are none.
 
 ## Reading what the agent does
 
@@ -135,7 +181,7 @@ Copy, Paste).
 
 | Right-click on | What the menu offers |
 | --- | --- |
-| A thread (its row in the sidebar, its title in the title bar) | Open · Rename · Pin · Settle · New thread in this folder · Fork · Hand off to another agent · Continue in a terminal · Compact context · Show folder in Files · Export as Markdown · Copy its title, folder path, branch name or thread ID · Archive · Delete |
+| A thread (its row in the sidebar, its title in the title bar) | Open · Rename · Pin · Settle · New thread in this folder · Fork · Hand off to another agent · Share · Continue in a terminal · Compact context · Show folder in Files · Export as Markdown · Copy its title, folder path, branch name or thread ID · Archive · Delete |
 | A project | New thread in it · Show only its threads · Show folder in Files · Open a terminal there · Copy folder path |
 | A computer (its chip in the sidebar, its name in a thread's header) | New thread on it · Show only its threads · Reconnect · Health and processes · Copy address · Rename, unpair |
 | The sidebar itself | New thread · Add a project · Pair a computer · Group threads by project · Keep working threads in their own section · Archived threads |
