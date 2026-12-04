@@ -81,6 +81,8 @@ export interface DesktopBridge {
   /** `selection` reads or writes the X11 primary selection (middle-click paste). */
   readClipboardText(selection?: boolean): Promise<string>;
   writeClipboardText(text: string, selection?: boolean): Promise<void>;
+  /** While on, the application menu's shortcuts are not acted on: every key goes to the page (the remote desktop). */
+  setKeyboardCapture(on: boolean): Promise<void>;
   /** Asks where to save, then writes the text there. */
   saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
   /** Updating the app itself. */

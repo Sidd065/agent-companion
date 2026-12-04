@@ -367,7 +367,9 @@ func (td *TestDaemon) buildEnv(opts DaemonOpts) []string {
 		"LANG":              "C.UTF-8",
 		"LC_CTYPE":          "C.UTF-8",
 		"SHELL":             "/bin/bash",
-		"USER":              hostUser,
+		// No desktop: a test never captures the screen of the machine it runs on.
+		"AGENTC_DESKTOP": "off",
+		"USER":           hostUser,
 	}
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "GORACE=") {

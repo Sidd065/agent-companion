@@ -93,6 +93,8 @@ export interface HostMenuInput {
   toggleFilter: () => void;
   reconnect: () => void;
   openHealth: () => void;
+  /** Shows its graphical desktop. Left out for a computer whose daemon does not show desktops. */
+  openDesktop?: () => void;
   manage: () => void;
   copied?: (what: string) => void;
 }
@@ -101,6 +103,7 @@ export interface HostMenuInput {
 export function hostMenu(h: HostMenuInput): MenuEntry[] {
   return [
     { label: `New thread on ${h.name}`, enabled: h.connected, run: h.newThread },
+    h.openDesktop && { label: 'Its desktop', enabled: h.connected, run: h.openDesktop },
     h.several && { label: h.filtered ? 'Show threads of all computers' : 'Show only its threads', run: h.toggleFilter },
     SEPARATOR,
     // Offered always: "connected" can be minutes out of date after a sleep.

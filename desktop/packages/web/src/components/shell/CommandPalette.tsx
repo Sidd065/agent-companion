@@ -20,6 +20,7 @@ import {
   Settings,
   StickyNote,
   TerminalSquare,
+  Monitor,
 } from 'lucide-react';
 import type { SearchHit, SessionSummary, TerminalInfo } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
@@ -27,6 +28,7 @@ import { BUILTIN_THEMES } from '../../state/themes.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { matchesClientSearch, plainInlineTitle } from '../../utils/sessionHelpers.js';
 import { CAP_SHARE } from '../../utils/shareLinks.js';
+import { CAP_DESKTOP } from '../../utils/remoteDesktop.js';
 import { localMatch, matchCaption, rankThreads, stillAnswers, threadFromHit, type MatchTier, type TaggedHit } from '../../utils/searchRank.js';
 
 interface PaletteAction {
@@ -71,6 +73,7 @@ export const CommandPalette: React.FC = () => {
     settings,
     setShareFor,
     hostCan,
+    openDesktop,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -266,6 +269,9 @@ export const CommandPalette: React.FC = () => {
       { id: 'toggle-term', label: 'Toggle Terminal Drawer', group: 'Panels', icon: <TerminalSquare className="w-4 h-4" />, run: () => { setTerminalDrawerOpen((v) => !v); close(); } },
       { id: 'open-usage', label: 'Usage & Cost Dashboard', group: 'Views', icon: <Activity className="w-4 h-4" />, run: () => { setViewMode('usage'); close(); } },
       { id: 'open-schedules', label: 'Scheduled Tasks', group: 'Views', icon: <Clock className="w-4 h-4" />, run: () => { setViewMode('schedules'); close(); } },
+      ...hostList
+        .filter((h) => hostCan(h.creds.id, CAP_DESKTOP))
+        .map((h) => ({ id: `open-desktop-${h.creds.id}`, label: `Desktop of ${h.creds.name}`, group: 'Views', icon: <Monitor className="w-4 h-4" />, run: () => { openDesktop(h.creds.id); close(); } })),
       { id: 'open-settings', label: 'Settings', group: 'Views', icon: <Settings className="w-4 h-4" />, run: () => { openSettingsTab('general'); close(); } },
     );
 

@@ -13,8 +13,10 @@ import {
   Settings,
   StickyNote,
   TerminalSquare,
+  Monitor,
 } from 'lucide-react';
 import { threadMenu } from '../../menus/sidebarMenus.js';
+import { CAP_DESKTOP } from '../../utils/remoteDesktop.js';
 import { useApp } from '../../state/appStore.js';
 import { shortcutLabel } from '../../state/keybindings.js';
 import { isMacPlatform, windowButtonsRoom } from '../../utils/platform.js';
@@ -138,6 +140,9 @@ export const TitleBar: React.FC = () => {
     activeDetail,
     viewMode,
     setViewMode,
+    hostCan,
+    openDesktop,
+    closeDesktop,
     sidebarOpen,
     setSidebarOpen,
     infoCardOpen,
@@ -248,6 +253,7 @@ export const TitleBar: React.FC = () => {
           {viewMode === 'draft' && <span className="text-[var(--text-muted)]">/ New thread</span>}
           {viewMode === 'usage' && <span className="font-medium text-[var(--text-primary)]">/ Usage & Cost</span>}
           {viewMode === 'schedules' && <span className="font-medium text-[var(--text-primary)]">/ Scheduled Tasks</span>}
+          {viewMode === 'desktop' && <span className="font-medium text-[var(--text-primary)]">/ Desktop</span>}
         </div>
       </div>
 
@@ -295,6 +301,18 @@ export const TitleBar: React.FC = () => {
         >
           <Clock className="w-4 h-4" />
         </button>
+
+        {activeHost && hostCan(activeHost.creds.id, CAP_DESKTOP) && (
+          <button
+            type="button"
+            data-testid="desktop-view-btn"
+            onClick={() => (viewMode === 'desktop' ? closeDesktop() : openDesktop(activeHost.creds.id))}
+            title={`The desktop of ${activeHost.creds.name}: look at its screen and use it`}
+            className={`p-1.5 rounded hover:bg-[var(--bg-hover)] cursor-pointer ${viewMode === 'desktop' ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--text-secondary)]'}`}
+          >
+            <Monitor className="w-4 h-4" />
+          </button>
+        )}
 
         <div className="w-px h-4 bg-[var(--border)] mx-1" />
 

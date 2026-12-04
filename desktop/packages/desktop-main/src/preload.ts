@@ -68,6 +68,8 @@ export interface DesktopBridge {
   /** `selection` reads or writes the X11 primary selection (middle-click paste). */
   readClipboardText(selection?: boolean): Promise<string>;
   writeClipboardText(text: string, selection?: boolean): Promise<void>;
+  /** While on, the application menu's shortcuts are not acted on: every key goes to the page (the remote desktop). */
+  setKeyboardCapture(on: boolean): Promise<void>;
   /** Asks where to save, then writes the text there. */
   saveTextFile(opts: { defaultName: string; text: string }): Promise<SaveTextFileResult>;
   /** Saves bytes (base64) where the user says: a picture from a message, for one. */
@@ -130,6 +132,7 @@ const bridge: DesktopBridge = {
   },
   readClipboardText: (selection) => ipcRenderer.invoke('clipboard:readText', selection),
   writeClipboardText: (text, selection) => ipcRenderer.invoke('clipboard:writeText', text, selection),
+  setKeyboardCapture: (on) => ipcRenderer.invoke('keyboard:capture', on),
   saveTextFile: (opts) => ipcRenderer.invoke('file:saveText', opts),
   saveBinaryFile: (opts) => ipcRenderer.invoke('file:saveBinary', opts),
   copyImageAt: (x, y) => ipcRenderer.invoke('clipboard:copyImageAt', x, y),

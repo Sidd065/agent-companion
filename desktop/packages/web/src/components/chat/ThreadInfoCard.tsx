@@ -31,6 +31,7 @@ import { folderMenu } from '../../menus/miscMenus.js';
 import { hostMenu } from '../../menus/sidebarMenus.js';
 import { useApp } from '../../state/appStore.js';
 import { CAP_SHARE } from '../../utils/shareLinks.js';
+import { CAP_DESKTOP } from '../../utils/remoteDesktop.js';
 import { useOpenTerminalAt } from '../../state/threadActions.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
@@ -61,6 +62,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     setPairModalOpen,
     setShareFor,
     hostCan,
+    openDesktop,
   } = useApp();
   const openTerminalAt = useOpenTerminalAt();
   const sayCopied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
@@ -359,6 +361,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
                     toggleFilter: () => {},
                     reconnect: () => reconnectHost(hostId),
                     openHealth: () => openSettingsTab('health'),
+                    openDesktop: hostCan(hostId, CAP_DESKTOP) ? () => openDesktop(hostId) : undefined,
                     manage: () => setPairModalOpen(true),
                     copied: sayCopied,
                   }),

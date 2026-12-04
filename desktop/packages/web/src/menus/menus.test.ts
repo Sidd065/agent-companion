@@ -211,6 +211,16 @@ describe('the sidebar', () => {
     ]);
   });
 
+  it('a computer whose daemon shows desktops offers its desktop', () => {
+    const base = { name: 'dev-box', url: 'https://dev.example', newThread: noop, toggleFilter: noop, reconnect: noop, openHealth: noop, manage: noop };
+    const labels = menuLabels(hostMenu({ ...base, connected: true, filtered: false, several: false, openDesktop: noop }));
+    expect(labels.slice(0, 3)).toEqual(['New thread on dev-box', 'Its desktop', '---']);
+    // Not connected: there, and greyed out.
+    expect(menuLabels(hostMenu({ ...base, connected: false, filtered: false, several: false, openDesktop: noop }))).toContain('Its desktop (off)');
+    // A computer whose daemon does not show desktops is not asked for one.
+    expect(menuLabels(hostMenu({ ...base, connected: true, filtered: false, several: false }))).not.toContain('Its desktop');
+  });
+
   it('a computer that is not: what needs it is greyed out, reconnecting comes to the fore', () => {
     const labels = menuLabels(
       hostMenu({

@@ -17,6 +17,10 @@ export default defineConfig({
     strictPort: true,
   },
   build: {
+    // The app runs in the Chromium that Electron brings and nowhere else. (noVNC, the remote desktop's
+    // client, waits at the top of a module for the browser to say what video it decodes: that needs a
+    // target that knows such a wait.)
+    target: 'chrome130',
     outDir: 'dist',
     emptyOutDir: true,
     sourcemap: true,

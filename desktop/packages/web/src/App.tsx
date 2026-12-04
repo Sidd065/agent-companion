@@ -15,6 +15,7 @@ import { TitleBar } from './components/shell/TitleBar.js';
 import { SchedulesView } from './components/views/SchedulesView.js';
 import { SettingsModal } from './components/views/SettingsModal.js';
 import { UsageView } from './components/views/UsageView.js';
+import { DesktopView } from './components/views/DesktopView.js';
 import { AppProvider, useApp } from './state/appStore.js';
 import { DEFAULT_KEYBINDINGS, matchChord } from './state/keybindings.js';
 
@@ -316,7 +317,9 @@ const Shell: React.FC = () => {
           <div className="flex-1 flex flex-col min-w-0 min-h-0">
             <ConnectionBanner />
             <div className="flex-1 flex flex-col min-w-0 min-h-0">
-              {viewMode === 'usage' ? (
+              {viewMode === 'desktop' ? (
+                <DesktopView />
+              ) : viewMode === 'usage' ? (
                 <UsageView />
               ) : viewMode === 'schedules' ? (
                 <SchedulesView />

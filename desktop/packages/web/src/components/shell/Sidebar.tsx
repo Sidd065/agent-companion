@@ -29,6 +29,7 @@ import { hostMenu, projectMenu, sidebarMenu, threadMenu } from '../../menus/side
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
 import { sharedMarker } from '../../utils/shareLinks.js';
+import { CAP_DESKTOP } from '../../utils/remoteDesktop.js';
 import {
   localMatch,
   matchCaption,
@@ -103,6 +104,8 @@ export const Sidebar: React.FC = () => {
     openRightTab,
     renameSession,
     updateSettings,
+    hostCan,
+    openDesktop,
   } = useApp();
   const threadActions = useThreadActions();
   const openTerminalAt = useOpenTerminalAt();
@@ -617,6 +620,7 @@ export const Sidebar: React.FC = () => {
                         setActiveHostId(h.creds.id);
                         openSettingsTab('health');
                       },
+                      openDesktop: hostCan(h.creds.id, CAP_DESKTOP) ? () => openDesktop(h.creds.id) : undefined,
                       manage: () => setPairModalOpen(true),
                       copied,
                     }),

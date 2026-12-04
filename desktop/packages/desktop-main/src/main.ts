@@ -366,6 +366,12 @@ function registerIpc(): void {
     clipboard.writeText(text, selection ? 'selection' : 'clipboard');
   });
 
+  // While the remote desktop has the keyboard, the keys are its: Ctrl+W there closes a window on the other
+  // computer, not a tab here. The application menu's shortcuts are what would get in before the page.
+  ipcMain.handle('keyboard:capture', (ev, on: boolean) => {
+    ev.sender.setIgnoreMenuShortcuts(Boolean(on));
+  });
+
   ipcMain.handle('file:saveText', async (_ev, opts: { defaultName?: string; text?: string }) => {
     const text = typeof opts?.text === 'string' ? opts.text : '';
     const name = sanitizeFileName(opts?.defaultName ?? '', 'conversation.md');

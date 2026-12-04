@@ -91,6 +91,11 @@ internal class TestDaemon private constructor(
                 // The page a share link opens: a stand-in, so that this daemon offers share links whether or
                 // not the real page was built into it. (The page itself is tested with the laptop app's tests.)
                 "AGENTC_SHARE_PAGE_DIR" to File(tmp, "share-page").apply { mkdirs(); File(this, "index.html").writeText("<!doctype html><title>stand-in</title>") }.absolutePath,
+                // The daemon's graphical desktop is a test screen that writes down what it is told. A test
+                // never captures the screen of the machine it runs on.
+                "AGENTC_DESKTOP" to "on",
+                "AGENTC_DESKTOP_FAKE" to "1280x720",
+                "AGENTC_DESKTOP_FAKE_LOG" to File(tmp, "desktop-events.jsonl").absolutePath,
             )
             fun run(vararg args: String): Pair<Int, String> {
                 val p = ProcessBuilder(agentc.absolutePath, *args).apply { environment().putAll(env) }.redirectErrorStream(true).start()

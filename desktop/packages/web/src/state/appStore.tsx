@@ -171,7 +171,7 @@ export interface DraftConfig {
   branchName: string;
 }
 
-export type MainViewMode = 'thread' | 'draft' | 'usage' | 'schedules';
+export type MainViewMode = 'thread' | 'draft' | 'usage' | 'schedules' | 'desktop';
 
 export function threadKey(hostId: string, sessionId: string): string {
   return `${hostId}:${sessionId}`;
@@ -218,6 +218,12 @@ interface AppContextValue {
   // Navigation & layout
   viewMode: MainViewMode;
   setViewMode: (m: MainViewMode) => void;
+  /** The computer whose graphical desktop is shown (view mode "desktop"). */
+  desktopHostId: string;
+  /** Shows the desktop of a computer in place of the thread. */
+  openDesktop: (hostId: string) => void;
+  /** Back from the desktop to the thread that was open. */
+  closeDesktop: () => void;
   activeHostId: string;
   setActiveHostId: (id: string) => void;
   activeSessionId: string | null;
@@ -417,6 +423,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const catalogInFlightRef = useRef<Map<string, Promise<ProviderModelsResult | null>>>(new Map());
 
   const [viewMode, setViewMode] = useState<MainViewMode>('draft');
+  const [desktopHostId, setDesktopHostId] = useState('');
   const [activeHostId, setActiveHostIdState] = useState<string>('');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftConfig>({
@@ -509,6 +516,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       lastUndoRef.current = null;
       u.fn();
     }
+  }, []);
+
+  const openDesktop = useCallback((hostId: string) => {
+    if (!hostId) return;
+    setDesktopHostId(hostId);
+    setViewMode('desktop');
+  }, []);
+  const closeDesktop = useCallback(() => {
+    setViewMode(activeSessionRef.current ? 'thread' : 'draft');
   }, []);
 
   const openSettingsTab = useCallback((tab: string) => {
@@ -1587,7 +1603,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       v: 1,
       activeHostId,
       activeSessionId,
-      viewMode,
+      // A desktop is not something to walk into by starting the app: it comes back on the thread behind it.
+      viewMode: viewMode === 'desktop' ? (activeSessionId ? 'thread' : 'draft') : viewMode,
       sidebarOpen,
       infoCardOpen,
       terminalDrawerOpen,
@@ -1760,6 +1777,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     removeCustomModelSlug,
     viewMode,
     setViewMode,
+    desktopHostId,
+    openDesktop,
+    closeDesktop,
     activeHostId: activeHost?.creds.id ?? '',
     setActiveHostId,
     activeSessionId,

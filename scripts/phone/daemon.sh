@@ -26,6 +26,8 @@ mkdir -p "$ROOT"/{home/project,cfg/agentc,st,dt,rt,fake,tmp,bin}
 REAL_HOME="$HOME"
 export HOME="$ROOT/home" SHELL=/bin/bash XDG_CONFIG_HOME="$ROOT/cfg" XDG_STATE_HOME="$ROOT/st" XDG_DATA_HOME="$ROOT/dt" XDG_RUNTIME_DIR="$ROOT/rt"
 export AGENTC_FAKE_ACP="$ROOT/fakeacp" FAKEACP_STATE_DIR="$ROOT/fake" TMPDIR="$ROOT/tmp"
+# Its graphical desktop is a test screen (four coloured quarters, a square at the pointer), never this machine's own.
+export AGENTC_DESKTOP=on AGENTC_DESKTOP_FAKE="${AGENTC_PHONE_DESKTOP:-1280x720}" AGENTC_DESKTOP_FAKE_LOG="$ROOT/desktop-events.jsonl"
 SOCK="$ROOT/rt/agentc/agentc.sock"
 
 # Claude Code here is the stand-in the laptop tests use: it understands [background:<cmd>], [schedule:<prompt>],

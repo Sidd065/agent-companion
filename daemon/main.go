@@ -657,9 +657,11 @@ func serve(args []string) int {
 	srv := &server.Server{Mgr: mgr, Terms: terms, CLI: cli, Push: pusher, Identity: identity, Devices: devices,
 		Tokens: secure.NewTokens(), APKPath: *apk, Started: time.Now()}
 	// The computer's own desktop, for the apps to look at and use ("desktop": false in the configuration
-	// switches it off). AGENTC_DESKTOP_FAKE=1280x720 puts a test screen in its place.
+	// switches it off, and so does AGENTC_DESKTOP=off). AGENTC_DESKTOP_FAKE=1280x720 puts a test screen in
+	// its place. A daemon that is started by a test gets one of the two: a test never captures the screen of
+	// the machine it runs on.
 	srv.Desktop = desktop.NewManager(desktop.Config{Fake: os.Getenv("AGENTC_DESKTOP_FAKE"), FakeLog: os.Getenv("AGENTC_DESKTOP_FAKE_LOG"),
-		Disabled: cfg.Desktop != nil && !*cfg.Desktop, Logf: log.Printf})
+		Disabled: (cfg.Desktop != nil && !*cfg.Desktop) || os.Getenv("AGENTC_DESKTOP") == "off", Logf: log.Printf})
 	defer srv.Desktop.Close()
 
 	// Public URL: static Cloudflare Named Tunnel when configured, falling back to a free quick tunnel

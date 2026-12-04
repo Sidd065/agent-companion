@@ -19,6 +19,27 @@ export interface CreateDaemonOptions {
     caCertPath: string;
     apiKey?: string;
   };
+  /**
+   * Gives the daemon a test screen of this size ("1280x720") as its graphical desktop: four coloured quarters,
+   * a square at the pointer, and a record of everything it is told (`desktopEvents`). Without it the daemon
+   * shows no desktop at all: a test must never capture the screen of the machine it runs on.
+   */
+  desktop?: string;
+  /** Which encoder the test screen's pictures go through: "h264", "vp8" or "jpeg". Without it, the best the machine has. */
+  desktopEncoder?: 'h264' | 'vp8' | 'jpeg';
+}
+
+/** Something a viewer did to the daemon's test screen (daemon/internal/desktop/fake.go). */
+export interface DesktopEvent {
+  kind: 'move' | 'button' | 'scroll' | 'steps' | 'key' | 'clipboard' | 'resize';
+  x?: number;
+  y?: number;
+  button?: number;
+  down?: boolean;
+  keysym?: number;
+  text?: string;
+  w?: number;
+  h?: number;
 }
 
 export interface HermeticDaemon {
@@ -38,6 +59,8 @@ export interface HermeticDaemon {
   createPairLink(): Promise<string>;
   /** Asks the daemon over its own socket, the way its command line does (`agentc share ...`). */
   local<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T>;
+  /** What the daemon's test screen was told so far (see `CreateDaemonOptions.desktop`). */
+  desktopEvents(): DesktopEvent[];
   cleanup(): Promise<void>;
 }
 
@@ -565,6 +588,7 @@ export async function createHermeticDaemon(
 
   let proc: ChildProcess | null = null;
   let logs = '';
+  const desktopLog = path.join(rootDir, 'desktop-events.jsonl');
 
   const start = async () => {
     if (proc && !proc.killed) return;
@@ -586,6 +610,17 @@ export async function createHermeticDaemon(
 
     if (opts.fakeClaude) {
       childEnv.TMPDIR = tmpDir;
+    }
+
+    if (opts.desktop) {
+      childEnv.AGENTC_DESKTOP = 'on';
+      childEnv.AGENTC_DESKTOP_FAKE = opts.desktop;
+      childEnv.AGENTC_DESKTOP_FAKE_LOG = desktopLog;
+      if (opts.desktopEncoder) childEnv.AGENTC_DESKTOP_ENCODER = opts.desktopEncoder;
+      else delete childEnv.AGENTC_DESKTOP_ENCODER;
+    } else {
+      childEnv.AGENTC_DESKTOP = 'off';
+      delete childEnv.AGENTC_DESKTOP_FAKE;
     }
 
     if (opts.enableCodex) {
@@ -701,6 +736,14 @@ export async function createHermeticDaemon(
     stop,
     createPairLink,
     local: <T,>(method: 'GET' | 'POST', reqPath: string, body?: unknown) => unixRequest<T>(socketPath, method, reqPath, body),
+    desktopEvents: () => {
+      if (!fs.existsSync(desktopLog)) return [];
+      return fs
+        .readFileSync(desktopLog, 'utf8')
+        .split('\n')
+        .filter(Boolean)
+        .map((l) => JSON.parse(l) as DesktopEvent);
+    },
     cleanup,
   };
 }
