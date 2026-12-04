@@ -91,6 +91,8 @@ import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
 import io.github.sidd065.agentcompanion.ui.BottomTabs
+import io.github.sidd065.agentcompanion.ui.LocalOpenDetail
+import io.github.sidd065.agentcompanion.ui.openFromList
 import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.activeConnection
@@ -169,6 +171,9 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
     val snack = LocalSnack.current
     val scope = rememberCoroutineScope()
     val conn = activeConnection() ?: return
+    // As the list of two panes, what is picked opens beside it, in place of what was there. As a folder that
+    // was itself opened from somewhere (standalone), what is picked opens on top of it.
+    fun open(route: String) = if (standalone) nav.navigate(route) else nav.openFromList(route)
     val hostId = conn.config.id
     val home = conn.rememberHomeDir()
     val settings by g.prefs.flow.collectAsState()
@@ -316,7 +321,7 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                                     menu = false
                                     val mention = selected.joinToString(" ") { "@" + it.removePrefix("$cur/") }
                                     selected.clear()
-                                    nav.navigate(Routes.newSession(cur, "$mention ", host = hostId))
+                                    open(Routes.newSession(cur, "$mention ", host = hostId))
                                 })
                             }
                         }
@@ -365,12 +370,12 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, null) }
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Start a session here") }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Chat, null) },
-                                    onClick = { menu = false; nav.navigate(Routes.newSession(cur, host = hostId)) })
+                                    onClick = { menu = false; open(Routes.newSession(cur, host = hostId)) })
                                 DropdownMenuItem(text = { Text("Open terminal here") }, leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, onClick = {
                                     menu = false
                                     rpc("Terminal") {
                                         val t = conn.rpc.call("term.create", params { put("kind", "shell"); put("cwd", cur) }).decode(Term.serializer())
-                                        nav.navigate(Routes.term(t.id, host = hostId))
+                                        open(Routes.term(t.id, host = hostId))
                                     }
                                 })
                                 DropdownMenuItem(text = { Text("Run agy TUI here") }, leadingIcon = { Icon(Icons.Outlined.Terminal, null) }, onClick = {
@@ -381,7 +386,7 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                                             put("kind", "agy"); put("cwd", cur); put("skipPermissions", fl.skipPermissions)
                                             put("args", JsonArray(fl.tuiArgs().map { JsonPrimitive(it) }))
                                         }).decode(Term.serializer())
-                                        nav.navigate(Routes.term(t.id, host = hostId))
+                                        open(Routes.term(t.id, host = hostId))
                                     }
                                 })
                                 if (agents.any { it.id == "claude" && it.available }) {
@@ -393,7 +398,7 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                                                 put("kind", "claude"); put("cwd", cur); put("skipPermissions", fl.skipPermissions)
                                                 put("args", JsonArray(fl.tuiArgs().map { JsonPrimitive(it) }))
                                             }).decode(Term.serializer())
-                                            nav.navigate(Routes.term(t.id, host = hostId))
+                                            open(Routes.term(t.id, host = hostId))
                                         }
                                     })
                                 }
@@ -407,12 +412,12 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                                                 val a = fl.tuiArgs()
                                                 if (a.isNotEmpty()) put("args", JsonArray(a.map { JsonPrimitive(it) }))
                                             }).decode(Term.serializer())
-                                            nav.navigate(Routes.term(t.id, host = hostId))
+                                            open(Routes.term(t.id, host = hostId))
                                         }
                                     })
                                 }
                                 if (listing?.gitBranch?.isNotBlank() == true) {
-                                    DropdownMenuItem(text = { Text("Git changes") }, leadingIcon = { Icon(Icons.Outlined.Difference, null) }, onClick = { menu = false; nav.navigate(Routes.diff(path = cur, host = hostId)) })
+                                    DropdownMenuItem(text = { Text("Git changes") }, leadingIcon = { Icon(Icons.Outlined.Difference, null) }, onClick = { menu = false; open(Routes.diff(path = cur, host = hostId)) })
                                 }
                                 HorizontalDivider()
                                 DropdownMenuItem(text = { Text("New file") }, leadingIcon = { Icon(Icons.Outlined.NoteAdd, null) }, onClick = { menu = false; dialog = "newfile" })
@@ -472,12 +477,14 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                     else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(entries, key = { it.path }) { e ->
                             val sel = e.path in selected
-                            EntryRow(e, sel, showPath = results != null, home = home, modifier = Modifier.combinedClickable(
+                            // The file that is open beside the list (on a wide screen) is marked.
+                            val shown = !standalone && !e.isDir && LocalOpenDetail.current.path == e.path
+                            EntryRow(e, sel, showPath = results != null, home = home, modifier = (if (shown) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) else Modifier).combinedClickable(
                                 onClick = {
                                     when {
                                         selected.isNotEmpty() -> if (sel) selected.remove(e.path) else selected.add(e.path)
                                         e.isDir -> { updatePath(e.path); searching = false; query = "" }
-                                        else -> nav.navigate(Routes.file(e.path, host = hostId))
+                                        else -> open(Routes.file(e.path, host = hostId))
                                     }
                                 },
                                 onLongClick = { if (sel) selected.remove(e.path) else selected.add(e.path) },
@@ -493,7 +500,7 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
         "newfile" -> TextPromptDialog("New file", "", "File name", "Create", onDismiss = { dialog = null }) { name ->
             rpc("Create") {
                 conn.rpc.call("fs.create", params { put("path", "$cur/$name") })
-                nav.navigate(Routes.file("$cur/$name", edit = true, host = hostId))
+                open(Routes.file("$cur/$name", edit = true, host = hostId))
             }
         }
         "newfolder" -> TextPromptDialog("New folder", "", "Folder name", "Create", onDismiss = { dialog = null }) { name ->

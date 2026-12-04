@@ -90,6 +90,8 @@ import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
 import io.github.sidd065.agentcompanion.ui.BottomTabs
+import io.github.sidd065.agentcompanion.ui.LocalOpenDetail
+import io.github.sidd065.agentcompanion.ui.openFromList
 import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.activeConnection
@@ -396,13 +398,14 @@ fun SessionsScreen() {
                             }
                         }
                     }
-                    IconButton(onClick = { nav.navigate("settings") }) { Icon(Icons.Outlined.Settings, "Settings") }
+                    // (On a wide screen the settings are at the foot of the rail.)
+                    if (!io.github.sidd065.agentcompanion.ui.LocalAppLayout.current.rail) IconButton(onClick = { nav.navigate("settings") }) { Icon(Icons.Outlined.Settings, "Settings") }
                 },
             )
         },
         bottomBar = { BottomTabs(nav) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }, icon = { Icon(Icons.Outlined.Add, "New session") }, text = { Text("New session") })
+            ExtendedFloatingActionButton(onClick = { nav.openFromList(Routes.newSession(host = hostFilter)) }, icon = { Icon(Icons.Outlined.Add, "New session") }, text = { Text("New session") })
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
@@ -443,7 +446,7 @@ fun SessionsScreen() {
                     visible.isEmpty() && filter == "all" && query.isBlank() -> EmptyState(
                         Icons.AutoMirrored.Outlined.Chat, "What are we building?",
                         if (multi && hostFilter == null) "Start an agent session in any folder on any of your computers." else "Start an agent session in any folder on ${conn.config.label}.",
-                    ) { Button(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }) { Text("Start your first session") } }
+                    ) { Button(onClick = { nav.openFromList(Routes.newSession(host = hostFilter)) }) { Text("Start your first session") } }
                     hasQuery && ranked.isEmpty() && remoteSearching -> LoadingBox(text = "Searching all sessions…")
                     hasQuery && ranked.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing found", null)
                     !hasQuery && visible.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing here", null)
@@ -454,7 +457,7 @@ fun SessionsScreen() {
                         SessionList(visible, hostedTerms, settings.groupBy, multi && hostFilter == null,
                             noteLookup = { hId, sId -> settings.noteFor(hId, sId)?.text },
                             ranked = if (hasQuery) ranked else null, query = qTrim,
-                            onOpen = { (c, s) -> nav.navigate(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
+                            onOpen = { (c, s) -> nav.openFromList(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
                     }
                 }
             }
@@ -485,7 +488,7 @@ fun SessionsScreen() {
             onSave = { txt -> scope.launch { g.prefs.update { it.withSessionNote(c.config.id, s.id, txt) } } },
             onInsertIntoComposer = { txt ->
                 notesFor = null
-                nav.navigate(Routes.chat(s.id, prefill = txt, host = c.config.id))
+                nav.openFromList(Routes.chat(s.id, prefill = txt, host = c.config.id))
             },
             onDismiss = { notesFor = null },
         )
@@ -611,7 +614,7 @@ private fun TermRow(conn: HostConnection, t: Term, host: String?) {
     val ex = LocalExtra.current
     val home = conn.rememberHomeDir()
     Row(
-        Modifier.fillMaxWidth().combinedClickableCompat { nav.navigate(Routes.term(t.id, host = conn.config.id)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().combinedClickableCompat { nav.openFromList(Routes.term(t.id, host = conn.config.id)) }.padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
@@ -647,7 +650,13 @@ fun SessionRow(
     val ex = LocalExtra.current
     // A link shows this session to someone who is not paired; with how many have it open right now.
     val shared = io.github.sidd065.agentcompanion.ui.chat.sharedMarker(s.shares, s.viewers)
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
+    // The one that is open beside the list (on a wide screen) is marked.
+    val open = LocalOpenDetail.current.sessionId == s.id
+    Row(
+        modifier.fillMaxWidth().then(if (open) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
         Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attentionMark) }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -761,7 +770,7 @@ fun SessionActionsSheet(
             Text(s.displayTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 20.dp), maxLines = 2)
             Text(s.cwd, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
             Spacer(Modifier.height(8.dp))
-            SheetItem(Icons.AutoMirrored.Outlined.Chat, "Open") { onDismiss(); nav.navigate(Routes.chat(s.id, host = conn.config.id)) }
+            SheetItem(Icons.AutoMirrored.Outlined.Chat, "Open") { onDismiss(); nav.openFromList(Routes.chat(s.id, host = conn.config.id)) }
             if (onOpenNotes != null) {
                 SheetItem(Icons.AutoMirrored.Outlined.StickyNote2, "Session notes") { onOpenNotes() }
             }
@@ -778,7 +787,7 @@ fun SessionActionsSheet(
                     rpc("Fork") {
                         val r = conn.rpc.call("session.fork", params { put("id", s.id) }).jsonObject
                         val id = r["session"]?.jsonObject?.get("id")?.jsonPrimitive?.content
-                        if (id != null) nav.navigate(Routes.chat(id, host = conn.config.id))
+                        if (id != null) nav.openFromList(Routes.chat(id, host = conn.config.id))
                     }
                 }
             }
@@ -791,7 +800,7 @@ fun SessionActionsSheet(
                             put("id", s.id); put("skipPermissions", s.skipPermissions)
                             put("args", kotlinx.serialization.json.JsonArray(st.tuiResumeArgs(s.agent).map { kotlinx.serialization.json.JsonPrimitive(it) }))
                         }).decode(Term.serializer())
-                        nav.navigate(Routes.term(t.id, host = conn.config.id))
+                        nav.openFromList(Routes.term(t.id, host = conn.config.id))
                     }
                 }
             }

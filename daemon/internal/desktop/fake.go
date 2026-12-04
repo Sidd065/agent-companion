@@ -59,6 +59,10 @@ type FakeSource struct {
 	copies  int
 	logFile *os.File
 	dirty   bool
+	// Motion, when set, is how many times a second something moves across the screen: for seeing how many
+	// pictures a second a viewer keeps up with. Set before anyone watches.
+	Motion int
+	phase  int
 
 	clip clipFan
 	done chan struct{}
@@ -66,8 +70,23 @@ type FakeSource struct {
 	kick chan struct{}
 }
 
-// ParseSize reads "1280x720".
+// ParseMotion reads the "@30" of "1280x720@30": a test screen on which something moves that many times a
+// second. Zero where there is none.
+func ParseMotion(s string) int {
+	_, m, found := strings.Cut(strings.TrimSpace(s), "@")
+	if !found {
+		return 0
+	}
+	n, err := strconv.Atoi(m)
+	if err != nil || n < 1 || n > 120 {
+		return 0
+	}
+	return n
+}
+
+// ParseSize reads "1280x720" (and the size of "1280x720@30").
 func ParseSize(s string) (w, h int, ok bool) {
+	s, _, _ = strings.Cut(s, "@")
 	a, b, found := strings.Cut(strings.ToLower(strings.TrimSpace(s)), "x")
 	if !found {
 		return 0, 0, false
@@ -81,10 +100,12 @@ func ParseSize(s string) (w, h int, ok bool) {
 }
 
 // NewFakeSource makes a fake screen of that size. logPath may be empty.
-func NewFakeSource(w, h int, logPath string) *FakeSource { return newFakeSource(w, h, logPath, false) }
+func NewFakeSource(w, h int, logPath string) *FakeSource {
+	return newFakeSource(w, h, logPath, false, 0)
+}
 
-func newFakeSource(w, h int, logPath string, bt601 bool) *FakeSource {
-	s := &FakeSource{hub: newHub(), BT601: bt601, w: w, h: h, px: -100, py: -100, down: map[int]bool{},
+func newFakeSource(w, h int, logPath string, bt601 bool, motion int) *FakeSource {
+	s := &FakeSource{hub: newHub(), BT601: bt601, Motion: motion, w: w, h: h, px: -100, py: -100, down: map[int]bool{},
 		done: make(chan struct{}), kick: make(chan struct{}, 1), dirty: true}
 	if logPath != "" {
 		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
@@ -203,6 +224,12 @@ func (s *FakeSource) Resize(w, h int) error {
 func (s *FakeSource) run() {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
+	var motion <-chan time.Time
+	if s.Motion > 0 {
+		m := time.NewTicker(time.Second / time.Duration(s.Motion))
+		defer m.Stop()
+		motion = m.C
+	}
 	var last time.Time
 	for {
 		select {
@@ -211,6 +238,11 @@ func (s *FakeSource) run() {
 		case <-tick.C:
 			s.mu.Lock()
 			s.tick++
+			s.dirty = true
+			s.mu.Unlock()
+		case <-motion:
+			s.mu.Lock()
+			s.phase++
 			s.dirty = true
 			s.mu.Unlock()
 		case <-s.kick:
@@ -330,6 +362,15 @@ func (s *FakeSource) paint() (int, int, []byte) {
 			c = s.col(fakeCyan)
 		}
 		fill(data, l, w, h, 8+i*14, h-20, 8+i*14+10, h-10, c)
+	}
+	// Something that moves, where that was asked for: a square going to and fro across the upper half.
+	if s.Motion > 0 && w > 200 {
+		span := w - 120
+		x := (s.phase * 12) % (2 * span)
+		if x > span {
+			x = 2*span - x
+		}
+		fill(data, l, w, h, x, h/4-60, x+120, h/4+60, s.col(fakeCyan))
 	}
 	// The pointer.
 	c := s.col(fakeWhite)

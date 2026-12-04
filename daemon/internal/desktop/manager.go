@@ -16,7 +16,8 @@ import (
 // Config is what the Manager is told at start.
 type Config struct {
 	// Fake makes the desktop the test screen of that size ("1280x720"), for
-	// tests of the daemon and of the apps.
+	// tests of the daemon and of the apps. "1280x720@30" has something move
+	// on it thirty times a second.
 	Fake string
 	// FakeLog is the file the test screen writes down what it is told in.
 	FakeLog string
@@ -374,7 +375,7 @@ func (f *fakeBackend) open(req Request) (Source, error) {
 		return nil, ErrLocked
 	}
 	// As a real capture would: in the colours of the best video this computer makes.
-	return newFakeSource(f.w, f.h, f.log, !CanH264()), nil
+	return newFakeSource(f.w, f.h, f.log, !CanH264(), ParseMotion(f.m.cfg.Fake)), nil
 }
 
 // The test screen's lock, taken away and put back as a real one is. Both are written to the screen's log.

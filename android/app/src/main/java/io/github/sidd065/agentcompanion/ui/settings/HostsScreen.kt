@@ -1,5 +1,6 @@
 package io.github.sidd065.agentcompanion.ui.settings
 
+import io.github.sidd065.agentcompanion.ui.readable
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.clickable
@@ -237,7 +238,7 @@ fun HostsScreen(firstRun: Boolean) {
         },
     ) { pad ->
         Column(
-            Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = if (firstRun) 28.dp else 8.dp),
+            Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).readable().padding(horizontal = 16.dp, vertical = if (firstRun) 28.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (firstRun) {

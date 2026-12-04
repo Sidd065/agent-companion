@@ -118,9 +118,11 @@ private val barKeys = listOf(
     BarKey("DEL", Keysym.Delete), BarKey("INS", Keysym.Insert),
 ) + (1..12).map { BarKey("F$it", Keysym.f(it)) }
 
-/** What the line under the title says while pictures arrive. */
+/**
+ * What the line under the title says while pictures arrive. What tells how well it goes comes first: on a
+ * phone held upright the line is short, and its end is what is cut off.
+ */
 internal fun desktopStatusLine(width: Int, height: Int, encoder: String, fps: Double?, rttMs: Int?): String = listOfNotNull(
-    if (width > 0) "$width×$height" else null,
     when (encoder) {
         "h264" -> "H.264"
         "vp8" -> "VP8"
@@ -130,6 +132,7 @@ internal fun desktopStatusLine(width: Int, height: Int, encoder: String, fps: Do
     },
     fps?.takeIf { it > 0 }?.let { "${it.toInt()} fps" },
     rttMs?.takeIf { it > 0 }?.let { "$it ms" },
+    if (width > 0) "$width×$height" else null,
 ).joinToString(" · ")
 
 /**

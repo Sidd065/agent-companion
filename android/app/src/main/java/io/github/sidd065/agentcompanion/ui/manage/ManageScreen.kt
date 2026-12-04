@@ -1,5 +1,6 @@
 package io.github.sidd065.agentcompanion.ui.manage
 
+import io.github.sidd065.agentcompanion.ui.readable
 import androidx.compose.foundation.clickable
 import io.github.sidd065.agentcompanion.graph
 import androidx.compose.runtime.collectAsState
@@ -202,7 +203,7 @@ fun ManageScreen() {
                 actions = {
                     if (busy != null) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                     IconButton(onClick = { reload++ }) { Icon(Icons.Outlined.Refresh, "Refresh") }
-                    IconButton(onClick = { nav.navigate("settings") }) { Icon(Icons.Outlined.Settings, "App settings") }
+                    if (!io.github.sidd065.agentcompanion.ui.LocalAppLayout.current.rail) IconButton(onClick = { nav.navigate("settings") }) { Icon(Icons.Outlined.Settings, "App settings") }
                 },
             )
         },
@@ -210,7 +211,7 @@ fun ManageScreen() {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             // Single clean host switcher lives in TopAppBar.
-            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).readable(840.dp).padding(horizontal = 12.dp)) {
             ConnectionBanner(conn)
             busy?.let { Text("$it…", style = MaterialTheme.typography.labelMedium, color = LocalExtra.current.muted, modifier = Modifier.padding(4.dp)) }
 

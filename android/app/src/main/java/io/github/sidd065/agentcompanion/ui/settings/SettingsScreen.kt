@@ -1,5 +1,6 @@
 package io.github.sidd065.agentcompanion.ui.settings
 
+import io.github.sidd065.agentcompanion.ui.readable
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -74,7 +75,7 @@ fun SettingsScreen() {
             TopAppBar(title = { Text("Settings") }, navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } })
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Column(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()).readable().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Section("Hosts")
             NavRow("Hosts & pairing", "${s.hosts.size} paired · ${s.hosts.joinToString { it.label }}") { nav.navigate("hosts") }
 

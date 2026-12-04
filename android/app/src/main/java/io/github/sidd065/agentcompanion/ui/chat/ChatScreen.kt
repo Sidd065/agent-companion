@@ -618,11 +618,12 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     )
                 },
             )
-            Box(Modifier.weight(1f)) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f)) {
                 if (!loaded && items.isEmpty()) {
                     LoadingBox(text = if (s?.state == "history" || s?.state == "starting") "Loading conversation…" else "Loading…")
                 } else {
-                    LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp)) {
+                    // On a wide screen the conversation keeps a width that reads well, in the middle; the whole width scrolls it.
+                    LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = io.github.sidd065.agentcompanion.ui.readablePadding(maxWidth, top = 8.dp, bottom = 12.dp)) {
                         item(key = "end") { Spacer(Modifier.height(4.dp)) }
                         if (s?.state == "running" || s?.state == "starting") {
                             item(key = "working") { WorkingIndicator(s.turnStart.takeIf { it > 0 } ?: items.lastOrNull { it.kind == "user" }?.ts ?: 0, s.status) }
@@ -678,6 +679,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     }
                 }
             }
+            io.github.sidd065.agentcompanion.ui.ReadableWidth {
             Composer(
                 agentName = label,
                 state = composer, busy = busy, delivery = settings.delivery.ifBlank { if (defaultSteer) "steer" else "queue" }, enterSends = settings.enterSends,
@@ -698,6 +700,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     conn.rpc.call("fs.complete", params { put("cwd", s?.cwd ?: ""); put("query", q); put("max", 30) }).decode(ListSerializer(CompleteHit.serializer()))
                 },
             )
+            }
         }
     }
 

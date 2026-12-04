@@ -313,6 +313,8 @@ private val tabs = listOf(
 
 @Composable
 fun BottomTabs(nav: NavHostController) {
+    // On a wide screen the sections are a rail at the side (Adaptive.kt).
+    if (LocalAppLayout.current.rail) return
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route?.substringBefore('?') ?: ""
     NavigationBar {
@@ -362,10 +364,27 @@ private fun MainNav(nav: NavHostController, settings: AppSettings) {
             }
         }
     }
+    // The same navigation fills the whole screen of a phone and the right-hand pane of a tablet. It is made
+    // once and moved, so that turning a tablet (or resizing a window) keeps what is open as it is.
+    val host = remember(nav) { androidx.compose.runtime.movableContentOf { MainNavHost(nav) } }
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val layout = AppLayout.of(maxWidth, maxHeight)
+        androidx.compose.runtime.SideEffect { AppLayoutNow.value = layout }
+        CompositionLocalProvider(LocalAppLayout provides layout) {
+            if (layout.rail) WideShell(nav, layout, maxWidth) { host() } else host()
+        }
+    }
+}
+
+@Composable
+private fun MainNavHost(nav: NavHostController) {
+    val two = LocalAppLayout.current.twoPane
     val hArg = navArgument("h") { type = NavType.StringType; defaultValue = "" }
     NavHost(nav, startDestination = Routes.SESSIONS) {
-        composable(Routes.SESSIONS) { androidx.compose.runtime.SideEffect { CurrentHost.id = null }; SessionsScreen() }
-        composable(Routes.FILES) { HostScope(null) { FilesScreen(initialPath = "") } }
+        // With two panes a section's list is the left pane (Adaptive.kt), and its place here, on the right,
+        // says that nothing is open yet.
+        composable(Routes.SESSIONS) { androidx.compose.runtime.SideEffect { CurrentHost.id = null }; if (two) DetailPlaceholder(Routes.SESSIONS) else SessionsScreen() }
+        composable(Routes.FILES) { if (two) DetailPlaceholder(Routes.FILES) else HostScope(null) { FilesScreen(initialPath = "") } }
         composable(ROUTE_FOLDER, arguments = listOf(navArgument("path") { type = NavType.StringType; defaultValue = "" }, hArg)) {
             HostScope(it.arguments?.getString("h")) {
                 androidx.compose.runtime.key(LocalHostId.current) {
@@ -373,7 +392,7 @@ private fun MainNav(nav: NavHostController, settings: AppSettings) {
                 }
             }
         }
-        composable(Routes.TERMS) { androidx.compose.runtime.SideEffect { CurrentHost.id = null }; TerminalsScreen() }
+        composable(Routes.TERMS) { androidx.compose.runtime.SideEffect { CurrentHost.id = null }; if (two) DetailPlaceholder(Routes.TERMS) else TerminalsScreen() }
         composable(Routes.MANAGE) { HostScope(null) { androidx.compose.runtime.key(LocalHostId.current) { ManageScreen() } } }
         composable("settings") { SettingsScreen() }
         composable("hosts") { HostsScreen(firstRun = false) }

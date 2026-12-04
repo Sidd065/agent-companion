@@ -90,6 +90,8 @@ import io.github.sidd065.agentcompanion.graph
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
 import io.github.sidd065.agentcompanion.ui.BottomTabs
+import io.github.sidd065.agentcompanion.ui.LocalOpenDetail
+import io.github.sidd065.agentcompanion.ui.openFromList
 import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.activeConnection
@@ -164,7 +166,7 @@ fun TerminalsScreen() {
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
                         items(desktops, key = { "desktop-" + it.first.config.id }) { (dc, d) ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { nav.navigate(Routes.desktop(host = dc.config.id)) }.padding(horizontal = 16.dp, vertical = 12.dp)
+                                Modifier.fillMaxWidth().clickable { nav.openFromList(Routes.desktop(host = dc.config.id)) }.padding(horizontal = 16.dp, vertical = 12.dp)
                                     .testTag("desktop-row-${dc.config.id}"),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -195,7 +197,9 @@ fun TerminalsScreen() {
                             val home = tc.rememberHomeDir()
                             Box {
                                 Row(
-                                    Modifier.fillMaxWidth().combinedClickable(onClick = { nav.navigate(Routes.term(t.id, host = tc.config.id)) }, onLongClick = { menuFor = tc.config.id to t.id }).padding(horizontal = 16.dp, vertical = 12.dp),
+                                    Modifier.fillMaxWidth()
+                                        .then(if (LocalOpenDetail.current.termId == t.id) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) else Modifier)
+                                        .combinedClickable(onClick = { nav.openFromList(Routes.term(t.id, host = tc.config.id)) }, onLongClick = { menuFor = tc.config.id to t.id }).padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(if (t.kind in setOf("agy", "claude", "codex")) Icons.AutoMirrored.Outlined.Chat else Icons.Outlined.Terminal, null, tint = MaterialTheme.colorScheme.primary)
@@ -235,7 +239,7 @@ fun TerminalsScreen() {
                     if (multi) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         conns.forEach { c -> FilterChip(c.config.id == (hostId ?: conn.config.id), { hostId = c.config.id }, label = { Text(c.config.label) }) }
                     }
-                }) { t -> creating = false; nav.navigate(Routes.term(t.id, host = hostId ?: conn.config.id)) }
+                }) { t -> creating = false; nav.openFromList(Routes.term(t.id, host = hostId ?: conn.config.id)) }
             }
         }
     }

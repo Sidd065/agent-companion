@@ -1,5 +1,6 @@
 package io.github.sidd065.agentcompanion.ui.sessions
 
+import io.github.sidd065.agentcompanion.ui.readable
 import io.github.sidd065.agentcompanion.ui.components.checkerboard
 import io.github.sidd065.agentcompanion.ui.components.AppSheet
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -316,7 +317,7 @@ private fun NewSessionContent(
             )
         },
     ) { pad ->
-        Column(Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(pad).fillMaxSize().imePadding().verticalScroll(rememberScrollState()).readable().padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             // Agent
             hostPicker()
             Text("Agent", style = MaterialTheme.typography.labelLarge)
