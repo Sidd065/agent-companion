@@ -5,10 +5,16 @@ import { useSyncExternalStore } from 'react';
  *
  * The composer used to hold its text in component state and mirror it to the
  * daemon, then read it back from a session summary the daemon never refreshed.
- * Switching threads therefore emptied the box. Here the device is the source
- * of truth: every thread (and the "new thread" screen) has its own draft with
- * text, attachments and quoted context, it survives any navigation, and it is
- * written to disk so it also survives a restart.
+ * Switching threads therefore emptied the box. Here the device holds what is
+ * being written: every thread (and the "new thread" screen) has its own draft
+ * with text, attachments and quoted context, it survives any navigation, and
+ * it is written to disk so it also survives a restart.
+ *
+ * The text of a thread's draft is also on the user's other devices: the
+ * computer the thread runs on keeps it and says when it changes (textSync.ts
+ * decides what goes where; this store tells it of every change through
+ * `onTextChange`, and remembers per thread the text both sides last agreed
+ * on). Attachments and quoted context stay on the device they were added on.
  */
 
 export interface DraftAttachment {
@@ -87,6 +93,10 @@ export class DraftStore {
   /** Attachment ids whose data is already on disk. */
   private storedBlobs = new Set<string>();
   private loaded = false;
+  /** Per thread: the text this device and the thread's computer last had in common (textSync.ts). */
+  private synced = new Map<string, string>();
+  /** Told the key of every draft whose text has changed, whoever changed it. */
+  onTextChange: ((key: string) => void) | null = null;
 
   constructor(private backend: DraftBackend) {}
 
@@ -106,6 +116,10 @@ export class DraftStore {
       doc = {};
     }
     const saved = (doc.drafts && typeof doc.drafts === 'object' ? doc.drafts : {}) as Record<string, unknown>;
+    const agreed = (doc.synced && typeof doc.synced === 'object' ? doc.synced : {}) as Record<string, unknown>;
+    for (const [key, text] of Object.entries(agreed)) {
+      if (typeof text === 'string' && !this.synced.has(key)) this.synced.set(key, text);
+    }
     const keep: string[] = [];
     for (const [key, raw] of Object.entries(saved)) {
       if (!raw || typeof raw !== 'object') continue;
@@ -153,9 +167,29 @@ export class DraftStore {
     return this.drafts.get(key) ?? EMPTY;
   }
 
+  /** The text this device and the thread's computer last had in common, if they ever compared. */
+  getSynced(key: string): string | undefined {
+    return this.synced.get(key);
+  }
+
+  setSynced(key: string, text: string): void {
+    if (this.synced.get(key) === text) return;
+    this.synced.set(key, text);
+    this.changed(false);
+  }
+
   hasContent(key: string): boolean {
     const d = this.drafts.get(key);
     return Boolean(d) && !isEmptyDraft(d!);
+  }
+
+  /**
+   * A thread's unsent message for the list of threads: its text (empty when only files or quoted context wait
+   * there) and when it was last changed here; null when nothing waits.
+   */
+  unsentText(key: string): { text: string; at: number } | null {
+    const d = this.drafts.get(key);
+    return d && !isEmptyDraft(d) ? { text: d.text.trim() ? d.text : '', at: d.updatedAt } : null;
   }
 
   /** Keys of threads that hold an unsent message, for the sidebar marker. */
@@ -233,11 +267,24 @@ export class DraftStore {
     this.drafts.delete(key);
     this.contentVersion++;
     this.changed();
+    if (cur.text) this.onTextChange?.(key);
+  }
+
+  /** Forgets a thread that is gone: its draft, and what was agreed about it. Nothing is said to its computer. */
+  forget(key: string): void {
+    this.synced.delete(key);
+    const cur = this.drafts.get(key);
+    if (!cur) return;
+    for (const a of cur.attachments) this.forgetBlob(a.id);
+    this.drafts.delete(key);
+    this.contentVersion++;
+    this.changed();
   }
 
   /** Forgets every draft of a host that was unpaired. */
   dropHost(hostId: string): void {
     const prefix = `${hostId}:`;
+    for (const key of Array.from(this.synced.keys())) if (key.startsWith(prefix)) this.synced.delete(key);
     let any = false;
     for (const key of Array.from(this.drafts.keys())) {
       if (key.startsWith(prefix)) {
@@ -300,18 +347,27 @@ export class DraftStore {
           })),
       };
     }
-    return { v: 1, drafts };
+    // What was agreed with the computers, for the drafts that are kept (an emptied one has nothing to lose).
+    const synced: Record<string, string> = {};
+    for (const key of Object.keys(drafts)) {
+      const t = this.synced.get(key);
+      if (t !== undefined) synced[key] = t;
+    }
+    return { v: 1, drafts, synced };
   }
 
   private put(key: string, draft: ThreadDraft): void {
-    const had = this.drafts.has(key);
+    const before = this.drafts.get(key);
+    const had = Boolean(before);
     if (isEmptyDraft(draft)) {
       this.drafts.delete(key);
     } else {
       this.drafts.set(key, { ...draft, updatedAt: Date.now() });
     }
-    if (had !== this.drafts.has(key)) this.contentVersion++;
+    // A thread gains or loses an unsent message; and, for the list of threads, its text begins or ends.
+    if (had !== this.drafts.has(key) || Boolean(before?.text.trim()) !== Boolean(draft.text.trim())) this.contentVersion++;
     this.changed();
+    if ((before?.text ?? '') !== draft.text) this.onTextChange?.(key);
   }
 
   private forgetBlob(id: string): void {
@@ -323,8 +379,8 @@ export class DraftStore {
     }
   }
 
-  private changed(): void {
-    this.bump();
+  private changed(visible = true): void {
+    if (visible) this.bump();
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.timer = null;

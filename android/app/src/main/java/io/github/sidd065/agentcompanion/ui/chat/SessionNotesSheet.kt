@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 import io.github.sidd065.agentcompanion.core.SessionNote
 import io.github.sidd065.agentcompanion.ui.components.AppSheet
 import io.github.sidd065.agentcompanion.ui.components.relTime
@@ -143,6 +144,8 @@ fun SessionNotesBanner(
 fun SessionNotesSheet(
     note: SessionNote?,
     sessionTitle: String,
+    /** The computer that keeps these notes for all the user's devices, or null when they stay on this one. */
+    sharedBy: String? = null,
     onSave: (String) -> Unit,
     onInsertIntoComposer: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -172,7 +175,7 @@ fun SessionNotesSheet(
                     Text("Session notes", style = MaterialTheme.typography.titleMedium)
                     Text(
                         buildString {
-                            append("Stored privately on this device")
+                            append(if (sharedBy != null) "On all your devices, kept by $sharedBy" else "Stored privately on this device")
                             if (note != null && note.updatedAt > 0L && draft.isNotBlank()) {
                                 append(" · updated ")
                                 append(relTime(note.updatedAt))
@@ -265,7 +268,7 @@ fun SessionNotesSheet(
             OutlinedTextField(
                 value = draft,
                 onValueChange = ::updateDraft,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 320.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 320.dp).testTag("notes-field"),
                 placeholder = { Text("Write notes on what you want to do next in this session…\nTip: use '- [ ] task' for interactive checklists.") },
                 minLines = 6,
                 maxLines = 14,

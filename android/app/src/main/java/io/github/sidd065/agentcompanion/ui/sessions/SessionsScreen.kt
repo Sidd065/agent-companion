@@ -64,6 +64,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -91,6 +92,7 @@ import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
 import io.github.sidd065.agentcompanion.ui.BottomTabs
 import io.github.sidd065.agentcompanion.ui.LocalOpenDetail
+import io.github.sidd065.agentcompanion.ui.chat.Drafts
 import io.github.sidd065.agentcompanion.ui.openFromList
 import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.Routes
@@ -327,7 +329,7 @@ fun SessionsScreen() {
                     else -> localMatch(
                         terms,
                         LocalFields(
-                            title = s.title, note = settings.noteFor(c.config.id, s.id)?.text, lastText = s.lastText,
+                            title = s.title, note = g.synced.note(c.config.id, s.id)?.text, lastText = s.lastText,
                             cwd = s.cwd, branch = s.branch, hostName = c.config.label, agent = s.agent,
                         ),
                     )
@@ -455,7 +457,7 @@ fun SessionsScreen() {
                             LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                         }
                         SessionList(visible, hostedTerms, settings.groupBy, multi && hostFilter == null,
-                            noteLookup = { hId, sId -> settings.noteFor(hId, sId)?.text },
+                            noteLookup = { hId, sId -> g.synced.note(hId, sId)?.text },
                             ranked = if (hasQuery) ranked else null, query = qTrim,
                             onOpen = { (c, s) -> nav.openFromList(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
                     }
@@ -483,9 +485,10 @@ fun SessionsScreen() {
     }
     notesFor?.let { (c, s) ->
         io.github.sidd065.agentcompanion.ui.chat.SessionNotesSheet(
-            note = settings.noteFor(c.config.id, s.id),
+            note = g.synced.note(c.config.id, s.id),
             sessionTitle = s.displayTitle,
-            onSave = { txt -> scope.launch { g.prefs.update { it.withSessionNote(c.config.id, s.id, txt) } } },
+            sharedBy = c.config.label.takeIf { g.synced.notesAreShared(c.config.id) },
+            onSave = { txt -> g.synced.setNote(c.config.id, s.id, txt) },
             onInsertIntoComposer = { txt ->
                 notesFor = null
                 nav.openFromList(Routes.chat(s.id, prefill = txt, host = c.config.id))
@@ -516,8 +519,25 @@ private fun SessionList(
     val homesByHost = list.map { it.first }.distinctBy { it.config.id }.associate { c ->
         c.config.id to androidx.compose.runtime.key(c.config.id) { c.rememberHomeDir() }
     }
-    val pinned = list.filter { it.second.pinned }
-    val rest = list.filterNot { it.second.pinned }
+    // Threads with a message that was begun and not sent come first, the one written in last at the top: begun
+    // on one device, they are found at once on another. (The one that is open beside the list on a wide screen
+    // stays where it is while it is written in.)
+    val openId = LocalOpenDetail.current.sessionId
+    // (Worked out apart from the list itself: what is typed in the open thread changes nothing here, and the
+    // list is then not put together again for every letter.)
+    val unsent by remember(list, openId) {
+        derivedStateOf {
+            Drafts.version.intValue
+            list.mapNotNull { p ->
+                val text = if (p.second.id == openId) null else unsentText(p.first, p.second)
+                if (text == null) null else Triple(p, text, maxOf(p.second.draftAt, Drafts.peek(p.first.config.id, p.second.id)?.editedAt ?: 0L))
+            }.sortedByDescending { it.third }
+        }
+    }
+    val unsentIds = unsent.map { it.first.first.config.id + it.first.second.id }.toSet()
+    val shelved = list.filterNot { (c, s) -> (c.config.id + s.id) in unsentIds }
+    val pinned = shelved.filter { it.second.pinned }
+    val rest = shelved.filterNot { it.second.pinned }
     val groups: List<Pair<String, List<Pair<HostConnection, SessionSummary>>>> = when (groupBy) {
         "folder" -> rest.groupBy { (c, s) ->
             (if (showHost) c.config.label + " · " else "") + shortPath(s.cwd, homesByHost[c.config.id]).ifEmpty { "Unknown folder" }
@@ -539,6 +559,13 @@ private fun SessionList(
     val listState = rememberLazyListState()
     KeepListAtTop(listState, list, agyTerms, groupBy)
     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+        if (unsent.isNotEmpty()) {
+            item(key = "h:unsent") { GroupHeader("Unsent", Modifier.testTag("unsent-header")) }
+            items(unsent, key = { "u:" + it.first.first.config.id + it.first.second.id }) { (p, text, _) ->
+                SessionRow(p.second, p.first.rememberHomeDir(), Modifier.combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }).testTag("unsent-row-${p.second.id}"),
+                    host = if (showHost) p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id), draftText = text)
+            }
+        }
         if (agyTerms.isNotEmpty()) {
             item { GroupHeader("Live in terminals") }
             items(agyTerms, key = { "t:" + it.first.config.id + it.second.id }) { (c, t) -> TermRow(c, t, if (showHost) c.config.label else null) }
@@ -641,9 +668,21 @@ fun termStateLabel(s: String): String = when {
 @OptIn(ExperimentalFoundationApi::class)
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = this.combinedClickable(onClick = onClick)
 
+/**
+ * The message that was begun in a thread and not sent, or null: what is in the box on this device where
+ * anything is, else what the thread's computer keeps for all the user's devices.
+ */
+fun unsentText(conn: HostConnection, s: SessionSummary): String? {
+    val here = Drafts.peek(conn.config.id, s.id)
+    val text = if (here != null && (here.value.text.isNotEmpty() || here.synced != null || !conn.hasCapability(io.github.sidd065.agentcompanion.core.CAP_DRAFTS_SYNC))) here.value.text else s.draft.orEmpty()
+    return text.takeIf { it.isNotBlank() }
+}
+
 @Composable
 fun SessionRow(
     s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null,
+    /** The beginning of a message that was begun here or on another device and not sent. */
+    draftText: String? = null,
     /** For a row that a search found: the piece that holds the words, what it is from, and when it was said. */
     matchSnippet: String? = null, matchKind: String? = null, matchAt: Long = 0,
 ) {
@@ -737,6 +776,16 @@ fun SessionRow(
                         )
                     }
                 }
+            } else if (!draftText.isNullOrBlank()) {
+                // What was begun and not sent, in the place of what was last said.
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Medium)) { append("Draft: ") }
+                        append(draftText.replace(Regex("\\s+"), " ").trim().take(200))
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).testTag("session-draft-${s.id}"),
+                )
             } else {
                 s.lastText?.takeIf { it.isNotBlank() }?.let {
                     Text(

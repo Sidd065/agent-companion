@@ -105,8 +105,17 @@ type SessionMeta struct {
 	Settled      bool                         `json:"settled,omitempty"`
 	SnoozedUntil int64                        `json:"snoozedUntil,omitempty"`
 	GroupedUnder string                       `json:"groupedUnder,omitempty"`
-	Draft        string                       `json:"draft,omitempty"`
-	Checkpoints  []checkpoints.TurnCheckpoint `json:"checkpoints,omitempty"`
+	// Draft is the message the user is writing in this thread and has not
+	// sent; Note is what they have written down about it for themselves. Both
+	// are kept here so that every one of their devices shows the same (see
+	// synced.go): the time of the last change (ms), and which app made it.
+	Draft       string                       `json:"draft,omitempty"`
+	DraftAt     int64                        `json:"draftAt,omitempty"`
+	DraftBy     string                       `json:"draftBy,omitempty"`
+	Note        string                       `json:"note,omitempty"`
+	NoteAt      int64                        `json:"noteAt,omitempty"`
+	NoteBy      string                       `json:"noteBy,omitempty"`
+	Checkpoints []checkpoints.TurnCheckpoint `json:"checkpoints,omitempty"`
 }
 
 // QueuedPrompt is a message waiting for the current turn to end.
@@ -162,6 +171,11 @@ type Summary struct {
 	SnoozedUntil   int64                       `json:"snoozedUntil,omitempty"`
 	GroupedUnder   string                      `json:"groupedUnder,omitempty"`
 	Draft             string                      `json:"draft,omitempty"`
+	DraftAt           int64                       `json:"draftAt,omitempty"`
+	DraftBy           string                      `json:"draftBy,omitempty"`
+	Note              string                      `json:"note,omitempty"`
+	NoteAt            int64                       `json:"noteAt,omitempty"`
+	NoteBy            string                      `json:"noteBy,omitempty"`
 	LastCheckpoint    *checkpoints.TurnCheckpoint `json:"lastCheckpoint,omitempty"`
 	AutoResumeEnabled bool                        `json:"autoResumeEnabled,omitempty"`
 	AutoResumeAt      int64                       `json:"autoResumeAt,omitempty"`
@@ -308,7 +322,8 @@ func (s *Session) summaryLocked() Summary {
 		ContextSize: m.ContextSize, Usage: m.Usage, Turns: m.Turns, Archived: m.Archived, Pinned: m.Pinned,
 		ForkedFrom: m.ForkedFrom, Origin: m.Origin, Error: m.LastError, Status: s.status, Suggestion: s.suggestion,
 		ProjectID: m.ProjectID, WorktreePath: m.WorktreePath, Branch: m.Branch, Settled: m.Settled,
-		SnoozedUntil: m.SnoozedUntil, GroupedUnder: m.GroupedUnder, Draft: m.Draft,
+		SnoozedUntil: m.SnoozedUntil, GroupedUnder: m.GroupedUnder,
+		Draft: m.Draft, DraftAt: m.DraftAt, DraftBy: m.DraftBy, Note: m.Note, NoteAt: m.NoteAt, NoteBy: m.NoteBy,
 		AutoResumeEnabled: m.AutoResumeEnabled, AutoResumeAt: m.AutoResumeAt,
 		AutoResumePrompt: m.AutoResumePrompt, AutoResumePending: m.AutoResumePending,
 		AutoResumeReason: m.AutoResumeReason, RateLimitedUntil: m.RateLimitedUntil,
@@ -1548,6 +1563,11 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 			s.mu.Unlock()
 			return nil, fmt.Errorf("this conversation is open in another Claude Code process (pid %d); close it there or fork it to continue here", live.Pid)
 		}
+	}
+	// What the user was writing here is on its way now: no device of theirs goes on showing it as unsent.
+	// (Not for what the holder of a share link sends: that was never the owner's to have written.)
+	if in.From == "" {
+		s.draftSentLocked(in.Text)
 	}
 	busy := s.inflight > 0 || s.startWait != nil
 	ref := ""

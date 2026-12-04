@@ -101,7 +101,7 @@ val localCommands = listOf(
     CmdEntry("usage", "Context window and token usage", true),
     CmdEntry("copy", "Copy the latest response", true),
     CmdEntry("export", "Export the conversation as Markdown", true),
-    CmdEntry("notes", "Private client-side notes & next steps for this session", true),
+    CmdEntry("notes", "Your notes & next steps for this session", true),
     CmdEntry("artifacts", "Plans, task lists and other files the agent saved", true),
     CmdEntry("files", "Browse this session's folder", true),
     CmdEntry("terminal", "Continue this conversation in the agent's terminal UI", true),
@@ -117,7 +117,27 @@ val localCommands = listOf(
 )
 
 class ComposerState {
-    var value by mutableStateOf(TextFieldValue(""))
+    private var shown by mutableStateOf(TextFieldValue(""))
+
+    /** What is in the box. Every change of its text, whoever makes it, is told to [onText]. */
+    var value: TextFieldValue
+        get() = shown
+        set(v) {
+            val changed = v.text != shown.text
+            shown = v
+            if (changed) {
+                editedAt = System.currentTimeMillis()
+                onText?.invoke()
+            }
+        }
+
+    /**
+     * For a message that is on the user's other devices too (core/SyncedTexts.kt): when its text was last
+     * changed on this device, and the text this device and the thread's computer last had in common.
+     */
+    var editedAt = 0L
+    var synced: String? = null
+    internal var onText: (() -> Unit)? = null
     val attachments: SnapshotStateList<Pending> = mutableStateListOf()
     fun setText(t: String) { value = TextFieldValue(t, TextRange(t.length)) }
     fun clear() { value = TextFieldValue(""); attachments.clear() }
@@ -133,10 +153,31 @@ class ComposerState {
     }
 }
 
-/** Unsent messages per session, so a draft survives leaving the chat (process lifetime). */
+/**
+ * Unsent messages per session, so a draft survives leaving the chat. Their text is also on the user's other
+ * devices where the thread's computer keeps it (SyncedTextHub looks after that, and hears of every change
+ * through [onEdit]); attachments stay on the device they were added on.
+ */
 object Drafts {
     private val map = HashMap<String, ComposerState>()
-    fun of(hostId: String, sessionId: String): ComposerState = map.getOrPut("$hostId/$sessionId") { ComposerState() }
+
+    /** Counts the threads that have gained an unsent message, for lists that show them. */
+    val version = androidx.compose.runtime.mutableIntStateOf(0)
+
+    /** Told of every change to the text of a thread's unsent message. */
+    var onEdit: ((hostId: String, sessionId: String) -> Unit)? = null
+
+    fun of(hostId: String, sessionId: String): ComposerState = map.getOrPut("$hostId/$sessionId") {
+        version.intValue++
+        ComposerState().also { st -> st.onText = { onEdit?.invoke(hostId, sessionId) } }
+    }
+
+    /** The unsent message of a thread, if anything was ever written or put there. */
+    fun peek(hostId: String, sessionId: String): ComposerState? = map["$hostId/$sessionId"]
+
+    fun forget(hostId: String, sessionId: String) {
+        if (map.remove("$hostId/$sessionId") != null) version.intValue++
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)

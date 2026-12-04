@@ -44,7 +44,8 @@ import {
 
 export type { RightTab, RightTabKind };
 import { allowsDesktopNotification, type SessionNoteRecord } from '../utils/sessionHelpers.js';
-import { draftKeyFor, draftStore, threadDraftKey, type DraftChip } from './draftStore.js';
+import { draftKeyFor, draftStore, NEW_THREAD_DRAFT_KEY, threadDraftKey, type DraftChip } from './draftStore.js';
+import { makeOrigin, TextSync } from './textSync.js';
 import { liveKey, liveStore, normalizeLive } from './liveStore.js';
 import { pickMissed } from './missedNotifications.js';
 import { applyTheme } from './themes.js';
@@ -342,6 +343,24 @@ export const AppContext = createContext<AppContextValue | null>(null);
 const LS_HOSTS = 'agentc.desktop.hosts.v1';
 const LS_SETTINGS = 'agentc.desktop.settings.v1';
 const LS_NOTES = 'agentc.desktop.notes.v1';
+const LS_ORIGIN = 'agentc.desktop.origin.v1';
+
+/** The capabilities of a daemon that keeps unsent messages and notes for all the user's devices. */
+export const CAP_DRAFTS_SYNC = 'drafts.sync';
+export const CAP_NOTES_SYNC = 'notes.sync';
+
+/** The name this app goes by with the daemons, made up once (state/textSync.ts). */
+function appOrigin(): string {
+  try {
+    const saved = localStorage.getItem(LS_ORIGIN);
+    if (saved) return saved;
+    const made = makeOrigin('desktop');
+    localStorage.setItem(LS_ORIGIN, made);
+    return made;
+  } catch {
+    return makeOrigin('desktop');
+  }
+}
 
 async function loadSavedHosts(): Promise<PairedHostCredentials[]> {
   if (window.agentcDesktop) {
@@ -392,9 +411,11 @@ async function loadSavedNotes(): Promise<Record<string, SessionNoteRecord>> {
       if (v && typeof v === 'object' && typeof (v as { text?: unknown }).text === 'string') {
         const text = (v as { text: string }).text;
         if (text.trim()) {
+          const synced = (v as { synced?: unknown }).synced;
           out[k] = {
             text,
             updatedAt: Number((v as { updatedAt?: unknown }).updatedAt) || 0,
+            ...(typeof synced === 'string' ? { synced } : {}),
           };
         }
       }
@@ -452,6 +473,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [details, setDetails] = useState<Record<string, SessionDetail>>({});
   const [asidesMap, setAsidesMap] = useState<Record<string, AsideItem[]>>({});
   const [sessionNotes, setSessionNotes] = useState<Record<string, SessionNoteRecord>>({});
+  // The drafts and notes saved on this device have been read: only then is anything compared with a computer.
+  const [storesLoaded, setStoresLoaded] = useState(false);
   const recentThreadsRef = useRef<Array<{ hostId: string; sessionId: string }>>([]);
   const lastNotifiedRef = useRef<{ hostId: string; sessionId: string } | null>(null);
   // The highest notification number seen from each host (saved with the layout), so that what was raised
@@ -604,6 +627,106 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!sup) throw new Error(`Unknown host ${hostId}`);
     return sup.whenConnected(timeoutMs, signal);
   }, []);
+
+  // ---- what the user writes for themselves in a thread, the same on all their devices ----
+  // The unsent message and the notes of a thread are kept by its computer and shown by every app (textSync.ts).
+  const sessionNotesRef = useRef<Record<string, SessionNoteRecord>>({});
+  const writeNotes = useCallback((next: Record<string, SessionNoteRecord>) => {
+    sessionNotesRef.current = next;
+    setSessionNotes(next);
+    void persistNotes(next);
+  }, []);
+  const sync = useMemo(() => {
+    const origin = appOrigin();
+    const drafts = new TextSync({
+      canSync: (hostId) => hostCan(hostId, CAP_DRAFTS_SYNC),
+      push: (hostId, sessionId, text) => callHost(hostId, 'session.draft.set', { id: sessionId, draft: text, origin }),
+      read: (hostId, sessionId) => {
+        const key = threadDraftKey(hostId, sessionId);
+        const d = draftStore.get(key);
+        return { text: d.text, editedAt: d.updatedAt, synced: draftStore.getSynced(key) };
+      },
+      replace: (hostId, sessionId, text) => draftStore.setText(threadDraftKey(hostId, sessionId), text),
+      agreed: (hostId, sessionId, text) => draftStore.setSynced(threadDraftKey(hostId, sessionId), text),
+    });
+    const notes = new TextSync(
+      {
+        canSync: (hostId) => hostCan(hostId, CAP_NOTES_SYNC),
+        push: (hostId, sessionId, text) => callHost(hostId, 'session.note.set', { id: sessionId, note: text, origin }),
+        read: (hostId, sessionId) => {
+          const r = sessionNotesRef.current[threadKey(hostId, sessionId)];
+          return { text: r?.text ?? '', editedAt: r?.updatedAt ?? 0, synced: r?.synced };
+        },
+        replace: (hostId, sessionId, text) => {
+          const key = threadKey(hostId, sessionId);
+          const next = { ...sessionNotesRef.current };
+          if (text.trim()) next[key] = { text, updatedAt: Date.now(), synced: text };
+          else delete next[key];
+          writeNotes(next);
+        },
+        agreed: (hostId, sessionId, text) => {
+          const key = threadKey(hostId, sessionId);
+          const cur = sessionNotesRef.current[key];
+          // (Notes that are empty are not kept at all: there is nothing to remember about them.)
+          if (!cur || cur.synced === text) return;
+          writeNotes({ ...sessionNotesRef.current, [key]: { ...cur, synced: text } });
+        },
+      },
+      800,
+    );
+    return { drafts, notes };
+  }, [callHost, hostCan, writeNotes]);
+
+  // Every change to a thread's unsent text, whoever made it, is looked at: typed here, it goes to the computer.
+  useEffect(() => {
+    draftStore.onTextChange = (key) => {
+      if (key === NEW_THREAD_DRAFT_KEY) return;
+      const i = key.indexOf(':');
+      if (i > 0) sync.drafts.edited(key.slice(0, i), key.slice(i + 1));
+    };
+    return () => {
+      draftStore.onTextChange = null;
+    };
+  }, [sync]);
+
+  // What each computer has, as it says it: with its list of threads, and whenever a thread changes.
+  const syncSeenRef = useRef<Map<string, string>>(new Map());
+  useEffect(() => {
+    if (!storesLoaded) return;
+    const seen = syncSeenRef.current;
+    for (const h of Object.values(hosts)) {
+      const hostId = h.creds.id;
+      if (h.state !== 'connected') continue;
+      const canDrafts = hostCan(hostId, CAP_DRAFTS_SYNC);
+      const canNotes = hostCan(hostId, CAP_NOTES_SYNC);
+      if (!canDrafts && !canNotes) continue;
+      for (const s of h.sessions) {
+        const key = threadKey(hostId, s.id);
+        if (canDrafts) {
+          const mark = `${s.draftAt ?? 0}\u0000${s.draft ?? ''}`;
+          if (seen.get(`d${key}`) !== mark) {
+            seen.set(`d${key}`, mark);
+            sync.drafts.remote(hostId, s.id, s.draft ?? '', s.draftAt ?? 0);
+          }
+        }
+        if (canNotes) {
+          const mark = `${s.noteAt ?? 0}\u0000${s.note ?? ''}`;
+          if (seen.get(`n${key}`) !== mark) {
+            seen.set(`n${key}`, mark);
+            sync.notes.remote(hostId, s.id, s.note ?? '', s.noteAt ?? 0);
+          }
+        }
+      }
+    }
+  }, [hosts, hostCan, sync, storesLoaded]);
+  // A computer that was out of reach is compared with afresh when it is back.
+  useEffect(() => {
+    const seen = syncSeenRef.current;
+    for (const h of Object.values(hosts)) {
+      if (h.state === 'connected') continue;
+      for (const k of Array.from(seen.keys())) if (k.slice(1).startsWith(`${h.creds.id}:`)) seen.delete(k);
+    }
+  }, [hosts]);
 
   const loadProviderModels = useCallback(
     async (hostId: string, provider: string, refresh = false): Promise<ProviderModelsResult | null> => {
@@ -867,7 +990,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             if (!h) return prev;
             return { ...prev, [hostId]: { ...h, sessions: h.sessions.filter((s) => s.id !== id) } };
           });
-          draftStore.clear(threadDraftKey(hostId, id));
+          draftStore.forget(threadDraftKey(hostId, id));
+          sync.drafts.drop(hostId, id);
+          sync.notes.drop(hostId, id);
           if (activeHostRef.current === hostId && activeSessionRef.current === id) {
             setActiveSessionId(null);
             activeSessionRef.current = null;
@@ -1028,7 +1153,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     },
-    [pushToast, noteNotifSeq, presentNotification],
+    [pushToast, noteNotifSeq, presentNotification, sync],
   );
 
   const mountSupervisor = useCallback(
@@ -1132,6 +1257,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const selectSession = useCallback(
     (hostId: string, sessionId: string) => {
+      // What was being typed in the thread that is left goes to its computer now, not a moment later.
+      sync.drafts.flush();
       if (
         activeHostRef.current !== hostId ||
         activeSessionRef.current !== sessionId ||
@@ -1151,23 +1278,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setDraft((prev) => computeDraftForHostSwitch(prev, hostId, hostsRef.current));
       void subscribeSession(hostId, sessionId);
     },
-    [applyWorkspaceTabReset, subscribeSession],
+    [applyWorkspaceTabReset, subscribeSession, sync],
   );
 
-  const setSessionNote = useCallback((hostId: string, sessionId: string, text: string) => {
-    if (!hostId || !sessionId) return;
-    const key = threadKey(hostId, sessionId);
-    setSessionNotes((prev) => {
-      const next = { ...prev };
+  const setSessionNote = useCallback(
+    (hostId: string, sessionId: string, text: string) => {
+      if (!hostId || !sessionId) return;
+      const key = threadKey(hostId, sessionId);
+      const cur = sessionNotesRef.current[key];
+      const next = { ...sessionNotesRef.current };
       if (!text.trim()) {
         delete next[key];
       } else {
-        next[key] = { text, updatedAt: Date.now() };
+        next[key] = { text, updatedAt: Date.now(), ...(cur?.synced !== undefined ? { synced: cur.synced } : {}) };
       }
-      void persistNotes(next);
-      return next;
-    });
-  }, []);
+      writeNotes(next);
+      // To the thread's computer, for the user's other devices.
+      sync.notes.edited(hostId, sessionId);
+    },
+    [sync, writeNotes],
+  );
 
   const switchToPreviousThread = useCallback(() => {
     const curHost = activeHostRef.current;
@@ -1322,15 +1452,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return copy;
       });
       draftStore.dropHost(hostId);
+      sync.drafts.drop(hostId);
+      sync.notes.drop(hostId);
       setDetails((prev) => pruneHostPrefixMap(prev, hostId));
       setTranscripts((prev) => pruneHostPrefixMap(prev, hostId));
       setAsidesMap((prev) => pruneHostPrefixMap(prev, hostId));
       setProviderCatalogs((prev) => pruneHostPrefixMap(prev, hostId));
-      setSessionNotes((prev) => {
-        const next = pruneHostPrefixMap(prev, hostId);
-        if (next !== prev) void persistNotes(next);
-        return next;
-      });
+      {
+        const next = pruneHostPrefixMap(sessionNotesRef.current, hostId);
+        if (next !== sessionNotesRef.current) writeNotes(next);
+      }
       setSettings((prev) => {
         const nextScoped = pruneHostPrefixMap(prev.customModelsByScope ?? {}, hostId);
         if (nextScoped === prev.customModelsByScope) return prev;
@@ -1479,7 +1610,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         draftStore.load(),
       ]);
       if (!mounted) return;
+      sessionNotesRef.current = savedNotes;
       setSessionNotes(savedNotes);
+      setStoresLoaded(true);
       const rawScoped = (savedSettings as Partial<ClientSettings>).customModelsByScope;
       const cleanScoped: Record<string, CustomModel[]> = {};
       if (rawScoped && typeof rawScoped === 'object' && !Array.isArray(rawScoped)) {
@@ -1655,6 +1788,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const flush = () => {
       if (uiRestoredRef.current) saveUiState({ ...uiSnapshotRef.current, notifSeq: notifSeqRef.current }, true);
+      // What was typed a moment ago goes to its computer before the window does.
+      sync.drafts.flush();
+      sync.notes.flush();
       draftStore.flushSync();
     };
     window.addEventListener('beforeunload', flush);

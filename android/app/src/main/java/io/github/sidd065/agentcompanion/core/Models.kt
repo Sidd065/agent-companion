@@ -96,7 +96,17 @@ data class SessionSummary(
     val branch: String? = null,
     val settled: Boolean = false,
     val snoozedUntil: Long = 0,
+    /**
+     * What the user has written for themselves in this thread, kept by its computer for all their devices
+     * (core/SyncedTexts.kt): the message they have not sent yet and their notes, each with when it was last
+     * changed (the computer's clock, ms) and by which app.
+     */
     val draft: String? = null,
+    val draftAt: Long = 0,
+    val draftBy: String? = null,
+    val note: String? = null,
+    val noteAt: Long = 0,
+    val noteBy: String? = null,
     /**
      * Share links (a session shown in a browser to someone who is not paired): how many lead to this session,
      * in how many browsers it is open through them now, and how many messages their holders wrote that wait
@@ -146,6 +156,8 @@ fun plainInlineTitle(raw: String): String {
 data class SessionNote(
     val text: String = "",
     val updatedAt: Long = 0L,
+    /** The text this device and the thread's computer last had in common (core/SyncedTexts.kt). */
+    val synced: String? = null,
 )
 
 fun agentLabel(agent: String?): String = when {

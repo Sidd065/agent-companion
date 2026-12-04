@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { CheckSquare, ListTodo, Send, Square, StickyNote, Trash2 } from 'lucide-react';
-import { useApp, threadKey } from '../../state/appStore.js';
+import { CAP_NOTES_SYNC, useApp, threadKey } from '../../state/appStore.js';
 import {
   nextNoteSummary,
   parseNoteChecklist,
@@ -16,15 +16,18 @@ export const NotesPanel: React.FC = () => {
     setSessionNote,
     setComposerPrefill,
     pushToast,
+    hostCan,
   } = useApp();
 
   if (!activeHost || !activeSession) {
     return (
       <div className="flex-1 flex items-center justify-center p-6 text-xs text-[var(--text-muted)]">
-        Select a thread to write private client-side notes for what you want to do next.
+        Select a thread to write notes for yourself on what you want to do next.
       </div>
     );
   }
+  // Notes are kept by the thread's computer for all of the user's devices, where its daemon does that.
+  const synced = hostCan(activeHost.creds.id, CAP_NOTES_SYNC);
 
   const hostId = activeHost.creds.id;
   const sessionId = activeSession.id;
@@ -46,8 +49,10 @@ export const NotesPanel: React.FC = () => {
               {plainInlineTitle(activeSession.title) || 'Session Notes'}
             </span>
           </div>
-          <div className="text-[10.5px] text-[var(--text-muted)]">
-            Stored locally on this client · never sent unless inserted
+          <div data-testid="notes-where" className="text-[10.5px] text-[var(--text-muted)]">
+            {synced
+              ? `On all your devices, kept by ${activeHost.creds.name} · the agent sees them only when inserted`
+              : 'Stored locally on this client · never sent unless inserted'}
           </div>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -127,7 +132,9 @@ export const NotesPanel: React.FC = () => {
         value={noteText}
         onChange={(e) => handleUpdate(e.target.value)}
         placeholder={
-          'Write notes on what you want to do next in this session...\n\nTips:\n- [ ] Add follow-up tasks as checkboxes\n- Notes stay strictly on this device'
+          synced
+            ? 'Write notes on what you want to do next in this session...\n\nTips:\n- [ ] Add follow-up tasks as checkboxes\n- Your other devices show the same notes'
+            : 'Write notes on what you want to do next in this session...\n\nTips:\n- [ ] Add follow-up tasks as checkboxes\n- Notes stay strictly on this device'
         }
         className="flex-1 w-full resize-none bg-[var(--bg-base)] p-3.5 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
       />

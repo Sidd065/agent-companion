@@ -1,6 +1,8 @@
 export interface SessionNoteRecord {
   text: string;
   updatedAt: number;
+  /** The text this device and the thread's computer last had in common (state/textSync.ts). */
+  synced?: string;
 }
 
 export interface NoteChecklistItem {

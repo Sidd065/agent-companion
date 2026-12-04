@@ -111,8 +111,6 @@ export const Sidebar: React.FC = () => {
   const openTerminalAt = useOpenTerminalAt();
   const copied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
 
-  // Re-render when a thread gains or loses an unsent message, to show its marker.
-  useDraftMarkers();
   // The row being renamed in place, if any.
   const [renaming, setRenaming] = useState<{ key: string; value: string } | null>(null);
   // Enter commits and the field then loses focus, which would commit again: the ref
@@ -247,14 +245,24 @@ export const Sidebar: React.FC = () => {
     });
   }, [allSessions, searchQuery, remoteSearch, selectedHostFilter, selectedProjectFilter, sessionNotes]);
 
-  const { pinned, working, active, settled } = useMemo(() => {
+  // Threads with a message that was begun and not sent come first, the one written in last at the top, whatever
+  // shelf they would be on otherwise: begun on one device, they are found at once on another. The thread that
+  // is open here stays where it is while it is written in (a list that jumps under a typing hand helps nobody);
+  // it is listed here as soon as another thread is opened.
+  const draftMarkers = useDraftMarkers();
+  const { unsent, pinned, working, active, settled } = useMemo(() => {
+    const unsentList: Array<{ s: RowSession; at: number }> = [];
     const pinnedList: RowSession[] = [];
     const workingList: RowSession[] = [];
     const activeList: RowSession[] = [];
     const settledList: RowSession[] = [];
 
     for (const s of filteredSessions) {
-      if (s.pinned) {
+      const isOpen = s.hostId === activeHostId && s.id === activeSessionId;
+      const draft = isOpen ? null : draftStore.unsentText(threadDraftKey(s.hostId, s.id));
+      if (draft) {
+        unsentList.push({ s, at: Math.max(draft.at, s.draftAt ?? 0) });
+      } else if (s.pinned) {
         pinnedList.push(s);
       } else if (s.settled) {
         settledList.push(s);
@@ -269,8 +277,10 @@ export const Sidebar: React.FC = () => {
         activeList.push(s);
       }
     }
-    return { pinned: pinnedList, working: workingList, active: activeList, settled: settledList };
-  }, [filteredSessions, settings.showWorkingShelf]);
+    unsentList.sort((a, b) => b.at - a.at);
+    return { unsent: unsentList.map((u) => u.s), pinned: pinnedList, working: workingList, active: activeList, settled: settledList };
+    // (draftMarkers: changes when a thread gains or loses an unsent message.)
+  }, [filteredSessions, settings.showWorkingShelf, activeHostId, activeSessionId, draftMarkers]);
 
   const groupedActive = useMemo(() => {
     if (!settings.groupByProject) return null;
@@ -301,6 +311,8 @@ export const Sidebar: React.FC = () => {
     const rowKey = threadKey(s.hostId, s.id);
     const isRenaming = renaming?.key === rowKey;
     const hasDraft = !isActive && draftStore.hasContent(threadDraftKey(s.hostId, s.id));
+    // The beginning of what was written, as the list of threads shows it.
+    const draftText = hasDraft ? (draftStore.unsentText(threadDraftKey(s.hostId, s.id))?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 140) : '';
     return (
       <div
         key={`${s.hostId}:${s.id}`}
@@ -389,7 +401,7 @@ export const Sidebar: React.FC = () => {
             title="This thread has a message you have not sent yet"
           >
             <PencilLine className="w-2.5 h-2.5 shrink-0" />
-            <span>Unsent message</span>
+            <span className="truncate">{draftText ? `Unsent: ${draftText}` : 'Unsent message'}</span>
           </div>
         )}
 
@@ -770,6 +782,15 @@ export const Sidebar: React.FC = () => {
           </div>
           ) : (
           <>
+            {unsent.length > 0 && (
+              <div className="mb-2" data-testid="unsent-shelf">
+                <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--warning)]">
+                  Unsent ({unsent.length})
+                </div>
+                {unsent.map((s) => renderRow(s))}
+              </div>
+            )}
+
             {pinned.length > 0 && (
               <div className="mb-2">
                 <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">

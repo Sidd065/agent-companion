@@ -186,19 +186,6 @@ func (m *Manager) Snooze(id string, until int64) error {
 	return nil
 }
 
-// SetDraft stores a synced unsent composer draft on the session.
-func (m *Manager) SetDraft(id, draft string) error {
-	s := m.Get(id)
-	if s == nil {
-		return errors.New("unknown session")
-	}
-	s.mu.Lock()
-	s.meta.Draft = draft
-	s.mu.Unlock()
-	m.saveSession(s)
-	return nil
-}
-
 // ---- Auto-title heuristic (for all providers) ----
 
 func heuristicTitle(prompt string) string {

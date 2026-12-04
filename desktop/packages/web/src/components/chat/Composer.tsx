@@ -38,7 +38,7 @@ import type {
   ToolCall,
   TranscriptItem,
 } from '@agentc/protocol';
-import { customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
+import { CAP_DRAFTS_SYNC, customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
 import { displayChord } from '../../state/keybindings.js';
 import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
 import { heldSends, HOLD_SEND_MS, useHeldSend } from '../../state/heldSends.js';
@@ -203,6 +203,7 @@ export const Composer: React.FC<ComposerProps> = ({
     composerPrefill,
     setComposerPrefill,
     callHost,
+    hostCan,
     waitForHost,
     pushToast,
     openRightTab,
@@ -304,9 +305,12 @@ export const Composer: React.FC<ComposerProps> = ({
     }
   }, [contextKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Older versions kept the unsent text on the host. Bring it over once, then clear it there.
+  // Older versions kept the unsent text on the host. Bring it over once, then clear it there. (Not from a
+  // computer that keeps unsent messages for all the user's devices: there the text on it is the text, and
+  // state/textSync.ts looks after it.)
   useEffect(() => {
     if (mode !== 'thread' || !session?.draft || !hostId || importedLegacyDrafts.has(draftKey)) return;
+    if (hostCan(hostId, CAP_DRAFTS_SYNC)) return;
     importedLegacyDrafts.add(draftKey);
     if (!draftStore.hasContent(draftKey)) draftStore.setText(draftKey, session.draft);
     void callHost(hostId, 'session.draft.set', { id: session.id, draft: '' }).catch(() => {});

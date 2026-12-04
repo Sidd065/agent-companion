@@ -120,6 +120,9 @@ class AppGraph(val app: Application) {
     val foreground = MutableStateFlow(false)
     val notifier = Notifier(app)
     val push = PushRegistrar(this)
+
+    /** What the user writes for themselves in a thread (the unsent message, the notes), the same on all their devices. */
+    val synced: SyncedTextHub by lazy { SyncedTextHub(this) }
     private var stopJob: Job? = null
 
     init {
@@ -165,6 +168,8 @@ class AppGraph(val app: Application) {
                 }
         }
         registerNetworkCallback()
+        // From the start, not from the first screen that asks: what was written on another device is here before it is looked for.
+        synced
     }
 
     @Synchronized

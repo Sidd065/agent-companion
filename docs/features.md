@@ -19,7 +19,8 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Start a thread: agent, folder, model, permission mode | ✓ | ✓ | |
 | Send a message while the agent works (queue it, or steer the turn) | ✓ | ✓ | |
 | Stop the turn | ✓ | ✓ | |
-| Keep what you typed, per thread, until you send it | ✓ | ✓ | Kept on the device, not on the daemon. |
+| Keep what you typed, per thread, until you send it | ✓ | ✓ | On all your devices: begun on one, it is there on the others to go on with, as it is typed. The thread's computer keeps the text (a daemon after 0.6.9; with an older one it stays on the device it was typed on). Files you attached stay on the device you attached them on, and so does the message for a thread that is not started yet. |
+| See first the threads that hold a message you have not sent | ✓ | ✓ | Under "Unsent", at the top of the list of threads, the one written in last first, with the beginning of the message. The thread you are writing in stays where it is until you leave it. |
 | Attach files and pictures | ✓ | ✓ | Laptop also by paste and by dropping on the window. |
 | See the pictures you attached in your message | ✓ | ✓ | |
 | Rename a thread | ✓ | ✓ | |
@@ -30,7 +31,7 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Compact the conversation | ✓ | ✓ | |
 | Ask a side question (`/btw`) | ✓ | ✓ | |
 | Search threads and what was said in them | ✓ | ✓ | The best match first, on both: see [What a search puts first](#what-a-search-puts-first). The laptop's command palette lists threads the same way. |
-| Notes on a thread | ✓ | ✓ | Kept on the device. |
+| Notes on a thread | ✓ | ✓ | The same on all your devices, kept by the thread's computer (a daemon after 0.6.9; with an older one they stay on the device). The agent sees them only when you put them into a message, and the holder of a share link never does. |
 | Pin, archive, mark as settled | ✓ | ✓ | |
 | Snooze a thread | — | — | The laptop's command palette can set a time ("Snooze Current Thread for 1 Hour"), but nothing acts on it: the thread stays where it is, on both apps. To be finished or taken out. |
 

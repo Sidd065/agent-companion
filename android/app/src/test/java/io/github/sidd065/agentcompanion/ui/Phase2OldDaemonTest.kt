@@ -9,6 +9,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import io.github.sidd065.agentcompanion.graph
 import io.github.sidd065.agentcompanion.core.TermLinks
 import io.github.sidd065.agentcompanion.ui.chat.ChatScreen
 import io.github.sidd065.agentcompanion.ui.terminal.TerminalLinksSheet
@@ -85,6 +87,40 @@ class Phase2OldDaemonTest : PhoneScreenTestBase() {
             composeRule.onAllNodesWithTag("term-link")[1].performClick()
             settle()
             assertEquals(RELEASE, nextOpenedLink())
+        } finally {
+            conn.close()
+        }
+    }
+
+    /**
+     * The daemon of the release before keeps no unsent messages and no notes for the user's other devices.
+     * With it, what is written stays on the phone, as it always did: nothing is sent that would land in a
+     * place of the daemon's that nobody reads, and the notes say that they are on this device.
+     */
+    @Test
+    fun whatIsWrittenStaysOnThePhone_whenTheDaemonKeepsNoneOfItForOtherDevices() {
+        val conn = connect()
+        try {
+            assertFalse("this daemon says nothing of keeping drafts", conn.hasCapability(io.github.sidd065.agentcompanion.core.CAP_DRAFTS_SYNC))
+            val id = daemon.startThread(conn, "Thread on an old daemon", "Hello there")
+            val host = conn.config.id
+            composeRule.setContent { Harness { ChatScreen(sessionId = id, prefill = "") } }
+            waitFor("the conversation") { composeRule.onAllNodesWithText("FakeACP reply to: Hello there", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            composeRule.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("Written on the phone")
+            composeRule.runOnUiThread { app.graph.synced.setNote(host, id, "- [ ] a note on the phone") }
+            // Long past the moment at which it would have been sent.
+            repeat(20) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150))
+                settle()
+            }
+            runBlocking { conn.refreshSessions(force = true) }
+            assertTrue("the daemon was sent the unsent message: ${conn.session(id)?.draft}", conn.session(id)?.draft.isNullOrEmpty())
+            assertEquals("and it is still in the box", "Written on the phone", io.github.sidd065.agentcompanion.ui.chat.Drafts.peek(host, id)?.value?.text)
+            assertEquals("- [ ] a note on the phone", app.graph.synced.note(host, id)?.text)
+            assertFalse(app.graph.synced.notesAreShared(host))
+            waitFor("the note above the box") { composeRule.onAllNodesWithText("Next: a note on the phone", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            composeRule.onNodeWithText("Next: a note on the phone", substring = true).performClick()
+            waitFor("the notes to say where they are") { composeRule.onAllNodesWithText("Stored privately on this device", substring = true).fetchSemanticsNodes().isNotEmpty() }
         } finally {
             conn.close()
         }

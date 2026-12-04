@@ -210,7 +210,7 @@ step "share page: build, into the daemon's sources" share-page . scripts/build-s
 rm -rf "$ROOT/desktop/e2e/.bin"
 if [[ "$QUICK" == "1" ]]; then
   step "laptop: everyday use, in the real app" laptop-e2e desktop xvfb-run -a npx playwright test \
-    e2e/everyday-use.spec.ts e2e/connection.spec.ts e2e/restart.spec.ts e2e/reading-output.spec.ts e2e/activity.spec.ts e2e/advanced.spec.ts e2e/update.spec.ts
+    e2e/everyday-use.spec.ts e2e/across-devices.spec.ts e2e/connection.spec.ts e2e/restart.spec.ts e2e/reading-output.spec.ts e2e/activity.spec.ts e2e/advanced.spec.ts e2e/update.spec.ts
 else
   step "laptop: all end-to-end tests, in the real app" laptop-e2e desktop xvfb-run -a npx playwright test
 fi
@@ -221,7 +221,7 @@ fi
 # change to the daemon alone it reported the step as passed in 17 seconds without running a single test.
 phone_tests=(./gradlew --no-daemon testDebugUnitTest --rerun)
 if [[ "$QUICK" == "1" ]]; then
-  phone_tests+=(--tests '*Phase2PhoneTest*' --tests '*Phase3PhoneTest*' --tests '*TermLinksTest*')
+  phone_tests+=(--tests '*Phase2PhoneTest*' --tests '*Phase3PhoneTest*' --tests '*AcrossDevicesPhoneTest*' --tests '*TermLinksTest*')
 fi
 if [[ -n "$OLD_DAEMON" ]]; then
   [[ -x "${OLD_DAEMON/#\~/$HOME}" ]] || { echo "--old-daemon: $OLD_DAEMON is not an executable file" >&2; exit 2; }

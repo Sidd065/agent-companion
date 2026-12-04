@@ -50,9 +50,11 @@ and terminals of all your computers together.
   gets stuck or hits a limit: the new agent is given the latest turns in detail, your messages in full, the
   state of the folder (git branch, uncommitted files, recent commits), and the path of the previous
   agent's complete record so it can read more if it needs to.
-- **Nothing you typed is lost**: every thread keeps its own unsent message (text, attachments and quoted
-  context) on your computer. It survives switching threads, opening other views and restarting the app,
-  and the sidebar marks threads that hold one. The app reopens on the thread, panels and sizes you left.
+- **Nothing you typed is lost, and it is on all your devices**: every thread keeps its own unsent message.
+  It survives switching threads, opening other views and restarting the app, and its text is on your
+  other devices as you type it: begun on the laptop, it is finished on the phone. Threads that hold one are
+  listed first. A thread's notes are the same everywhere too. (The computer the thread runs on keeps both;
+  attachments stay on the device they were added on.) The app reopens on the thread, panels and sizes you left.
 - **Right-click anything**: a thread, a message, a code block, a link, a file, a terminal, a tab. The menu
   holds what can be done with it in the state it is in: pin, settle, fork or hand off a thread; copy a
   reply as written or as plain text, quote it, save it; paste a code block at the terminal prompt without

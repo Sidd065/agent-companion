@@ -57,6 +57,11 @@ var Capabilities = []string{
 	// The computer's graphical desktop can be asked about and looked at
 	// (desktop.go). Whether there is one to show is what desktop.info says.
 	"desktop",
+	// The message being written in a thread and the notes on it are kept by
+	// the daemon for all of the user's devices, and every app is told when
+	// they change (core/synced.go).
+	"drafts.sync",
+	"notes.sync",
 }
 
 func (s *Server) registerParityMethods() {
@@ -512,13 +517,25 @@ func (s *Server) registerParityMethods() {
 		err := s.Mgr.Snooze(in.ID, in.Until)
 		return map[string]any{"ok": err == nil}, err
 	}
+	// The message being written in a thread, and the user's notes on it: kept here for all their devices
+	// (core/synced.go). "origin" is the name the app gave itself; "at" is when the daemon has it as changed.
 	m["session.draft.set"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
-			ID    string `json:"id"`
-			Draft string `json:"draft"`
+			ID     string `json:"id"`
+			Draft  string `json:"draft"`
+			Origin string `json:"origin"`
 		}](p)
-		err := s.Mgr.SetDraft(in.ID, in.Draft)
-		return map[string]any{"ok": err == nil}, err
+		at, err := s.Mgr.SetDraft(in.ID, in.Draft, in.Origin)
+		return map[string]any{"ok": err == nil, "at": at}, err
+	}
+	m["session.note.set"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, _ := bind[struct {
+			ID     string `json:"id"`
+			Note   string `json:"note"`
+			Origin string `json:"origin"`
+		}](p)
+		at, err := s.Mgr.SetNote(in.ID, in.Note, in.Origin)
+		return map[string]any{"ok": err == nil, "at": at}, err
 	}
 	m["session.handoff"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {

@@ -153,6 +153,8 @@ fun ChatScreen(sessionId: String, prefill: String) {
     val items = store.items
     // The draft lives outside the screen, so it survives opening a diff, a file or side questions.
     val composer = remember(conn, sessionId) { Drafts.of(conn.config.id, sessionId) }
+    // Leaving the thread: what was being written goes to its computer now, for the user's other devices.
+    DisposableEffect(conn, sessionId) { onDispose { g.synced.flush(conn.config.id, sessionId) } }
     var prefillUsed by rememberSaveable(conn.config.id, sessionId) { mutableStateOf(false) }
     LaunchedEffect(conn.config.id, sessionId) {
         if (prefill.isNotEmpty() && !prefillUsed) composer.setText(prefill)
@@ -500,7 +502,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                 },
                 navigationIcon = { IconButton(onClick = { nav.popBackStack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null) } },
                 actions = {
-                    val sessionNote = settings.noteFor(conn.config.id, sessionId)
+                    val sessionNote = g.synced.note(conn.config.id, sessionId)
                     ContextRing(s) { sheet = "usage" }
                     IconButton(onClick = { sheet = "notes" }) {
                         Icon(
@@ -640,7 +642,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     }
                 }
             }
-            val currentNote = settings.noteFor(conn.config.id, sessionId)
+            val currentNote = g.synced.note(conn.config.id, sessionId)
             if (currentNote != null) {
                 SessionNotesBanner(
                     noteText = currentNote.text,
@@ -649,7 +651,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                         val firstUnchecked = parseNoteChecklist(currentNote.text).firstOrNull { !it.checked }
                         if (firstUnchecked != null) {
                             val toggled = toggleNoteChecklistLine(currentNote.text, firstUnchecked.lineIndex)
-                            scope.launch { g.prefs.update { it.withSessionNote(conn.config.id, sessionId, toggled) } }
+                            g.synced.setNote(conn.config.id, sessionId, toggled)
                         }
                     },
                 )
@@ -769,9 +771,10 @@ fun ChatScreen(sessionId: String, prefill: String) {
         )
         "mcp" -> McpStatusSheet(conn, sessionId, onDismiss = { sheet = null })
         "notes" -> SessionNotesSheet(
-            note = settings.noteFor(conn.config.id, sessionId),
+            note = g.synced.note(conn.config.id, sessionId),
             sessionTitle = s?.displayTitle.orEmpty(),
-            onSave = { nextText -> scope.launch { g.prefs.update { it.withSessionNote(conn.config.id, sessionId, nextText) } } },
+            sharedBy = conn.config.label.takeIf { g.synced.notesAreShared(conn.config.id) },
+            onSave = { nextText -> g.synced.setNote(conn.config.id, sessionId, nextText) },
             onInsertIntoComposer = { snippet ->
                 val cur = composer.value.text.trimEnd()
                 composer.setText(if (cur.isEmpty()) snippet else "$cur\n$snippet")
