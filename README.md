@@ -55,6 +55,10 @@ and terminals of all your computers together.
   other devices as you type it: begun on the laptop, it is finished on the phone. Threads that hold one are
   listed first. A thread's notes are the same everywhere too. (The computer the thread runs on keeps both;
   attachments stay on the device they were added on.) The app reopens on the thread, panels and sizes you left.
+- **A computer's desktop**: see and use the graphical desktop of a paired computer from the laptop app
+  and from the phone or a tablet, with touch, an on-screen keyboard, or a keyboard and mouse plugged into
+  the tablet. GNOME on Wayland is shown by the daemon itself, as video; a Raspberry Pi's desktop through
+  `wayvnc`; anything else through its own VNC server. See [docs/features.md](docs/features.md#a-computers-desktop).
 - **Right-click anything**: a thread, a message, a code block, a link, a file, a terminal, a tab. The menu
   holds what can be done with it in the state it is in: pin, settle, fork or hand off a thread; copy a
   reply as written or as plain text, quote it, save it; paste a code block at the terminal prompt without
@@ -316,6 +320,12 @@ it secret:
   (`agentc share revoke ID`, or in the apps), so hand it on the way you would a password. As with the
   pairing page, the page's code comes through the tunnel: whoever controls the tunnel's address could serve
   another page.
+- **The desktop.** A computer's graphical desktop travels inside the same encrypted channel as everything
+  else, to paired devices only: no port is opened for it, and the holder of a share link never gets it.
+  Where it comes from a VNC server on the computer, the daemon connects to that server locally and signs
+  in itself; a VNC password in the daemon's configuration never leaves the computer. A paired device can
+  unlock a locked GNOME screen (the daemon locks it again when the last viewer has left), so a paired
+  device is as good as a seat at the computer. `"desktop": false` switches all of it off.
 - **Device management.** Run `agentc devices` / `agentc devices revoke ID`, or use **Host → Paired devices**
   in the app. Unpairing a phone also drops its push tokens and closes its connections.
 - **Push privacy.** Push messages go through Google's FCM. With `"pushContent": "minimal"` they carry no
@@ -388,6 +398,8 @@ agyr [agy args…]               agy in a shared terminal the phone can see (--s
 | `claudrArgs` | `["--dangerously-skip-permissions"]` | Default flags for `claudr` |
 | `agyrArgs` | `["--dangerously-skip-permissions"]` | Default flags for `agyr` |
 | `pushContent` | `"full"` | `"minimal"` keeps conversation text out of push messages |
+| `desktop` | `true` | `false` keeps the computer's graphical desktop to itself: the apps are not offered it |
+| `desktopVnc` | — | A VNC server or screen sharing on this computer to show as its desktop, for where the daemon cannot show the desktop itself: `{"address": "127.0.0.1:5900", "password": "…", "name": "…"}`. `address` may be `unix:/path/to/socket`; `password` and `name` are optional. |
 | `firebaseServiceAccount` | `~/.config/agentc/firebase-service-account.json` | FCM service account key |
 
 State lives in `~/.local/state/agentc/`: the host key (`identity.json`), paired devices (`devices.json`),
