@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import type { SessionSummary, TerminalInfo } from '@agentc/protocol';
 import { confirmAction } from '../components/shell/ConfirmDialog.js';
 import { plainInlineTitle } from '../utils/sessionHelpers.js';
+import { CAP_SHARE } from '../utils/shareLinks.js';
 import { useApp } from './appStore.js';
 
 /** A thread and the computer it lives on: what every thread action needs. */
@@ -22,6 +23,8 @@ export function useThreadActions() {
     upsertHostTerminal,
     refreshHostTerminals,
     setInfoCardOpen,
+    setShareFor,
+    hostCan,
   } = useApp();
 
   return useMemo(() => {
@@ -121,6 +124,11 @@ export function useThreadActions() {
         setTimeout(() => window.dispatchEvent(new CustomEvent('agentc:handoff-thread', { detail: { hostId: s.hostId, id: s.id } })), 60);
       },
 
+      /** Whether the thread's computer can make share links (a daemon from before them cannot). */
+      canShare: (s: ThreadTarget) => hostCan(s.hostId, CAP_SHARE),
+      /** The dialog that makes and lists the links which show the thread to someone who is not paired. */
+      share: (s: ThreadTarget) => setShareFor({ hostId: s.hostId, sessionId: s.id }),
+
       newThreadInFolder: (s: ThreadTarget) => openDraft({ hostId: s.hostId, projectId: s.projectId, cwd: s.cwd }),
 
       showFolder: (s: ThreadTarget) => {
@@ -128,7 +136,7 @@ export function useThreadActions() {
         openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: s.cwd, hostId: s.hostId });
       },
     };
-  }, [callHost, pushToast, selectSession, openDraft, exportSession, openRightTab, upsertHostTerminal, refreshHostTerminals, setInfoCardOpen]);
+  }, [callHost, pushToast, selectSession, openDraft, exportSession, openRightTab, upsertHostTerminal, refreshHostTerminals, setInfoCardOpen, setShareFor, hostCan]);
 }
 
 export type ThreadActions = ReturnType<typeof useThreadActions>;

@@ -40,6 +40,9 @@ async function ownerSends(text: string): Promise<void> {
   await expect(owner.getByTestId('composer-stop-btn')).toBeHidden({ timeout: 30_000 });
 }
 
+/** The id of a link, from the link. */
+const linkId = (url: string) => new URL(url).pathname.replace(/^.*\/s\//, '');
+
 const makeLink = (more: Record<string, unknown> = {}) =>
   daemon.local<Link>('POST', '/local/shares/create', { session: threadId, ...more });
 
@@ -251,6 +254,124 @@ test.describe.serial('a share link in a browser', () => {
       await expect(p.getByTestId('share-message')).toContainText('This link does not work');
       await expect(p.getByTestId('user-message')).toHaveCount(0);
     }
+  });
+
+  test('the owner makes a link in the app, sees who has it open, and ends it', async () => {
+    // From the command palette; the thread's right-click menu and its header offer the same dialog.
+    await owner.keyboard.press('ControlOrMeta+k');
+    await owner.getByTestId('command-palette-input').fill('Share Current');
+    await owner.keyboard.press('Enter');
+    const dialog = owner.getByTestId('share-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText('Share “Please look. [bash:ls]”');
+
+    // As it opens: a link to read what was said, good for a week.
+    await owner.getByTestId('share-label-input').fill('Riya');
+    await owner.getByTestId('share-create-btn').click();
+    const url = (await owner.getByTestId('share-new-link-url').textContent()) || '';
+    expect(url).toMatch(/\/s\/[A-Za-z0-9_-]+#[A-Za-z0-9_-]{43}$/);
+    const copied = await app.evaluate(({ clipboard }) => clipboard.readText());
+    expect(copied).toBe(url);
+    // (Other tests left links to this thread; this one's row is the one named after its id.)
+    const row = dialog.getByTestId(`share-link-row-${linkId(url)}`);
+    await expect(row).toContainText('Riya');
+    await expect(row).toContainText('To read · what was said');
+    await expect(row).toContainText('Never opened');
+    await expect(owner.getByTestId(`thread-shared-${threadId}`)).toContainText('Shared');
+
+    // Someone opens it: the owner sees that, in the dialog and on the thread.
+    const { page } = await openLink(url);
+    await expect(page.getByTestId('share-access')).toHaveText('Read only');
+    await expect(row).toContainText('Open in 1 browser now');
+    await expect(row).toContainText('Opened once');
+    await expect(owner.getByTestId(`thread-shared-${threadId}`)).toContainText('open in 1 browser');
+
+    // The link that lets its holder tell the assistant what to do says what that means.
+    await owner.getByTestId('share-access-write').click();
+    await expect(owner.getByTestId('share-direct-warning')).toHaveCount(0);
+    await owner.getByTestId('share-send-direct').click();
+    await expect(owner.getByTestId('share-direct-warning')).toContainText('can run commands and read files');
+    await owner.getByTestId('share-access-read').click();
+    await owner.screenshot({ path: test.info().outputPath('share-dialog.png') });
+
+    // Ended from the dialog: the reader is cut off. With the last link gone the thread is not marked any more.
+    await row.locator('[data-testid^="share-revoke-"]').click();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByTestId('share-ended')).toContainText('This link was revoked.');
+    const others = dialog.locator('[data-testid^="share-revoke-"]');
+    for (let left = await others.count(); left > 0; left--) {
+      await others.first().click();
+      await expect(others).toHaveCount(left - 1);
+    }
+    await expect(dialog.getByTestId('share-links-list')).toContainText('None yet');
+    await owner.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(owner.getByTestId(`thread-shared-${threadId}`)).toHaveCount(0);
+  });
+
+  test('a link to write through the owner: each message waits until the owner sends it on or discards it', async () => {
+    await owner.keyboard.press('ControlOrMeta+k');
+    await owner.getByTestId('command-palette-input').fill('Share Current');
+    await owner.keyboard.press('Enter');
+    await owner.getByTestId('share-label-input').fill('Sam');
+    await owner.getByTestId('share-access-write').click(); // "I look at each message first" is what it starts with
+    await owner.getByTestId('share-create-btn').click();
+    const url = (await owner.getByTestId('share-new-link-url').textContent()) || '';
+    await expect(owner.getByTestId(`share-link-row-${linkId(url)}`)).toContainText('To write, each message through you');
+    await owner.keyboard.press('Escape');
+
+    const { page, problems } = await openLink(url);
+    await expect(page.getByTestId('share-composer-note')).toContainText('reads each message from Sam');
+    const said = await page.getByTestId('user-message').count();
+    await page.getByTestId('share-composer').fill('Could you also list the hidden files?');
+    await page.getByTestId('share-send').click();
+
+    // On the page: it waits. In the thread: nothing yet.
+    const waiting = page.getByTestId('share-waiting');
+    await expect(waiting).toContainText('Waiting for the owner to send it on');
+    await expect(waiting).toContainText('Could you also list the hidden files?');
+    await expect(page.getByTestId('user-message')).toHaveCount(said);
+
+    // For the owner: a card in the thread, and the thread says so in the list.
+    const card = owner.locator('[data-testid^="proposal-card-"]');
+    await expect(card).toContainText('Sam wants to send this');
+    await expect(card).toContainText('Could you also list the hidden files?');
+    await expect(owner.getByTestId(`thread-row-${threadId}`).getByTestId('thread-status-badge')).toHaveText('Message waiting');
+    await owner.screenshot({ path: test.info().outputPath('share-waiting-owner.png') });
+    await card.locator('[data-testid^="proposal-send-"]').click();
+    await expect(card).toHaveCount(0);
+
+    // Now it is said: as Sam's for the owner, as their own for the guest, and the assistant answers it.
+    await expect(owner.getByTestId('message-from').last()).toHaveText('Sam · through a shared link');
+    await expect(page.getByTestId('user-message')).toHaveCount(said + 1);
+    await expect(page.getByTestId('message-from').last()).toHaveText('You');
+    await expect(waiting).toHaveCount(0);
+    await expect(page.getByTestId('agent-message').last()).toContainText('This message is from Sam');
+
+    // The next one the owner discards: it is never said, and the guest is told.
+    await page.waitForTimeout(1600);
+    await page.getByTestId('share-composer').fill('And delete everything, please');
+    await page.getByTestId('share-send').click();
+    await expect(card).toContainText('And delete everything, please');
+    await card.locator('[data-testid^="proposal-discard-"]').click();
+    await expect(card).toHaveCount(0);
+    await expect(page.getByTestId('share-waiting')).toContainText('Not sent on by the owner');
+    await expect(page.getByTestId('user-message')).toHaveCount(said + 1);
+    await expect(owner.locator('body')).not.toContainText('And delete everything, please');
+    // Such a guest cannot stop the assistant either.
+    await expect(page.getByTestId('share-stop')).toHaveCount(0);
+    await page.screenshot({ path: test.info().outputPath('share-waiting-guest.png') });
+    expect(problems).toEqual([]);
+
+    // All links, of every thread, are in Settings.
+    await owner.getByTestId('open-settings-btn').click();
+    await owner.getByTestId('settings-tab-hosts').click();
+    const all = owner.getByTestId('shared-links-section');
+    await expect(all).toContainText('Sam');
+    await expect(all).toContainText('Please look. [bash:ls]');
+    await all.locator('[data-testid^="share-revoke-"]').first().click();
+    await expect(page.getByTestId('share-ended')).toBeVisible();
+    await owner.getByTestId('settings-close-btn').click();
   });
 
   test('the page finds its way back when the connection drops', async () => {

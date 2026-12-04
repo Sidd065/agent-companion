@@ -5,6 +5,7 @@ import { ThreadView } from './components/chat/ThreadView.js';
 import { RightPanel } from './components/panels/RightPanel.js';
 import { TerminalPanel } from './components/panels/TerminalPanel.js';
 import { AddProjectModal } from './components/shell/AddProjectModal.js';
+import { ShareDialog } from './components/shell/ShareDialog.js';
 import { CommandPalette } from './components/shell/CommandPalette.js';
 import { ConfirmDialog } from './components/shell/ConfirmDialog.js';
 import { OnboardingModal } from './components/shell/OnboardingModal.js';
@@ -365,6 +366,7 @@ const Shell: React.FC = () => {
       <OnboardingModal />
       <AddProjectModal />
       <CommandPalette />
+      <ShareDialog />
       <SettingsModal />
       <ConfirmDialog />
 

@@ -273,7 +273,8 @@ export function allowsDesktopNotification(
   if (!settings.notificationsEnabled) return false;
   const k = (kind || '').trim().toLowerCase();
   if (k === 'test') return true;
-  if (k === 'permission' || k === 'question' || k === 'plan' || k === 'term_blocked' || k === 'input') {
+  // 'proposal': someone with a share link wrote a message that waits for the owner.
+  if (k === 'permission' || k === 'question' || k === 'plan' || k === 'term_blocked' || k === 'input' || k === 'proposal') {
     return settings.notifyOnInput !== false;
   }
   if (k === 'error' || k === 'term_failed' || k === 'halted' || k === 'failed') {

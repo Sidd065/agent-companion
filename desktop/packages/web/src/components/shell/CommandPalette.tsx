@@ -10,6 +10,7 @@ import {
   FolderPlus,
   GitBranch,
   GitFork,
+  Link2,
   MessageSquare,
   Palette,
   Pin,
@@ -25,6 +26,7 @@ import { useApp } from '../../state/appStore.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { matchesClientSearch, plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { CAP_SHARE } from '../../utils/shareLinks.js';
 import { localMatch, matchCaption, rankThreads, stillAnswers, threadFromHit, type MatchTier, type TaggedHit } from '../../utils/searchRank.js';
 
 interface PaletteAction {
@@ -67,6 +69,8 @@ export const CommandPalette: React.FC = () => {
     pushToast,
     callHost,
     settings,
+    setShareFor,
+    hostCan,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -232,6 +236,22 @@ export const CommandPalette: React.FC = () => {
       );
     }
 
+    if (activeHost && activeSession && hostCan(activeHost.creds.id, CAP_SHARE)) {
+      const hId = activeHost.creds.id;
+      const sId = activeSession.id;
+      list.push({
+        id: 'cur-share',
+        label: 'Share Current Thread…',
+        detail: 'A link that shows it in a browser to someone who is not paired',
+        group: 'Current Thread',
+        icon: <Link2 className="w-4 h-4" />,
+        run: () => {
+          setShareFor({ hostId: hId, sessionId: sId });
+          close();
+        },
+      });
+    }
+
     list.push(
       { id: 'new-thread', label: 'New Thread', group: 'Actions', icon: <Plus className="w-4 h-4" />, run: () => { openDraft(); close(); } },
       { id: 'add-project', label: 'Add Project (Folder / Init / Clone)', group: 'Actions', icon: <FolderPlus className="w-4 h-4" />, run: () => { setAddProjectModalOpen(true); close(); } },
@@ -321,6 +341,8 @@ export const CommandPalette: React.FC = () => {
     allProjects,
     allSessions,
     callHost,
+    hostCan,
+    setShareFor,
     hostList.length,
     openDraft,
     openRightTab,

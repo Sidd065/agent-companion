@@ -8,6 +8,7 @@ import {
   GitBranch,
   GitCommit,
   GitPullRequest,
+  Link2,
   MoreHorizontal,
   Play,
   RefreshCw,
@@ -29,6 +30,7 @@ import type {
 import { folderMenu } from '../../menus/miscMenus.js';
 import { hostMenu } from '../../menus/sidebarMenus.js';
 import { useApp } from '../../state/appStore.js';
+import { CAP_SHARE } from '../../utils/shareLinks.js';
 import { useOpenTerminalAt } from '../../state/threadActions.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
@@ -57,6 +59,8 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
     reconnectHost,
     openSettingsTab,
     setPairModalOpen,
+    setShareFor,
+    hostCan,
   } = useApp();
   const openTerminalAt = useOpenTerminalAt();
   const sayCopied = (what: string) => pushToast({ text: `${what} copied`, level: 'info' });
@@ -564,6 +568,20 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
             <TerminalSquare className="w-3 h-3 text-[var(--accent)]" />
             <span>Open in Terminal</span>
           </button>
+
+          {/* A link that shows the thread in a browser to someone who is not paired */}
+          {hostCan(hostId, CAP_SHARE) && (
+            <button
+              type="button"
+              data-testid="info-share-btn"
+              onClick={() => setShareFor({ hostId, sessionId: session.id })}
+              title="Make a link that shows this thread in a browser, or see and end the links it has"
+              className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <Link2 className="w-3 h-3 text-[var(--accent)]" />
+              <span>{session.shares ? 'Shared…' : 'Share…'}</span>
+            </button>
+          )}
 
           {/* Switch Provider / Portable Handoff */}
           <button

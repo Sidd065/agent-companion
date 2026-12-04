@@ -58,6 +58,8 @@ function actions(): ThreadActions {
     continueInTerminal: vi.fn(),
     exportMarkdown: vi.fn(),
     handOff: vi.fn(),
+    canShare: vi.fn(() => true),
+    share: vi.fn(),
     newThreadInFolder: vi.fn(),
     showFolder: vi.fn(),
   } as unknown as ThreadActions;
@@ -76,6 +78,7 @@ describe('a thread', () => {
       'New thread in this folder',
       'Fork into a new thread',
       'Hand off to another agent…',
+      'Share…',
       'Continue in a terminal',
       'Compact context',
       '---',
@@ -159,6 +162,23 @@ describe('a thread', () => {
     expect(a.newThreadInFolder).toHaveBeenCalledWith(t);
     expect(a.showFolder).toHaveBeenCalledWith(t);
     expect(a.exportMarkdown).toHaveBeenCalledWith(t);
+  });
+
+  it('offers to share a thread where its computer can make links, and says when it is shared already', () => {
+    const a = actions();
+    const t = thread();
+    const menu = threadMenu({ thread: t, isOpen: true, actions: a, open: noop, rename: noop });
+    choose(menu, 'Share…');
+    expect(a.share).toHaveBeenCalledWith(t);
+
+    const shared = threadMenu({ thread: thread({ shares: 2 }), isOpen: true, actions: actions(), open: noop, rename: noop });
+    expect(menuLabels(shared)).toContain('Share… (it is shared)');
+
+    // A daemon from before share links: nothing to offer.
+    const old = actions();
+    (old.canShare as ReturnType<typeof vi.fn>).mockReturnValue(false);
+    const without = menuLabels(threadMenu({ thread: t, isOpen: true, actions: old, open: noop, rename: noop }));
+    expect(without.some((l) => l.startsWith('Share'))).toBe(false);
   });
 });
 

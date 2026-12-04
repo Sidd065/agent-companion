@@ -19,10 +19,11 @@ import type {
   Notification,
   PairedHostCredentials,
   Project,
+  Proposal,
   ProviderConfig,
   ProviderModelsResult,
-  ScheduledTask,
   ScheduleRunRecord,
+  ScheduledTask,
   SessionDetail,
   SessionSummary,
   TerminalInfo,
@@ -248,6 +249,11 @@ interface AppContextValue {
 
   pairModalOpen: boolean;
   setPairModalOpen: (v: boolean) => void;
+  /** The thread whose share dialog is open (components/shell/ShareDialog). */
+  shareFor: { hostId: string; sessionId: string } | null;
+  setShareFor: (v: { hostId: string; sessionId: string } | null) => void;
+  /** Whether a computer's daemon says it can do something (a name from its capabilities). */
+  hostCan: (hostId: string, capability: string) => boolean;
   addProjectModalOpen: boolean;
   setAddProjectModalOpen: (v: boolean) => void;
   settingsModalOpen: boolean;
@@ -468,6 +474,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const closedTabsRef = useRef<RightTab[]>([]);
 
   const [pairModalOpen, setPairModalOpen] = useState(false);
+  const [shareFor, setShareFor] = useState<{ hostId: string; sessionId: string } | null>(null);
+  const hostCan = useCallback(
+    (hostId: string, capability: string) => (hostsRef.current[hostId]?.info?.capabilities ?? []).includes(capability),
+    [],
+  );
   const [addProjectModalOpen, setAddProjectModalOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState('general');
@@ -900,6 +911,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const next = exists ? cur.map((a) => (a.id === payload.aside.id ? payload.aside : a)) : [...cur, payload.aside];
             return { ...prev, [key]: next };
           });
+          break;
+        }
+        case 'session.proposals': {
+          // Messages that holders of share links wrote and that wait for the owner.
+          const payload = data as { id: string; proposals: Proposal[] };
+          const key = threadKey(hostId, payload.id);
+          setDetails((prev) => (prev[key] ? { ...prev, [key]: { ...prev[key], proposals: payload.proposals ?? [] } } : prev));
           break;
         }
         case 'session.asides': {
@@ -1769,6 +1787,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hasClosedTab,
     pairModalOpen,
     setPairModalOpen,
+    shareFor,
+    setShareFor,
+    hostCan,
     addProjectModalOpen,
     setAddProjectModalOpen,
     settingsModalOpen,

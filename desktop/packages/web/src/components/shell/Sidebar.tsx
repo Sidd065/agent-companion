@@ -8,6 +8,7 @@ import {
   FolderGit2,
   FolderPlus,
   GitBranch,
+  Link2,
   Loader2,
   Pencil,
   PencilLine,
@@ -27,6 +28,7 @@ import { useOpenTerminalAt, useThreadActions } from '../../state/threadActions.j
 import { hostMenu, projectMenu, sidebarMenu, threadMenu } from '../../menus/sidebarMenus.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { sharedMarker } from '../../utils/shareLinks.js';
 import {
   localMatch,
   matchCaption,
@@ -49,6 +51,10 @@ function statusBadge(s: SessionSummary): { label: string; tone: string } | null 
   }
   if (s.attention === 'plan') {
     return { label: 'Plan', tone: 'bg-violet-500/20 text-violet-300 border-violet-500/40' };
+  }
+  if ((s.proposalCount ?? 0) > 0) {
+    // Someone with a share link wrote a message, and it waits for the owner to send it on.
+    return { label: 'Message waiting', tone: 'bg-amber-500/20 text-amber-300 border-amber-500/40' };
   }
   if (s.state === 'running' || s.state === 'starting') {
     return { label: 'Working', tone: 'bg-blue-500/20 text-blue-300 border-blue-500/40' };
@@ -406,6 +412,16 @@ export const Sidebar: React.FC = () => {
         )}
 
         <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[var(--text-muted)]">
+          {sharedMarker(s.shares, s.viewers) && (
+            <span
+              data-testid={`thread-shared-${s.id}`}
+              title="A link shows this thread to someone who is not paired. Share… in its menu lists the links."
+              className="inline-flex items-center gap-0.5 shrink-0 text-[var(--accent)]"
+            >
+              <Link2 className="w-3 h-3 shrink-0" />
+              {sharedMarker(s.shares, s.viewers)}
+            </span>
+          )}
           {s.branch && (
             <span className="inline-flex items-center gap-0.5 truncate max-w-[130px]">
               <GitBranch className="w-3 h-3 shrink-0" />

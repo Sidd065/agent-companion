@@ -32,6 +32,9 @@ export function threadMenu({ thread: s, isOpen, actions, open, rename, copied }:
     { label: 'New thread in this folder', enabled: Boolean(s.cwd), run: () => actions.newThreadInFolder(s) },
     { label: 'Fork into a new thread', run: () => actions.fork(s) },
     { label: 'Hand off to another agent…', run: () => actions.handOff(s) },
+    // A link that shows the thread in a browser to someone who is not paired. Not offered for a computer
+    // whose daemon cannot make one.
+    actions.canShare(s) && { label: s.shares ? 'Share… (it is shared)' : 'Share…', run: () => actions.share(s) },
     { label: 'Continue in a terminal', run: () => actions.continueInTerminal(s) },
     // Between turns only: the agent cannot summarise what it is in the middle of.
     { label: 'Compact context', enabled: !busy && s.turns > 0, run: () => actions.compact(s) },

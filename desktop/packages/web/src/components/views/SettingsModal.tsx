@@ -36,6 +36,7 @@ import type {
   ScriptDef,
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/appStore.js';
+import { SharedLinksSection } from '../shell/ShareDialog.js';
 import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
 import { AboutUpdates } from '../shell/UpdateControl.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
@@ -1349,6 +1350,7 @@ export const SettingsModal: React.FC = () => {
                     )}
                   </div>
                 ))}
+                <SharedLinksSection />
               </div>
             )}
 
