@@ -490,6 +490,110 @@ class DesktopPhoneTest : DesktopTestBase() {
         )
     }
 
+    /** A key event as Android hands it over: from a device, with flags. */
+    private fun rawKey(code: Int, down: Boolean, source: Int = InputDevice.SOURCE_KEYBOARD, device: Int = 7, flags: Int = 0): Boolean =
+        composeRule.runOnUiThread<Boolean> {
+            val now = SystemClock.uptimeMillis()
+            view().dispatchKeyEvent(KeyEvent(now, now, if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP, code, 0, 0, device, 0, flags, source))
+        }
+
+    /**
+     * What a real keyboard and mouse do on a real phone, found with virtual USB devices (scripts/phone/hid.py):
+     * Android reports a mouse's side buttons as its own Back and Forward keys, makes up a Menu key for
+     * Ctrl+Esc, and takes the Windows key with H for itself after the app has already seen the key go down.
+     */
+    @Test
+    fun whatAndroidMakesOfARealMouseAndKeyboard_isPutRightForTheDesktop() {
+        open()
+        waitForPicture()
+        val (x, y) = onView(500f, 300f)
+        mouse(MotionEvent.ACTION_HOVER_MOVE, x, y)
+        val buttons = events("button").size
+        // The mouse's side buttons arrive as keys. They are buttons, and the desktop stays open.
+        assertTrue(rawKey(KeyEvent.KEYCODE_BACK, true, source = InputDevice.SOURCE_MOUSE))
+        assertTrue("the Back that Android makes of it is not a reason to leave", view().wasMouseBack())
+        assertTrue(rawKey(KeyEvent.KEYCODE_BACK, false, source = InputDevice.SOURCE_MOUSE, flags = KeyEvent.FLAG_CANCELED))
+        assertTrue(rawKey(KeyEvent.KEYCODE_FORWARD, true, source = InputDevice.SOURCE_MOUSE))
+        assertTrue(rawKey(KeyEvent.KEYCODE_FORWARD, false, source = InputDevice.SOURCE_MOUSE))
+        waitFor("the side buttons") { events("button").size >= buttons + 4 }
+        assertEquals(listOf(8 to true, 8 to false, 9 to true, 9 to false), events("button").drop(buttons).map { it.int("button") to it.flag("down") })
+
+        // A keyboard's own Back key closes the desktop (Android leaves that to the app where it hands the app
+        // the keyboard's shortcuts); one that Android cancelled does not.
+        var closed = 0
+        composeRule.runOnUiThread { view().onBack = { closed++ } }
+        passTime(900) // the side button's Back is a moment ago, not now
+        rawKey(KeyEvent.KEYCODE_BACK, true)
+        rawKey(KeyEvent.KEYCODE_BACK, false, flags = KeyEvent.FLAG_CANCELED)
+        assertEquals(0, closed)
+        rawKey(KeyEvent.KEYCODE_BACK, true)
+        rawKey(KeyEvent.KEYCODE_BACK, false)
+        assertEquals(1, closed)
+
+        var from = events("key").size
+        // Ctrl+Esc is Android's own: the app sees Ctrl, and then a Menu key that no keyboard sent.
+        rawKey(KeyEvent.KEYCODE_CTRL_LEFT, true)
+        rawKey(KeyEvent.KEYCODE_CTRL_LEFT, false, flags = KeyEvent.FLAG_CANCELED)
+        assertTrue("swallowed, not passed on", rawKey(KeyEvent.KEYCODE_MENU, true, device = android.view.KeyCharacterMap.VIRTUAL_KEYBOARD))
+        rawKey(KeyEvent.KEYCODE_MENU, false, device = android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
+        // A keyboard's real Menu key is one.
+        rawKey(KeyEvent.KEYCODE_MENU, true)
+        rawKey(KeyEvent.KEYCODE_MENU, false)
+        waitFor("the keys") { events("key").size >= from + 4 }
+        assertEquals(listOf("ffe3↓", "ffe3↑", "ff67↓", "ff67↑"), keys(from))
+
+        // The Windows key with H is Android's "home": the app saw the Windows key go down and is told that
+        // it does not count. Let go of on its own it would open the desktop's overview; Shift in between
+        // says that it was not a tap.
+        from = events("key").size
+        rawKey(KeyEvent.KEYCODE_META_LEFT, true)
+        rawKey(KeyEvent.KEYCODE_META_LEFT, false, flags = KeyEvent.FLAG_CANCELED)
+        waitFor("the keys") { events("key").size >= from + 4 }
+        assertEquals(listOf("ffeb↓", "ffe1↓", "ffe1↑", "ffeb↑"), keys(from))
+        // On its own, and let go of as usual, it is the Windows key.
+        from = events("key").size
+        rawKey(KeyEvent.KEYCODE_META_LEFT, true)
+        rawKey(KeyEvent.KEYCODE_META_LEFT, false)
+        waitFor("the keys") { events("key").size >= from + 2 }
+        assertEquals(listOf("ffeb↓", "ffeb↑"), keys(from))
+
+        // A tablet's keyboard app is asked first about a real keyboard's keys. It passed on a key going down
+        // and kept its going up to itself: the key must not stay down on the desktop.
+        from = events("key").size
+        val input = composeRule.runOnUiThread<android.view.inputmethod.InputConnection> { view().onCreateInputConnection(EditorInfo())!! }
+        composeRule.runOnUiThread {
+            val now = SystemClock.uptimeMillis()
+            input.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A, 0, 0, 7, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD))
+        }
+        // (The going up arrives the ordinary way, or never: nothing more is sent for it.)
+        rawKey(KeyEvent.KEYCODE_A, false)
+        waitFor("the key, whole") { events("key").size >= from + 2 }
+        passTime(200)
+        assertEquals(listOf("61↓", "61↑"), keys(from))
+
+        // The same app passes Back on as a key that does not say where it is from. With the mouse over the
+        // picture it is the mouse's side button; otherwise it closes the desktop.
+        val before = events("button").size
+        val closedBefore = closed
+        mouse(MotionEvent.ACTION_HOVER_MOVE, x, y)
+        composeRule.runOnUiThread {
+            val now = SystemClock.uptimeMillis()
+            input.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0, KeyEvent.FLAG_SOFT_KEYBOARD, 0))
+            input.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0, KeyEvent.FLAG_SOFT_KEYBOARD, 0))
+        }
+        waitFor("the side button") { events("button").size >= before + 2 }
+        assertEquals(listOf(8 to true, 8 to false), events("button").drop(before).map { it.int("button") to it.flag("down") })
+        assertEquals("the desktop stayed", closedBefore, closed)
+        // A finger was the last thing used: Back is Back.
+        tapAt(100f, 100f)
+        composeRule.runOnUiThread {
+            val now = SystemClock.uptimeMillis()
+            input.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0, KeyEvent.FLAG_SOFT_KEYBOARD, 0))
+            input.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_BACK, 0, 0, -1, 0, KeyEvent.FLAG_SOFT_KEYBOARD, 0))
+        }
+        assertEquals(closedBefore + 1, closed)
+    }
+
     @Test
     fun keyCombinationsThePhoneCannotType_arePressedFromTheList() {
         open()

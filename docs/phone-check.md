@@ -79,6 +79,34 @@ uninstalled first. Look at what it holds before doing that: uninstalling deletes
       name on the link, and the browser says that it was sent on. Write another and *Discard* it.
 - [ ] *Revoke* a link: the browser says that the link has ended. Host → Shared links lists what is left.
 
+**A computer's desktop** (the test daemon's desktop is a test screen: four coloured quarters, a square at the
+pointer; `AGENTC_PHONE_DESKTOP=1920x1080@60 scripts/phone/daemon.sh start` has something move on it sixty
+times a second)
+
+- [ ] Terminals → Desktop: the picture appears; the line under the computer's name says H.264 and a rate.
+      With the moving screen and Picture: Sharp, the rate stays above 50.
+- [ ] Tap, double tap, long press (right button), drag (scrolls), two fingers apart (zooms; the menu offers
+      the whole screen again). The hand icon switches to a touchpad: a drag moves the pointer, a tap clicks
+      where it is.
+- [ ] The keyboard icon: the keyboard comes up, the picture keeps its size and moves up, the bar of keys
+      (Esc, Tab, Ctrl…) is right above the keyboard. Type; Ctrl from the bar and then a letter.
+- [ ] A real keyboard and mouse, without having either: `scripts/phone/hid.py` makes both in the phone's
+      kernel, so Android treats what they do as it treats USB devices (`adb shell input` does not).
+      `scripts/phone/hid.py move:-3000,-3000 move:150,330 click:left click:right click:back click:forward wheel:1 key:a key:shift+a key:alt+tab key:esc`
+      and then `tail` the daemon's `desktop-events.jsonl`: every button and key is there, in order, and the
+      desktop is still on the screen (the mouse's Back button did not close it; Alt+Tab did not leave the
+      app, on Android 16 QPR2 and later). The first time Esc is pressed, a Samsung phone asks whether Esc
+      should be Back: Cancel.
+- [ ] Leave with Back; `daemon.sh stop` while it is shown: "Connection lost. Reconnecting…", and it comes
+      back by itself after `start`.
+
+**On a tablet** (or with the phone's display size set small enough: 600 dp wide and up)
+
+- [ ] The four sections are a rail at the left. Sessions, Files and Terminals keep their list on the left
+      and open what is picked beside it; the picked row is marked; picking another replaces it; Back closes
+      it. The line between the panes hides the list when tapped and resizes it when dragged.
+- [ ] Turn the tablet: what is open stays open. A desktop has the whole window in both directions.
+
 **The rest, briefly**
 
 - [ ] Files: open a folder and a file. Host: the daemon's version and this phone under Paired devices.

@@ -9,6 +9,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- While a computer's desktop is shown, a keyboard's system shortcuts (Alt+Tab, the Windows key) are the
+         desktop's. Android 16 QPR2 and later; without this the request is ignored. -->
+    <uses-permission android:name="android.permission.CAPTURE_KEYBOARD" />
 
     <application
         android:name=".App"

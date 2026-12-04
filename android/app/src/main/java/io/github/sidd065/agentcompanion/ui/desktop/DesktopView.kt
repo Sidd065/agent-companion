@@ -65,6 +65,9 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
     /** Called once the view has a size: with the size a screen made to measure should have. */
     var onLaidOut: ((width: Int, height: Int) -> Unit)? = null
 
+    /** Called when a keyboard's own Back key was pressed: the screen that shows the desktop closes it. */
+    var onBack: (() -> Unit)? = null
+
     /** Called when the picture was zoomed in or back out to whole. */
     var onZoom: ((zoomed: Boolean) -> Unit)? = null
 
@@ -277,7 +280,12 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        post { requestFocus() }
+        post {
+            requestFocus()
+            // The keyboard on the screen comes when it is asked for. (A view that text can be typed into has
+            // the focus here, and Android may take that as a reason to bring the keyboard up by itself.)
+            hideKeyboard()
+        }
     }
 
     override fun onDetachedFromWindow() {
@@ -511,6 +519,9 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
             mouseInUse = true
             invalidate()
         }
+        // (Android says "the pointer has left" before every click, at the place of the click: only leaving at
+        // the edge is leaving.)
+        mouseInside = e.actionMasked != MotionEvent.ACTION_HOVER_EXIT || (e.x >= 1f && e.y >= 1f && e.x <= width - 1f && e.y <= height - 1f)
         if (e.actionMasked == MotionEvent.ACTION_DOWN && !isFocused) requestFocus()
         pointerTo(remoteX(e.x), remoteY(e.y))
         session?.buttons(buttonsOf(e.buttonState))
@@ -571,12 +582,86 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
 
     // ---- keys ----
 
+    /**
+     * When the mouse's Back button was last pressed. Android goes "back" for that button whatever the app does
+     * with the key (where apps are told of Back before it happens, as this one is): whoever handles Back for
+     * this screen asks [wasMouseBack] first.
+     */
+    private var mouseBackAt = -1_000_000L
+
+    /** The mouse's pointer is over this view. */
+    private var mouseInside = false
+
+    /**
+     * Whether the Back that is being handled right now is the mouse's side button; if so, the desktop has
+     * been (or is now) told that the button was pressed.
+     *
+     * Android 16 shows the app the key before it goes back, so there it is known for certain. Android 13 to 15
+     * go back without a word. There, a Back that happens while a mouse is the thing in use and its pointer is
+     * over the picture is taken to be that mouse's button: to leave with the mouse, the pointer has to go to
+     * the arrow in the bar, or to Android's own Back button, which are not over the picture.
+     */
+    fun wasMouseBack(): Boolean = wasMouseBack(guess = android.os.Build.VERSION.SDK_INT in 33..35)
+
+    /** [guess]: the Back at hand came without a word of where from, so the mouse's whereabouts decide. */
+    private fun wasMouseBack(guess: Boolean): Boolean {
+        if (android.os.SystemClock.uptimeMillis() - mouseBackAt < 700) return true
+        if (guess && mouseInUse && mouseInside) {
+            session?.click(RfbClient.BUTTON_BACK)
+            return true
+        }
+        return false
+    }
+
+    /** A key event is being handed over by the keyboard on the screen (not by Android or a real keyboard). */
+    private var fromScreenKeyboard = false
+
     /** The key that went down for each key code, so that what goes up is what went down whatever Shift did meanwhile. */
     private val keysDown = HashMap<Int, Int>()
     private val latchedDown = ArrayList<Int>()
 
+    /**
+     * A mouse's two side buttons. Android does not report them as buttons: it turns them into its own Back
+     * and Forward keys, and Back would close the desktop. They are the remote mouse's side buttons.
+     */
+    private fun sideButton(e: KeyEvent): Int = when {
+        !e.isFromSource(InputDevice.SOURCE_MOUSE) -> 0
+        e.keyCode == KeyEvent.KEYCODE_BACK -> RfbClient.BUTTON_BACK
+        e.keyCode == KeyEvent.KEYCODE_FORWARD -> RfbClient.BUTTON_FORWARD
+        else -> 0
+    }
+
     private fun key(e: KeyEvent, down: Boolean): Boolean {
         val s = session ?: return false
+        val side = sideButton(e)
+        if (side != 0) {
+            if (down && e.keyCode == KeyEvent.KEYCODE_BACK) mouseBackAt = android.os.SystemClock.uptimeMillis()
+            if (e.repeatCount == 0) s.button(side, down)
+            return true
+        }
+        // Back as a key: from a keyboard that has such a key (Android, where it hands the keyboard's shortcuts
+        // to the app, hands this one over too and does nothing itself), or passed on by the keyboard app, which
+        // on some devices is asked first and does not say where the Back came from. It closes the desktop, as
+        // Back does, unless it is the mouse's side button again.
+        if (e.keyCode == KeyEvent.KEYCODE_BACK) {
+            if (!down && e.flags and KeyEvent.FLAG_CANCELED == 0 && !wasMouseBack(guess = fromScreenKeyboard)) onBack?.invoke()
+            return true
+        }
+        // What the keyboard app passes on is a key that was typed, whole: some pass on a real keyboard's key
+        // going down and keep its going up to themselves, and the key would stay down on the desktop.
+        if (fromScreenKeyboard) {
+            if (down) {
+                val sym = Keysym.ofKeyEvent(e)
+                if (sym == 0) return false
+                val held = if (Keysym.isModifier(e.keyCode)) emptyList() else latched()
+                s.combo(held + sym)
+                if (held.isNotEmpty()) onLatchUsed()
+            }
+            return true
+        }
+        // A Menu key that no keyboard sent: Android makes one up when Ctrl+Esc is pressed (its own shortcut,
+        // which it keeps). The desktop did not ask for a menu.
+        if (e.keyCode == KeyEvent.KEYCODE_MENU && e.deviceId == android.view.KeyCharacterMap.VIRTUAL_KEYBOARD && e.source and InputDevice.SOURCE_KEYBOARD == InputDevice.SOURCE_KEYBOARD && !fromScreenKeyboard) return true
         if (down) {
             val sym = Keysym.ofKeyEvent(e)
             if (sym == 0) return false
@@ -592,6 +677,11 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
             return true
         }
         val sym = keysDown.remove(e.keyCode) ?: return Keysym.ofKeyEvent(e) != 0
+        // Android took the combination for itself (the Windows key with H is its "home") and says so by
+        // cancelling the key. All the desktop saw is the Windows key going down; let go of on its own, that
+        // opens the desktop's overview. Another key in between (Shift, which does nothing) tells the desktop
+        // that it was not a tap.
+        if (e.flags and KeyEvent.FLAG_CANCELED != 0 && (sym == Keysym.SuperL || sym == Keysym.SuperR)) s.tapKey(Keysym.ShiftL)
         s.key(sym, false)
         if (latchedDown.isNotEmpty() && !Keysym.isModifier(e.keyCode)) {
             latchedDown.asReversed().forEach { s.key(it, false) }
@@ -607,7 +697,9 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
 
     /** Keys the system would otherwise use up for moving its own focus (Tab, the arrows) are the desktop's. */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (session != null && (Keysym.ofKeyEvent(event) != 0 || keysDown.containsKey(event.keyCode))) {
+        val ours = Keysym.ofKeyEvent(event) != 0 || keysDown.containsKey(event.keyCode) || sideButton(event) != 0 ||
+            (event.keyCode == KeyEvent.KEYCODE_BACK && (event.isFromSource(InputDevice.SOURCE_KEYBOARD) || fromScreenKeyboard) && onBack != null)
+        if (session != null && ours) {
             return when (event.action) {
                 KeyEvent.ACTION_DOWN -> key(event, true)
                 KeyEvent.ACTION_UP -> key(event, false)
@@ -692,7 +784,12 @@ class DesktopView(context: Context, val renderer: DesktopRenderer) : FrameLayout
             }
 
             override fun sendKeyEvent(event: KeyEvent): Boolean {
-                this@DesktopView.dispatchKeyEvent(event)
+                fromScreenKeyboard = true
+                try {
+                    this@DesktopView.dispatchKeyEvent(event)
+                } finally {
+                    fromScreenKeyboard = false
+                }
                 return true
             }
         }

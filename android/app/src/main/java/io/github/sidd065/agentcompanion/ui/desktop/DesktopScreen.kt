@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -202,6 +206,12 @@ fun DesktopScreen() {
         onDispose { controller?.show(WindowInsetsCompat.Type.systemBars()) }
     }
 
+    // Back closes the desktop, except the "back" that Android makes of a mouse's side button: that button was
+    // pressed on the desktop (a browser there goes back), and the picture stays.
+    androidx.activity.compose.BackHandler {
+        if (view?.wasMouseBack() != true) nav.popBackStack()
+    }
+
     val density = LocalDensity.current
     val imeBottom = WindowInsets.ime.getBottom(density)
     val navBottom = WindowInsets.navigationBars.getBottom(density)
@@ -213,6 +223,19 @@ fun DesktopScreen() {
 
     val hostName = conn.config.label
     val live = phase == DesktopPhase.Live
+    // A real keyboard's shortcuts that Android keeps for itself (Alt+Tab, the Windows key, Ctrl+Esc) go to the
+    // desktop while its picture is live. Android has had a way to ask for that since 16 QPR2; holding Esc
+    // gives the keyboard back to Android, and Home, Overview and Power are always Android's.
+    DisposableEffect(live, hostView) {
+        val window = hostView.context.findActivity()?.window
+        val can = android.os.Build.VERSION.SDK_INT >= 36 && android.os.Build.VERSION.SDK_INT_FULL >= android.os.Build.VERSION_CODES_FULL.BAKLAVA_1
+        if (live && can && window != null) {
+            runCatching { window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(true) } }
+        }
+        onDispose {
+            if (live && can && window != null) runCatching { window.attributes = window.attributes.apply { setKeyboardCaptureEnabled(false) } }
+        }
+    }
     val status = when (phase) {
         DesktopPhase.Asking -> "asking…"
         DesktopPhase.Connecting -> "connecting…"
@@ -242,7 +265,8 @@ fun DesktopScreen() {
     ) {
         if (!fullScreen) {
             Row(
-                Modifier.fillMaxWidth().statusBarsPadding().height(52.dp).padding(horizontal = 4.dp),
+                // Room for whatever the system draws along the top: the status bar, or the title bar a window has where apps run in windows.
+                Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)).height(52.dp).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = { nav.popBackStack() }, modifier = Modifier.testTag("desktop-back-btn")) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = onScreen) }
@@ -314,6 +338,7 @@ fun DesktopScreen() {
                         this.latched = { latched.toList() }
                         this.onLatchUsed = { latched.clear() }
                         this.onZoom = { zoomed = it }
+                        this.onBack = { nav.popBackStack() }
                         this.onLaidOut = { w, h -> session.start(w, h) }
                         view = this
                     }
