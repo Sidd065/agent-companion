@@ -76,6 +76,9 @@ type Config struct {
 	NotifyEvents          []string `json:"notifyEvents,omitempty"`
 	// Desktop set to false keeps the computer's graphical desktop to itself: the apps are not offered it.
 	Desktop *bool `json:"desktop,omitempty"`
+	// DesktopVnc names a VNC server (or screen sharing) on this computer for the apps to be shown the desktop
+	// through, where agentc cannot get at the screen itself: {"address": "127.0.0.1:5900", "password": "…"}.
+	DesktopVnc *desktop.VNCConfig `json:"desktopVnc,omitempty"`
 	AgyPath       string `json:"agyPath,omitempty"`
 	// ClaudePath is the Claude Code executable (default ~/.local/bin/claude or PATH).
 	ClaudePath string `json:"claudePath,omitempty"`
@@ -664,7 +667,7 @@ func serve(args []string) int {
 	// shortens how long a screen stays captured, and unlocked, after its last viewer.)
 	desktopLinger, _ := time.ParseDuration(os.Getenv("AGENTC_DESKTOP_LINGER"))
 	srv.Desktop = desktop.NewManager(desktop.Config{Fake: os.Getenv("AGENTC_DESKTOP_FAKE"), FakeLog: os.Getenv("AGENTC_DESKTOP_FAKE_LOG"),
-		FakeLocked: os.Getenv("AGENTC_DESKTOP_FAKE_LOCKED") != "", Linger: desktopLinger,
+		FakeLocked: os.Getenv("AGENTC_DESKTOP_FAKE_LOCKED") != "", Linger: desktopLinger, VNC: cfg.DesktopVnc,
 		Disabled: (cfg.Desktop != nil && !*cfg.Desktop) || os.Getenv("AGENTC_DESKTOP") == "off", Logf: log.Printf,
 		// The apps hear when the daemon has unlocked the screen for a viewer, or locked it again.
 		OnChange: func() { mgr.Hub().Broadcast("desktop.changed", srv.Desktop.Info()) }})

@@ -47,8 +47,6 @@ const (
 	mutterDC = "org.gnome.Mutter.DisplayConfig"
 )
 
-func init() { finders = append(finders, findGnome) }
-
 // sessionBusAddress is where the user's session bus is.
 func sessionBusAddress() string {
 	if a := os.Getenv("DBUS_SESSION_BUS_ADDRESS"); a != "" {

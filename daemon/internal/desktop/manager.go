@@ -3,6 +3,7 @@ package desktop
 import (
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -33,6 +34,9 @@ type Config struct {
 	// OnChange is called when what Info says has changed by the Manager's own doing (a screen it unlocked or
 	// locked again).
 	OnChange func()
+	// VNC names a VNC server on this computer to show instead of whatever the
+	// daemon would find by itself (vnc.go).
+	VNC *VNCConfig
 	// Disabled switches the desktop off: the apps are told it is not offered.
 	Disabled bool
 	Logf     func(format string, args ...any)
@@ -83,6 +87,11 @@ type backend interface {
 	open(req Request) (Source, error)
 }
 
+func isPassThrough(b backend) bool {
+	_, ok := b.(passThrough)
+	return ok
+}
+
 // passThrough is a backend that has an RFB server of its own to hand a viewer to.
 type passThrough interface {
 	serve(t Transport, req Request) error
@@ -109,6 +118,8 @@ type Manager struct {
 	busAddr string
 	// Whether the test screen is locked.
 	fakeLocked bool
+	// The daemon's own wayvnc, where the desktop is shown through one (vnc.go).
+	wayvnc wayvncProc
 }
 
 // NewManager makes the Manager. It looks at nothing yet.
@@ -143,6 +154,10 @@ func (m *Manager) pick() backend {
 	if w, h, ok := ParseSize(m.cfg.Fake); ok {
 		return &fakeBackend{m: m, w: w, h: h, log: m.cfg.FakeLog}
 	}
+	// What the configuration names goes before what would be found.
+	if m.cfg.VNC != nil && strings.TrimSpace(m.cfg.VNC.Address) != "" {
+		return &vncBackend{m: m, cfg: *m.cfg.VNC}
+	}
 	for _, find := range finders {
 		if b := find(m); b != nil {
 			return b
@@ -151,9 +166,10 @@ func (m *Manager) pick() backend {
 	return nil
 }
 
-// finders are the ways to a desktop this build knows, the better ones first.
-// Each file that has one adds it here.
-var finders []func(m *Manager) backend
+// finders are the ways to a desktop this build knows, the better ones first:
+// GNOME through its own interface (gnome.go), then any other Wayland session
+// through wayvnc (vnc.go).
+var finders = []func(m *Manager) backend{findGnome, findWlroots}
 
 // Info says what an app may know about the desktop.
 func (m *Manager) Info() Info {
@@ -163,7 +179,7 @@ func (m *Manager) Info() Info {
 	b := m.pick()
 	if b == nil {
 		return Info{Problem: "This computer has no graphical session that agentc can show.",
-			Hint: "It shows the desktop of GNOME (Wayland), of wlroots compositors with wayvnc installed, and any desktop with a VNC server that it was told about."}
+			Hint: "It shows the desktop of GNOME (Wayland), of wlroots compositors (labwc, sway…) where wayvnc is installed, and of any computer whose own VNC server or screen sharing is named in agentc's configuration (desktopVnc)."}
 	}
 	i := b.info()
 	m.mu.Lock()
@@ -180,6 +196,9 @@ func (m *Manager) Info() Info {
 		}
 	}
 	switch {
+	case isPassThrough(b):
+		// The computer's own VNC server makes the pictures, the way it and the viewer agree on.
+		i.Video = "vnc"
 	case CanH264():
 		i.Video = "h264"
 	case CanVP8():
@@ -342,6 +361,7 @@ func (m *Manager) Close() {
 	if src != nil {
 		src.Close()
 	}
+	m.wayvnc.close()
 	// A screen that was unlocked for a viewer does not stay open because the daemon stops.
 	m.lockAgain()
 	if bus != nil {

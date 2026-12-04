@@ -269,6 +269,13 @@ func (c *testClient) rect() {
 		c.mu.Lock()
 		draw.Draw(c.fb, image.Rect(x, y, x+w, y+hh), img, image.Point{}, draw.Src)
 		c.mu.Unlock()
+	case 0: // raw pixels: blue, green, red and a spare byte each
+		px := c.read(w * hh * 4)
+		c.mu.Lock()
+		for i := 0; i < w*hh; i++ {
+			c.fb.SetRGBA(x+i%w, y+i/w, color.RGBA{R: px[i*4+2], G: px[i*4+1], B: px[i*4], A: 255})
+		}
+		c.mu.Unlock()
 	case encH264, encVP8:
 		vh := c.read(8)
 		data := append([]byte(nil), c.read(int(binary.BigEndian.Uint32(vh)))...)
