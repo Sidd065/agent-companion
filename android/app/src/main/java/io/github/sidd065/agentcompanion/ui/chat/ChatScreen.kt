@@ -43,6 +43,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.StopCircle
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Terminal
@@ -555,6 +556,9 @@ fun ChatScreen(sessionId: String, prefill: String) {
                             if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.agent, s?.skipPermissions ?: settings.skipPermissions(s?.agent), nav = { nav.navigate(it) }, rpc = ::rpc) }
                             if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null) }
                             if (canHandoff) MenuRow(Icons.Outlined.SwapHoriz, "Hand off to another agent…") { menu = false; sheet = "handoff" }
+                            // A link that shows the session in a browser to someone who is not paired. Not for a
+                            // computer whose daemon cannot make one.
+                            if (conn.canShare) MenuRow(Icons.Outlined.Link, if ((s?.shares ?: 0) > 0) "Share… (it is shared)" else "Share…") { menu = false; sheet = "share" }
                             if (canRewind) MenuRow(Icons.AutoMirrored.Outlined.Undo, "Rewind…") { menu = false; sheet = "rewind" }
                             // The thread itself
                             HorizontalDivider()
@@ -657,6 +661,8 @@ fun ChatScreen(sessionId: String, prefill: String) {
             if (!suggestion.isNullOrBlank() && !busy && composer.value.text.isBlank()) {
                 SuggestionChip(suggestion) { composer.setText(suggestion); runCatching { focus.requestFocus() } }
             }
+            // What a guest with a share link wrote, waiting to be sent on or discarded.
+            ProposalCards(conn, sessionId, extras.proposals) { m -> scope.launch { snack.showSnackbar(m) } }
             val heldSends by HeldSends.held.collectAsState()
             val heldKey = HeldSends.key(conn.config.id, sessionId)
             heldSends[heldKey]?.let { h ->
@@ -754,6 +760,10 @@ fun ChatScreen(sessionId: String, prefill: String) {
             warning?.takeIf { it.isNotBlank() }?.let { w -> scope.launch { snack.showSnackbar(w) } }
             nav.navigate(Routes.chat(newId, host = conn.config.id))
         }
+        "share" -> ShareSheet(
+            conn, sessionId, s?.displayTitle ?: "Session", skipPermissions = s?.skipPermissions == true,
+            shares = s?.shares ?: 0, viewers = s?.viewers ?: 0, onDismiss = { sheet = null },
+        )
         "mcp" -> McpStatusSheet(conn, sessionId, onDismiss = { sheet = null })
         "notes" -> SessionNotesSheet(
             note = settings.noteFor(conn.config.id, sessionId),

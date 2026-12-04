@@ -9,8 +9,10 @@ import io.github.sidd065.agentcompanion.core.AppJson
 import io.github.sidd065.agentcompanion.core.HostConfig
 import io.github.sidd065.agentcompanion.core.Item
 import io.github.sidd065.agentcompanion.core.Op
+import io.github.sidd065.agentcompanion.core.Proposal
 import io.github.sidd065.agentcompanion.core.SessionExtras
 import io.github.sidd065.agentcompanion.core.SessionSummary
+import io.github.sidd065.agentcompanion.core.ShareInfo
 import io.github.sidd065.agentcompanion.BuildConfig
 import io.github.sidd065.agentcompanion.core.CustomModel
 import io.github.sidd065.agentcompanion.core.DeviceKeys
@@ -171,6 +173,13 @@ class HostConnection(
                 val list = obj["asides"]?.takeIf { it !is JsonNull }?.decode(ListSerializer(Aside.serializer())) ?: emptyList()
                 withContext(Dispatchers.Main) { st.setAsides(list) }
             }
+            // Messages that holders of share links wrote and that wait for the owner.
+            "session.proposals" -> {
+                val obj = ev.data.jsonObject
+                val st = stores[obj["id"]?.jsonPrimitive?.content ?: return] ?: return
+                val list = obj["proposals"]?.takeIf { it !is JsonNull }?.decode(ListSerializer(Proposal.serializer())) ?: emptyList()
+                withContext(Dispatchers.Main) { st.extras.value = st.extras.value.copy(proposals = list) }
+            }
             "notify" -> {
                 val n = ev.data.decode(AgentNotification.serializer())
                 onNotifySeq(config.id, n.seq)
@@ -242,6 +251,33 @@ class HostConnection(
 
     val protocolVersion: Int
         get() = _hello.value?.get("protocolVersion")?.jsonPrimitive?.content?.toIntOrNull() ?: 1
+
+    // ---- share links: a session shown in a browser to someone who is not paired ----
+
+    /** Whether this computer's daemon can make share links (one from before them cannot). */
+    val canShare: Boolean get() = hasCapability("share.links")
+
+    /** The links to one session, or all of this computer's when [sessionId] is null. */
+    suspend fun shareList(sessionId: String?): List<ShareInfo> =
+        rpc.call("share.list", params { if (sessionId != null) put("sessionId", sessionId) }).decode(ListSerializer(ShareInfo.serializer()))
+
+    /**
+     * Makes a link. [send]: "" its holder reads, "ask" they write and each message waits for the owner, "direct"
+     * what they write goes to the agent. [show]: "messages" or "all". [ttlSec]: 0 for a link without an end.
+     */
+    suspend fun shareCreate(sessionId: String, label: String, send: String, show: String, ttlSec: Long): ShareInfo =
+        rpc.call("share.create", params {
+            put("sessionId", sessionId); put("label", label); put("prompt", send); put("show", show); put("ttlSec", ttlSec)
+        }).decode(ShareInfo.serializer())
+
+    suspend fun shareRevoke(id: String) {
+        rpc.call("share.revoke", params { put("id", id) })
+    }
+
+    /** Sends a guest's waiting message on to the agent, or discards it. */
+    suspend fun shareProposal(sessionId: String, id: String, send: Boolean) {
+        rpc.call("share.proposal", params { put("sessionId", sessionId); put("id", id); put("send", send) })
+    }
 
     fun hasCapability(cap: String): Boolean {
         val arr = _hello.value?.get("capabilities") as? kotlinx.serialization.json.JsonArray ?: return false

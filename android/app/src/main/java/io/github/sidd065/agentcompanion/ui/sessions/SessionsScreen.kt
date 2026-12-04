@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.automirrored.outlined.StickyNote2
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StopCircle
@@ -249,6 +250,7 @@ fun SessionsScreen() {
     var refreshing by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
     var notesFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
+    var shareFor by remember { mutableStateOf<Pair<HostConnection, String>?>(null) }
     var hostMenu by remember { mutableStateOf(false) }
     var groupMenu by remember { mutableStateOf(false) }
     fun rpc(label: String, block: suspend () -> Unit) = scope.launch {
@@ -464,7 +466,16 @@ fun SessionsScreen() {
             c, s,
             onDismiss = { menuFor = null },
             onOpenNotes = { menuFor = null; notesFor = c to s },
+            onShare = { menuFor = null; shareFor = c to s.id },
             rpc = { l, b -> rpc(l, b) },
+        )
+    }
+    shareFor?.let { (c, id) ->
+        // The session as it is now: its counts change while the sheet is open.
+        val cur = hosted.firstOrNull { it.first.config.id == c.config.id && it.second.id == id }?.second
+        io.github.sidd065.agentcompanion.ui.chat.ShareSheet(
+            c, id, cur?.displayTitle ?: "Session", skipPermissions = cur?.skipPermissions == true,
+            shares = cur?.shares ?: 0, viewers = cur?.viewers ?: 0, onDismiss = { shareFor = null },
         )
     }
     notesFor?.let { (c, s) ->
@@ -634,6 +645,8 @@ fun SessionRow(
     matchSnippet: String? = null, matchKind: String? = null, matchAt: Long = 0,
 ) {
     val ex = LocalExtra.current
+    // A link shows this session to someone who is not paired; with how many have it open right now.
+    val shared = io.github.sidd065.agentcompanion.ui.chat.sharedMarker(s.shares, s.viewers)
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attentionMark) }
         Spacer(Modifier.width(12.dp))
@@ -647,6 +660,10 @@ fun SessionRow(
                     s.displayTitle, style = MaterialTheme.typography.bodyLarge, fontWeight = if (s.needsYou) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                 )
+                if (shared.isNotBlank()) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Outlined.Link, shared, Modifier.size(15.dp).testTag("session-shared-${s.id}"), tint = if (s.viewers > 0) ex.running else ex.muted)
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(relTime(s.updatedAt), style = MaterialTheme.typography.labelSmall, color = ex.muted)
             }
@@ -654,6 +671,8 @@ fun SessionRow(
                 s.attention == "question" -> "Has a question"
                 s.attention == "plan" -> "Plan ready for review"
                 s.attention == "permission" || s.pendingPermissions > 0 -> "Needs permission"
+                // Someone with a share link wrote a message, and it waits to be sent on.
+                s.proposalCount > 0 -> "Message waiting"
                 // Its work was cut off (a restart, say) and nothing has started it again.
                 s.interrupted && !s.busy -> "Interrupted"
                 s.state == "running" -> "Working…"
@@ -663,6 +682,8 @@ fun SessionRow(
             }
             val sub = listOfNotNull(
                 status ?: s.liveElsewhere?.let { "Open in terminal · $it" },
+                // Before the details, which are the ones to be cut short when the line is too long.
+                shared.takeIf { it.isNotBlank() },
                 if (s.agent.isNotBlank() && s.agent != "agy") s.agentLabel else null,
                 host,
                 baseName(shortPath(s.cwd, home)).takeIf { it.isNotBlank() },
@@ -671,7 +692,7 @@ fun SessionRow(
             ).joinToString(" · ")
             Text(
                 sub, style = MaterialTheme.typography.bodySmall,
-                color = if (status != null && s.needsYou) ex.warning else if (status != null) ex.running else ex.muted,
+                color = if (status != null && (s.needsYou || s.proposalCount > 0)) ex.warning else if (status != null) ex.running else ex.muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             noteText?.takeIf { it.isNotBlank() }?.let { nt ->
@@ -722,7 +743,12 @@ fun SessionRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SessionActionsSheet(conn: HostConnection, s: SessionSummary, onDismiss: () -> Unit, onOpenNotes: (() -> Unit)? = null, rpc: (String, suspend () -> Unit) -> Unit) {
+fun SessionActionsSheet(
+    conn: HostConnection, s: SessionSummary, onDismiss: () -> Unit, onOpenNotes: (() -> Unit)? = null,
+    /** Opens the sheet that makes and lists share links; left out where there is none to open. */
+    onShare: (() -> Unit)? = null,
+    rpc: (String, suspend () -> Unit) -> Unit,
+) {
     val ctx = LocalContext.current
     val nav = LocalNav.current
     val agents by conn.agents.collectAsState()
@@ -738,6 +764,9 @@ fun SessionActionsSheet(conn: HostConnection, s: SessionSummary, onDismiss: () -
             SheetItem(Icons.AutoMirrored.Outlined.Chat, "Open") { onDismiss(); nav.navigate(Routes.chat(s.id, host = conn.config.id)) }
             if (onOpenNotes != null) {
                 SheetItem(Icons.AutoMirrored.Outlined.StickyNote2, "Session notes") { onOpenNotes() }
+            }
+            if (onShare != null && conn.canShare && s.state != "history") {
+                SheetItem(Icons.Outlined.Link, if (s.shares > 0) "Share… (it is shared)" else "Share…") { onShare() }
             }
             SheetItem(Icons.Outlined.DriveFileRenameOutline, "Rename") { renaming = true }
             SheetItem(Icons.Outlined.PushPin, if (s.pinned) "Unpin" else "Pin") {

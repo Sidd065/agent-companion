@@ -54,7 +54,7 @@ class SecureSocket(
         ws = http.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 try {
-                    val prologue = (PROLOGUE + if (mode == MODE_PAIR) "pair\n$pairId" else "conn\n").toByteArray()
+                    val prologue = (PROLOGUE + if (mode == MODE_PAIR || mode == MODE_SHARE) "$mode\n$pairId" else "conn\n").toByteArray()
                     val ini = Noise.Initiator(deviceKey, daemonKey, prologue, psk)
                     initiator = ini
                     webSocket.send(ini.writeMessage1(hello.toString().toByteArray()).toByteString())
@@ -163,6 +163,13 @@ class SecureSocket(
     companion object {
         const val MODE_CONNECT = "conn"
         const val MODE_PAIR = "pair"
+
+        /**
+         * The holder of a share link (a browser page; see the daemon's share.go): the pairing handshake with the
+         * link's key. The app never connects this way. It is here so that tests of the owner's side can be a
+         * guest over the real transport.
+         */
+        const val MODE_SHARE = "share"
         private const val PROLOGUE = "agentc/1 "
         private const val FLAG_FINAL = 1
         private const val FLAG_BINARY = 2
@@ -176,7 +183,7 @@ class SecureSocket(
                 b.startsWith("http://") -> "ws://" + b.removePrefix("http://")
                 else -> b
             }
-            val q = "m=$mode" + if (mode == MODE_PAIR && pairId != null) "&p=" + URLEncoder.encode(pairId, "UTF-8") else ""
+            val q = "m=$mode" + if ((mode == MODE_PAIR || mode == MODE_SHARE) && pairId != null) "&p=" + URLEncoder.encode(pairId, "UTF-8") else ""
             return "$scheme/v1/ws?$q"
         }
 

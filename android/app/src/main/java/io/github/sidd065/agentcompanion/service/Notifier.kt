@@ -188,7 +188,7 @@ class Notifier(private val ctx: Context) {
         val multiHost = g.prefs.value.hosts.size > 1
         val (channel, key) = when (n.kind) {
             "permission" -> CH_PERMISSIONS to "p:${n.sessionId}"
-            "question", "plan" -> CH_QUESTIONS to "s:${n.sessionId}"
+            "question", "plan", "proposal" -> CH_QUESTIONS to "s:${n.sessionId}"
             "term_done", "term_blocked", "term_failed" -> CH_TERMINALS to "t:${n.termId}"
             "test" -> CH_SESSIONS to "test"
             "aside" -> CH_SESSIONS to "a:${n.sessionId}"

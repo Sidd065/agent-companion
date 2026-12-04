@@ -97,6 +97,14 @@ data class SessionSummary(
     val settled: Boolean = false,
     val snoozedUntil: Long = 0,
     val draft: String? = null,
+    /**
+     * Share links (a session shown in a browser to someone who is not paired): how many lead to this session,
+     * in how many browsers it is open through them now, and how many messages their holders wrote that wait
+     * for the owner to send them on.
+     */
+    val shares: Int = 0,
+    val viewers: Int = 0,
+    val proposalCount: Int = 0,
     val lastCheckpoint: TurnCheckpoint? = null,
     val autoResumeEnabled: Boolean = false,
     val autoResumeAt: Long = 0,
@@ -193,6 +201,8 @@ data class SessionExtras(
     val info: JsonElement? = null,
     val resumeAt: String? = null,
     val checkpoints: List<TurnCheckpoint> = emptyList(),
+    /** Messages that holders of share links wrote and that wait for the owner to send them on. */
+    val proposals: List<Proposal> = emptyList(),
 )
 
 @Serializable
@@ -267,6 +277,9 @@ data class Item(
     val trunc: Boolean = false,
     /** The agent's id for this message (Claude message uuid). */
     val ref: String? = null,
+    /** On a message that came through a share link, not from the owner: who the link is for, and which link. */
+    val from: String? = null,
+    val link: String? = null,
 )
 
 @Serializable

@@ -240,6 +240,42 @@ data class SearchHit(
     val weak: Int = 0,
 )
 
+/** A share link, as the daemon tells its owner about it. */
+@Serializable
+data class ShareInfo(
+    val id: String = "",
+    val sessionId: String = "",
+    /** The session's name. */
+    val title: String = "",
+    /** Who the link is for. */
+    val label: String = "",
+    /** "" its holder reads; "ask" they write and each message waits for the owner; "direct" it goes to the agent. */
+    val prompt: String = "",
+    /** "messages" (what was said) or "all" (the whole thread). */
+    val show: String = "messages",
+    val createdAt: Long = 0,
+    /** 0: until it is revoked. */
+    val expiresAt: Long = 0,
+    val lastOpened: Long = 0,
+    val opens: Int = 0,
+    val createdBy: String = "",
+    val url: String = "",
+    /** The daemon has no public address: the link only works on its own network. */
+    val local: Boolean = false,
+    /** Connections open through the link now. */
+    val viewers: Int = 0,
+)
+
+/** A message the holder of a share link wrote, waiting for the session's owner to send it on or discard it. */
+@Serializable
+data class Proposal(
+    val id: String = "",
+    val link: String = "",
+    val from: String = "",
+    val text: String = "",
+    val ts: Long = 0,
+)
+
 @Serializable
 data class ManagedProcess(
     val sessionId: String = "",

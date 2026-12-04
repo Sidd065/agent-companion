@@ -23,10 +23,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -75,6 +77,31 @@ abstract class PhoneScreenTestBase {
             screenDispatcher.scheduler.runCurrent()
             composeRule.waitForIdle()
         }
+    }
+
+    /**
+     * Scrolls the column a node stands in until the node is in view, and says whether it got there.
+     *
+     * Not performScrollTo: that asks for a scroll, looks again and asks again until the node has arrived, and
+     * the scroll it asks for is a coroutine of the screen's, which here only runs when the test lets it (see
+     * [settle]). For a node that really is out of view it never comes back.
+     */
+    protected fun scrollIntoView(tag: String): Boolean {
+        repeat(8) {
+            val node = composeRule.onNodeWithTag(tag).fetchSemanticsNode()
+            val scroller = generateSequence(node.parent) { it.parent }.firstOrNull { SemanticsActions.ScrollBy in it.config } ?: return true
+            val view = scroller.boundsInRoot
+            val top = node.positionInRoot.y
+            val bottom = top + node.size.height
+            val dy = when {
+                bottom > view.bottom + 1f -> minOf(bottom - view.bottom, top - view.top)
+                top < view.top - 1f -> top - view.top
+                else -> return true
+            }
+            composeRule.runOnUiThread { scroller.config[SemanticsActions.ScrollBy].action?.invoke(0f, dy) }
+            settle()
+        }
+        return false
     }
 
     internal abstract val daemon: TestDaemon

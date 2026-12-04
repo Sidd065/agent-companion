@@ -88,6 +88,9 @@ internal class TestDaemon private constructor(
                 "XDG_RUNTIME_DIR" to rt.absolutePath,
                 "AGENTC_FAKE_ACP" to fakeacp.absolutePath,
                 "FAKEACP_STATE_DIR" to File(tmp, "fake").apply { mkdirs() }.absolutePath,
+                // The page a share link opens: a stand-in, so that this daemon offers share links whether or
+                // not the real page was built into it. (The page itself is tested with the laptop app's tests.)
+                "AGENTC_SHARE_PAGE_DIR" to File(tmp, "share-page").apply { mkdirs(); File(this, "index.html").writeText("<!doctype html><title>stand-in</title>") }.absolutePath,
             )
             fun run(vararg args: String): Pair<Int, String> {
                 val p = ProcessBuilder(agentc.absolutePath, *args).apply { environment().putAll(env) }.redirectErrorStream(true).start()
@@ -293,6 +296,52 @@ internal class TestDaemon private constructor(
             put("prompt", buildJsonObject { put("text", prompt); put("attachments", buildJsonArray { }) })
         }, timeoutMs = 60_000).jsonObject
         return res["session"]!!.jsonObject["id"]!!.jsonPrimitive.content
+    }
+
+    /**
+     * Someone who opened a share link: a connection the way the browser page makes it, over the app's own
+     * transport. [url] is the link. What the daemon sends is kept in [Guest.seen].
+     */
+    class Guest(val socket: SecureSocket) {
+        val seen = java.util.concurrent.CopyOnWriteArrayList<String>()
+        private var nextId = 0
+
+        /** Asks for something and returns the answer's text (its "result" or its "error"). */
+        fun call(method: String, vararg pairs: Pair<String, String>): String {
+            val id = ++nextId
+            val params = pairs.joinToString(",") { (k, v) -> "\"$k\":" + kotlinx.serialization.json.JsonPrimitive(v).toString() }
+            check(socket.sendText("{\"id\":$id,\"method\":\"$method\",\"params\":{$params}}")) { "the guest's connection is closed" }
+            val deadline = System.currentTimeMillis() + 20_000
+            while (System.currentTimeMillis() < deadline) {
+                seen.firstOrNull { it.startsWith("{\"id\":$id,") }?.let { return it }
+                Thread.sleep(20)
+            }
+            error("no answer to $method; got: $seen")
+        }
+
+        fun close() = socket.close()
+    }
+
+    fun guest(url: String): Guest {
+        val id = url.substringAfter("/s/").substringBefore("#")
+        val key = Base64.getUrlDecoder().decode(url.substringAfter("#"))
+        val opened = java.util.concurrent.CountDownLatch(1)
+        var failed: String? = null
+        lateinit var guest: Guest
+        val socket = SecureSocket(
+            http, config.url, Base64.getUrlDecoder().decode(config.hostKey),
+            Noise.generateKeyPair(), buildJsonObject { put("v", 1); put("purpose", "share") },
+            object : SecureSocket.Listener {
+                override fun onOpen(socket: SecureSocket, reply: kotlinx.serialization.json.JsonObject) = opened.countDown()
+                override fun onText(text: String) { guest.seen += text }
+                override fun onClosed(error: String?) { failed = error ?: "closed"; opened.countDown() }
+            },
+            mode = SecureSocket.MODE_SHARE, pairId = id, psk = key,
+        )
+        guest = Guest(socket)
+        socket.connect()
+        check(opened.await(15, TimeUnit.SECONDS) && socket.isOpen) { "the link did not open: $failed" }
+        return guest
     }
 
     /** Waits until the thread has finished at least one turn and is waiting for the user. */

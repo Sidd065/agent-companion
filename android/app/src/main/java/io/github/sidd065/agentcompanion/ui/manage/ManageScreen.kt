@@ -295,6 +295,37 @@ fun ManageScreen() {
                 Text("Pair another phone with `agentc pair` on ${conn.config.label}.", style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
             }
 
+            // Share links: sessions that someone who is not paired can open in a browser
+            if (conn.canShare) {
+                val shareCtx = LocalContext.current
+                val known by conn.sessions.collectAsState()
+                val (links, setLinks) = io.github.sidd065.agentcompanion.ui.chat.rememberShareLinks(conn, null, known.sumOf { it.shares + it.viewers })
+                Block("Shared links") {
+                    Text(
+                        "Sessions that someone who is not paired can open in a browser. Make a link from a session's menu (Share…).",
+                        style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted,
+                    )
+                    when {
+                        links == null -> Text("Loading…")
+                        links.isEmpty() -> Text("No session on ${conn.config.label} is shared.")
+                        else -> links.forEach { l ->
+                            io.github.sidd065.agentcompanion.ui.chat.ShareLinkRow(
+                                l, showSession = true,
+                                onCopy = { shareCtx.copyText(l.url, "share link") },
+                                onSend = { with(io.github.sidd065.agentcompanion.ui.chat.ShareSend) { shareCtx.send(l.url, l.title) } },
+                                onRevoke = {
+                                    scope.launch {
+                                        runCatching { conn.shareRevoke(l.id) }
+                                            .onSuccess { setLinks(links.filterNot { it.id == l.id }); snack.showSnackbar("Link revoked. Whoever had it open has been disconnected.") }
+                                            .onFailure { snack.showSnackbar("Could not revoke the link: ${it.message}") }
+                                    }
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+
             // Push
             Block("Push notifications") {
                 val p = pushStatus

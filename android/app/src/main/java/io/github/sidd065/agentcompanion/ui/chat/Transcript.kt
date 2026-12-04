@@ -76,6 +76,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.LinkAnnotation
@@ -429,6 +430,13 @@ fun plainPreview(s: String): String = markdownToPlain(s).replace(spaces, " ").tr
 fun UserBubble(item: Item, actions: TranscriptActions) {
     val ex = LocalExtra.current
     Column(Modifier.fillMaxWidth().padding(start = 48.dp, end = 12.dp, top = 10.dp, bottom = 4.dp), horizontalAlignment = Alignment.End) {
+        // Not the owner's: it came through a share link, under the name on the link.
+        if (!item.from.isNullOrBlank() || !item.link.isNullOrBlank()) {
+            Text(
+                "${item.from?.ifBlank { null } ?: "A guest"} · through a shared link", style = MaterialTheme.typography.labelSmall, color = ex.muted,
+                modifier = Modifier.padding(end = 4.dp, bottom = 2.dp).testTag("message-from"),
+            )
+        }
         Surface(
             color = ex.userBubble, shape = RoundedCornerShape(18.dp, 18.dp, 4.dp, 18.dp),
             modifier = Modifier.combinedClickable(onClick = {}, onLongClick = { actions.onUserLong(item) })

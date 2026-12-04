@@ -62,7 +62,8 @@ data class AppSettings(
         if (!notificationsEnabled) return false
         return when (kind.trim().lowercase()) {
             "test" -> true
-            "permission", "question", "plan", "term_blocked", "input" -> notifyOnInput
+            // "proposal": someone with a share link wrote a message that waits for the owner.
+            "permission", "question", "plan", "term_blocked", "input", "proposal" -> notifyOnInput
             "error", "term_failed", "halted", "failed" -> notifyOnHalted
             "progress" -> notifyOnProgress
             else -> notifyOnDone
