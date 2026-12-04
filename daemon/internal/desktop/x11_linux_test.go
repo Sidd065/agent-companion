@@ -458,3 +458,35 @@ func TestX11_ASessionThatEnds_EndsWhatIsShownOfIt(t *testing.T) {
 		return !i.Available
 	})
 }
+
+// A fault in the X11 code ends what is shown, not the daemon (the user's agents run in it).
+func TestX11_AFaultEndsThePicture_NotTheDaemon(t *testing.T) {
+	r := startX11(t, 640, 480)
+	src, err := openX11(r.display, false, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(src.Close)
+	w := src.Watch()
+	defer w.Close()
+	select {
+	case <-w.Wake():
+	case <-time.After(10 * time.Second):
+		t.Fatal("no picture")
+	}
+	// Bookkeeping of the keys gone (as if the display had sent nonsense): typing a character the layout lacks
+	// falls over when it writes down the key it gave it.
+	src.kbMu.Lock()
+	src.lookup = nil
+	src.temp = nil
+	src.kbMu.Unlock()
+	src.Key(0x20ac, true)
+	select {
+	case <-src.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the fault did not end what is shown")
+	}
+	if err := src.Err(); err == nil || !strings.Contains(err.Error(), "failed") {
+		t.Errorf("the reason given: %v", err)
+	}
+}

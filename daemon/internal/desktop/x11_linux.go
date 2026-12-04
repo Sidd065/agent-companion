@@ -489,6 +489,15 @@ func (s *x11Source) say(format string, args ...any) {
 	}
 }
 
+// guard turns a fault in this code into the end of what is shown, not of the
+// daemon: the user's agents run in the daemon, and would go down with it.
+func (s *x11Source) guard(where string) {
+	if r := recover(); r != nil {
+		s.say("desktop: the X11 desktop failed in %s: %v", where, r)
+		s.fail(fmt.Errorf("the X11 desktop failed (%v)", r))
+	}
+}
+
 // pixelsReadable says whether the display's pictures come as this code reads
 // them: 32 bits a pixel, blue first (true colour, depth 24 or 32).
 func pixelsReadable(setup *xproto.SetupInfo, scr *xproto.ScreenInfo) error {
@@ -594,6 +603,7 @@ func (s *x11Source) poke() {
 }
 
 func (s *x11Source) events() {
+	defer s.guard("reading the display")
 	for {
 		ev, xerr := s.c.WaitForEvent()
 		if ev == nil && xerr == nil {
@@ -659,6 +669,7 @@ func (s *x11Source) events() {
 func (s *x11Source) capture() {
 	defer s.captured.Done()
 	defer s.freeShm()
+	defer s.guard("taking pictures")
 	poll := time.NewTicker(60 * time.Millisecond)
 	defer poll.Stop()
 	var last time.Time
@@ -923,6 +934,7 @@ func (s *x11Source) fake(kind, detail byte, x, y int16) {
 }
 
 func (s *x11Source) PointerMove(x, y float64) {
+	defer s.guard("moving the pointer")
 	s.sizeMu.Lock()
 	w, h := s.w, s.h
 	s.sizeMu.Unlock()
@@ -1095,6 +1107,7 @@ func (s *x11Source) giveKey(sym uint32) (byte, error) {
 func (s *x11Source) Key(sym uint32, down bool) {
 	s.kbMu.Lock()
 	defer s.kbMu.Unlock()
+	defer s.guard("typing")
 	if sym == 0xffe1 || sym == 0xffe2 { // Shift_L, Shift_R
 		if down {
 			s.shifts++
@@ -1164,6 +1177,7 @@ func (s *x11Source) askClipboard(target xproto.Atom) {
 }
 
 func (s *x11Source) clipboardArrived(e xproto.SelectionNotifyEvent) {
+	defer s.guard("reading the clipboard")
 	if e.Selection != s.atoms.clipboard {
 		return
 	}
@@ -1188,6 +1202,7 @@ func (s *x11Source) clipboardArrived(e xproto.SelectionNotifyEvent) {
 }
 
 func (s *x11Source) SetClipboard(text string) {
+	defer s.guard("copying")
 	if len(text) > s.maxClip {
 		cut := s.maxClip
 		for cut > 0 && !utf8.RuneStart(text[cut]) {
