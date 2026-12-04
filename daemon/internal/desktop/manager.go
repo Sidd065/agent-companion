@@ -25,6 +25,9 @@ type Config struct {
 	// FakeLocked makes the test screen start behind a lock screen, which the
 	// daemon can take away and put back as it can GNOME's.
 	FakeLocked bool
+	// FakeVNC shows the test screen the way a computer's own VNC server is
+	// shown: through one, which the daemon makes for the purpose (fakevnc.go).
+	FakeVNC bool
 	// Linger is how long a screen stays captured after its last viewer has
 	// left (a viewer whose connection broke is often back at once), and
 	// UnlockWait how long a screen that was unlocked for a viewer waits for
@@ -120,6 +123,8 @@ type Manager struct {
 	fakeLocked bool
 	// The daemon's own wayvnc, where the desktop is shown through one (vnc.go).
 	wayvnc wayvncProc
+	// The VNC server the test screen is shown through, where a test asks for that (fakevnc.go).
+	standIn standInVNC
 }
 
 // NewManager makes the Manager. It looks at nothing yet.
@@ -152,6 +157,9 @@ func (m *Manager) pick() backend {
 		return nil
 	}
 	if w, h, ok := ParseSize(m.cfg.Fake); ok {
+		if m.cfg.FakeVNC {
+			return &standInBackend{m: m}
+		}
 		return &fakeBackend{m: m, w: w, h: h, log: m.cfg.FakeLog}
 	}
 	// What the configuration names goes before what would be found.
@@ -362,6 +370,7 @@ func (m *Manager) Close() {
 		src.Close()
 	}
 	m.wayvnc.close()
+	m.standIn.close()
 	// A screen that was unlocked for a viewer does not stay open because the daemon stops.
 	m.lockAgain()
 	if bus != nil {

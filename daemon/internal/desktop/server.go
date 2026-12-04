@@ -48,6 +48,7 @@ const (
 	pseudoDesktopSize    = -223
 	pseudoLastRect       = -224
 	pseudoCursor         = -239
+	pseudoJPEGQuality0   = -32 // to -23: how good a picture, from worst to best
 	pseudoExtDesktopSize = -308
 	pseudoFence          = -312
 	pseudoContinuous     = -313
@@ -367,8 +368,18 @@ func (v *viewer) message(kind byte) error {
 			return err
 		}
 		encs := map[int32]bool{}
+		level := -1
 		for i := 0; i < n; i++ {
-			encs[int32(binary.BigEndian.Uint32(list[4*i:]))] = true
+			e := int32(binary.BigEndian.Uint32(list[4*i:]))
+			encs[e] = true
+			if e >= pseudoJPEGQuality0 && e <= pseudoJPEGQuality0+9 {
+				level = int(e - pseudoJPEGQuality0)
+			}
+		}
+		// How good a picture the viewer asks a VNC server for (0 to 9). This server is told in words of
+		// its own (the "quality" message); a test screen writes the figure down, for tests of viewers.
+		if n, ok := v.src.(interface{ askedQuality(level int) }); ok && level >= 0 {
+			n.askedQuality(level)
 		}
 		v.mu.Lock()
 		first := !v.haveEncs

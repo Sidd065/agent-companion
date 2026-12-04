@@ -239,6 +239,27 @@ class RfbClientTest {
         assertArrayEquals("the whole screen, not only what changed", byteArrayOf(3, 0, 0, 0, 0, 0, 0, 64, 0, 48), m[2])
     }
 
+    private fun encodingsOf(m: ByteArray): List<Int> = (0 until (m.size - 4) / 4).map { i ->
+        (m[4 + i * 4].toInt() and 0xff shl 24) or (m[5 + i * 4].toInt() and 0xff shl 16) or (m[6 + i * 4].toInt() and 0xff shl 8) or (m[7 + i * 4].toInt() and 0xff)
+    }
+
+    @Test
+    fun aBetterOrALighterPicture_isAskedOfAVncServerInItsOwnWay() {
+        val c = connect(options = RfbOptions(jpegQuality = 9))
+        fun lists() = messages().filter { it[0].toInt() == 2 }.map { encodingsOf(it) }
+        assertTrue("the best picture at the start", -32 + 9 in lists().single())
+        c.setJpegQuality(4)
+        waitFor("the new wish") { lists().size == 2 }
+        val again = lists().last()
+        assertTrue("a lighter picture: $again", -32 + 4 in again && -32 + 9 !in again)
+        assertEquals("and everything else as before", lists().first().filter { it != -32 + 9 }, again.filter { it != -32 + 4 })
+        // The same wish twice is said once.
+        c.setJpegQuality(4)
+        c.key(0x61, true)
+        waitFor("the key") { messages().any { it[0].toInt() == 4 } }
+        assertEquals(2, lists().size)
+    }
+
     @Test
     fun aDeviceWithoutVideo_doesNotAskForIt() {
         connect(options = RfbOptions(video = emptyList()))

@@ -65,7 +65,14 @@ data class DesktopStats(val fps: Double, val kbps: Int, val rttMs: Int)
 data class ScreenSize(val width: Int, val height: Int)
 
 /** The picture qualities a daemon knows, with what to call them. */
-val DESKTOP_QUALITIES = listOf("high" to "Sharp", "balanced" to "Balanced", "low" to "Light on the line")
+val DESKTOP_QUALITIES = listOf("high" to "Sharp", "balanced" to "Balanced", "low" to "Data saver")
+
+/** The same choice in the figure a VNC server understands (0 worst to 9 best). */
+fun desktopJpegQuality(quality: String): Int = when (quality) {
+    "high" -> 9
+    "low" -> 4
+    else -> 7
+}
 
 /** Where the pictures of a desktop go. Called on the session's reading thread, in order. */
 interface DesktopDisplay {
@@ -322,7 +329,7 @@ class DesktopSession(
                             }
                         }
                     },
-                    options = RfbOptions(video = if (noVideo) emptyList() else display.videoCodecs()),
+                    options = RfbOptions(video = if (noVideo) emptyList() else display.videoCodecs(), jpegQuality = desktopJpegQuality(_quality.value)),
                 )
                 rfb = client
                 client.start()
@@ -502,7 +509,10 @@ class DesktopSession(
 
     fun setQuality(name: String) {
         _quality.value = name
+        // In the daemon's words, for the pictures it makes itself; and in the protocol's, for a computer's own
+        // VNC server (each hears only its own).
         socket?.sendText(buildJsonObject { put("type", "quality"); put("quality", name) }.toString())
+        rfb?.setJpegQuality(desktopJpegQuality(name))
     }
 
     /** Asks for the screen in another size (where it is made to measure), and for a start in it next time. */

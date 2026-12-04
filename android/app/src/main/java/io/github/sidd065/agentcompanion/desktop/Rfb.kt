@@ -278,18 +278,41 @@ class RfbClient(
 
         // Pixels as Android has them: 32 bits, red in the third byte.
         write(byteArrayOf(0, 0, 0, 0, 32, 24, 0, 1, 0, 255.toByte(), 0, 255.toByte(), 0, 255.toByte(), 16, 8, 0, 0, 0, 0))
+        synchronized(encodingsLock) {
+            sendEncodings()
+            greeted = true
+        }
+        requestUpdate(false)
+    }
+
+    private val encodingsLock = Any()
+    private var greeted = false
+    private var jpegQuality = options.jpegQuality.coerceIn(0, 9)
+
+    /** Tells the server what this viewer can show and how good a picture it would like. */
+    private fun sendEncodings() {
         val encodings = ArrayList<Int>()
         for (v in options.video) encodings += if (v == VideoCodec.H264) ENC_H264 else ENC_VP8
         encodings += listOf(ENC_TIGHT, ENC_ZRLE, ENC_COPYRECT, ENC_RAW)
         encodings += listOf(
-            PSEUDO_JPEG_QUALITY_0 + options.jpegQuality.coerceIn(0, 9), PSEUDO_COMPRESS_0 + 2,
+            PSEUDO_JPEG_QUALITY_0 + jpegQuality, PSEUDO_COMPRESS_0 + 2,
             PSEUDO_DESKTOP_SIZE, PSEUDO_LAST_RECT, PSEUDO_CURSOR, PSEUDO_EXT_DESKTOP_SIZE, PSEUDO_FENCE, PSEUDO_CONTINUOUS,
             PSEUDO_EXT_MOUSE, PSEUDO_EXT_CLIPBOARD,
         )
         val b = Out().u8(2).u8(0).u16(encodings.size)
         encodings.forEach { b.s32(it) }
         write(b.done())
-        requestUpdate(false)
+    }
+
+    /**
+     * Asks for a better or a lighter picture (0 worst to 9 best) of a server that has such a setting: a
+     * computer's own VNC server. (The daemon's own pictures are set in words of its own.)
+     */
+    fun setJpegQuality(level: Int) = synchronized(encodingsLock) {
+        val l = level.coerceIn(0, 9)
+        if (l == jpegQuality) return@synchronized
+        jpegQuality = l
+        if (greeted && !closed) sendEncodings()
     }
 
     private fun reason(): String {

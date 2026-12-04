@@ -281,7 +281,10 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 		logf("desktop: %dx%d through the VNC server (%s)", w, h, strings.TrimSpace(string(title)))
 	}
 
-	// From here on the two talk to each other.
+	// From here on the two talk to each other. Whichever way it is noticed that the VNC server has gone
+	// (nothing more comes from it, or nothing can be sent to it), the viewer is told so; a viewer that
+	// leaves needs no telling.
+	gone := errors.New("the VNC server closed the connection")
 	done := make(chan error, 2)
 	var sent int64
 	var mu sync.Mutex
@@ -299,7 +302,7 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 				}
 			}
 			if err != nil {
-				done <- errors.New("the VNC server closed the connection")
+				done <- gone
 				return
 			}
 		}
@@ -307,7 +310,7 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 	go func() {
 		if len(in) > 0 {
 			if _, err := up.Write(in); err != nil {
-				done <- nil
+				done <- gone
 				return
 			}
 		}
@@ -321,7 +324,7 @@ func relayVNC(t Transport, up net.Conn, password, name string, logf func(string,
 				continue // what the daemon's own server would be told (quality, scrolling): a VNC server has no word for it
 			}
 			if _, err := up.Write(data); err != nil {
-				done <- nil
+				done <- gone
 				return
 			}
 		}
@@ -509,6 +512,7 @@ func (w *wayvncProc) acquire(logf func(string, ...any)) (string, error) {
 	cmd := exec.Command(bin, "--config", empty, "--socket", control, "--unix-socket", "--max-fps", "30", socket)
 	cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY="+filepath.Base(waylandSocketPath()), "XDG_RUNTIME_DIR="+filepath.Dir(waylandSocketPath()))
 	cmd.Env = append(cmd.Env, keyboardEnv(systemKeyboard)...)
+	began := time.Now()
 	log := &tailBuffer{}
 	cmd.Stdout, cmd.Stderr = log, log
 	exited, err := startTied(cmd)
@@ -539,7 +543,7 @@ func (w *wayvncProc) acquire(logf func(string, ...any)) (string, error) {
 	}
 	w.cmd, w.exited, w.socket, w.viewers = cmd, exited, socket, 1
 	if logf != nil {
-		logf("desktop: started wayvnc for this session's screen")
+		logf("desktop: started wayvnc for this session's screen (it took %v)", time.Since(began).Round(10*time.Millisecond))
 	}
 	return socket, nil
 }

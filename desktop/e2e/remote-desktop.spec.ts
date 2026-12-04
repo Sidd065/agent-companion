@@ -393,6 +393,55 @@ test.describe.serial('a computer whose screen is locked', () => {
   });
 });
 
+test.describe.serial('a computer whose desktop comes from a VNC server of its own', () => {
+  let s: Setup;
+  test.beforeAll(async () => {
+    s = await launch('rdesk-vnc', { desktop: '1280x720', desktopVnc: true });
+  });
+  test.afterAll(async () => {
+    await shutdown(s);
+  });
+
+  test('is shown and used like any other, and its picture is set the VNC way', async () => {
+    const { page, daemon } = s;
+    await openDesktop(page);
+    expect(await screenSize(page)).toEqual({ width: 1280, height: 720 });
+    await expectPixel(page, 200, 200, RED, 'the top left quarter');
+    await expectPixel(page, 1000, 200, GREEN, 'the top right quarter');
+    await expectPixel(page, 200, 600, BLUE, 'the bottom left quarter');
+    await expectPixel(page, 1000, 600, YELLOW, 'the bottom right quarter');
+    const how = (await page.getByTestId('desktop-status').getAttribute('title')) || '';
+    expect(how).toContain("the computer's own VNC server");
+    expect(how).toContain('1280×720');
+
+    // The pointer and the keys reach that server as they were made.
+    const mark = daemon.desktopEvents().length;
+    const p = await onPage(page, 300, 200);
+    await page.mouse.move(p.x, p.y);
+    await page.mouse.click(p.x, p.y);
+    await expect.poll(() => since(daemon, mark, 'button').map((e) => `${e.button}${e.down ? 'v' : '^'}`).join(' ')).toBe('1v 1^');
+    for (const e of since(daemon, mark, 'button')) {
+      expect(Math.abs(e.x! - 300)).toBeLessThanOrEqual(2);
+      expect(Math.abs(e.y! - 200)).toBeLessThanOrEqual(2);
+    }
+    await expectPixel(page, 300, 200, WHITE, 'the pointer');
+    await page.keyboard.press('a');
+    await expect.poll(() => since(daemon, mark, 'key').map((e) => `${e.keysym}${e.down ? 'v' : '^'}`).join(' ')).toBe('97v 97^');
+
+    // How good a picture: a VNC server is asked in the protocol's own figures (the record keeps one more:
+    // 8 for the 7 of Balanced, 5 for the 4 of Data saver).
+    await expect.poll(() => since(daemon, 0, 'quality').some((e) => e.level === 8)).toBe(true);
+    await page.getByTestId('desktop-quality-btn').click();
+    await page.getByTestId('desktop-quality-low').click();
+    await expect.poll(() => since(daemon, 0, 'quality').pop()?.level).toBe(5);
+    await expect(page.getByTestId('desktop-view')).toHaveAttribute('data-phase', 'live');
+    await expectPixel(page, 1000, 600, YELLOW, 'the picture after the change');
+    await page.screenshot({ path: test.info().outputPath('desktop-vnc.png') });
+    await page.getByTestId('desktop-quality-btn').click();
+    await page.getByTestId('desktop-quality-balanced').click();
+  });
+});
+
 test.describe('a computer whose desktop is switched off', () => {
   let s: Setup;
   test.beforeAll(async () => {

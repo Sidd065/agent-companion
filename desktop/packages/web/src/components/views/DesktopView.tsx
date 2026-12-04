@@ -8,7 +8,7 @@ import { readClipboardText, writeClipboardText } from '../../utils/clipboard.js'
 import { addVp8, canDecodeVp8 } from '../../utils/desktopVideo.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
 import { clientPlatform } from '../../utils/platform.js';
-import { DESKTOP_QUALITIES, KEY_COMBOS, type DesktopStats, encoderLabel, reconnectDelayMs, statsLabel, wheelKind } from '../../utils/remoteDesktop.js';
+import { DESKTOP_QUALITIES, KEY_COMBOS, type DesktopStats, encoderLabel, reconnectDelayMs, statsLabel, vncQualityLevel, wheelKind } from '../../utils/remoteDesktop.js';
 
 /**
  * The graphical desktop of a computer, to look at and to use.
@@ -176,6 +176,8 @@ export const DesktopView: React.FC = () => {
       rfb.resizeSession = false;
       rfb.showDotCursor = true;
       rfb.focusOnClick = true;
+      // How good a picture, in the figure a VNC server understands (the daemon's own server is told by name).
+      rfb.qualityLevel = vncQualityLevel(qualityRef.current);
       rfb.background = 'transparent';
       addVp8(rfb, vp8);
       rfb.addEventListener('connect', () => {
@@ -228,6 +230,7 @@ export const DesktopView: React.FC = () => {
     setQuality(q);
     save(QUALITY_KEY, q);
     streamRef.current?.sendControl({ type: 'quality', quality: q });
+    if (rfbRef.current) rfbRef.current.qualityLevel = vncQualityLevel(q);
     setMenu('');
   };
 

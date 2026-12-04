@@ -663,11 +663,13 @@ func serve(args []string) int {
 	// switches it off, and so does AGENTC_DESKTOP=off). AGENTC_DESKTOP_FAKE=1280x720 puts a test screen in
 	// its place. A daemon that is started by a test gets one of the two: a test never captures the screen of
 	// the machine it runs on.
-	// (For tests of the apps: AGENTC_DESKTOP_FAKE_LOCKED=1 starts the test screen locked, AGENTC_DESKTOP_LINGER=2s
-	// shortens how long a screen stays captured, and unlocked, after its last viewer.)
+	// (For tests of the apps: AGENTC_DESKTOP_FAKE_LOCKED=1 starts the test screen locked, AGENTC_DESKTOP_FAKE_VNC=1
+	// shows it the way a computer's own VNC server is shown, and AGENTC_DESKTOP_LINGER=2s shortens how long a
+	// screen stays captured, and unlocked, after its last viewer.)
 	desktopLinger, _ := time.ParseDuration(os.Getenv("AGENTC_DESKTOP_LINGER"))
 	srv.Desktop = desktop.NewManager(desktop.Config{Fake: os.Getenv("AGENTC_DESKTOP_FAKE"), FakeLog: os.Getenv("AGENTC_DESKTOP_FAKE_LOG"),
-		FakeLocked: os.Getenv("AGENTC_DESKTOP_FAKE_LOCKED") != "", Linger: desktopLinger, VNC: cfg.DesktopVnc,
+		FakeLocked: os.Getenv("AGENTC_DESKTOP_FAKE_LOCKED") != "", FakeVNC: os.Getenv("AGENTC_DESKTOP_FAKE_VNC") != "",
+		Linger: desktopLinger, VNC: cfg.DesktopVnc,
 		Disabled: (cfg.Desktop != nil && !*cfg.Desktop) || os.Getenv("AGENTC_DESKTOP") == "off", Logf: log.Printf,
 		// The apps hear when the daemon has unlocked the screen for a viewer, or locked it again.
 		OnChange: func() { mgr.Hub().Broadcast("desktop.changed", srv.Desktop.Info()) }})

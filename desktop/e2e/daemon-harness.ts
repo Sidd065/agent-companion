@@ -33,11 +33,18 @@ export interface CreateDaemonOptions {
    * `desktopEvents` ("unlock", "lock").
    */
   desktopLocked?: boolean;
+  /**
+   * Shows the test screen the way a computer's own VNC server is shown (a Raspberry Pi's wayvnc, a Mac's
+   * screen sharing): the daemon makes a VNC server for it and passes the protocol on. What a viewer asks
+   * that server for by way of picture quality is in `desktopEvents` ("quality", one more than the protocol's
+   * 0 to 9).
+   */
+  desktopVnc?: boolean;
 }
 
 /** Something a viewer did to the daemon's test screen (daemon/internal/desktop/fake.go). */
 export interface DesktopEvent {
-  kind: 'move' | 'button' | 'scroll' | 'steps' | 'key' | 'clipboard' | 'resize' | 'unlock' | 'lock';
+  kind: 'move' | 'button' | 'scroll' | 'steps' | 'key' | 'clipboard' | 'resize' | 'unlock' | 'lock' | 'quality';
   x?: number;
   y?: number;
   button?: number;
@@ -46,6 +53,7 @@ export interface DesktopEvent {
   text?: string;
   w?: number;
   h?: number;
+  level?: number;
 }
 
 export interface HermeticDaemon {
@@ -626,6 +634,8 @@ export async function createHermeticDaemon(
       else delete childEnv.AGENTC_DESKTOP_ENCODER;
       if (opts.desktopLocked) childEnv.AGENTC_DESKTOP_FAKE_LOCKED = '1';
       else delete childEnv.AGENTC_DESKTOP_FAKE_LOCKED;
+      if (opts.desktopVnc) childEnv.AGENTC_DESKTOP_FAKE_VNC = '1';
+      else delete childEnv.AGENTC_DESKTOP_FAKE_VNC;
       // A screen is let go of, and locked again, sooner than the eight seconds of a real daemon.
       childEnv.AGENTC_DESKTOP_LINGER = '1500ms';
     } else {

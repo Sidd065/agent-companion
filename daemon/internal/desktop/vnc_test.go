@@ -3,6 +3,7 @@ package desktop
 import (
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"os"
@@ -441,4 +442,55 @@ while True:
 	}
 	_ = c4.conn.Close()
 	<-done4
+}
+
+// The stand-in that tests of the apps look at: the test screen, shown the way
+// a computer's own VNC server is shown.
+func TestVNC_TheTestScreenThroughTheStandInServer(t *testing.T) {
+	log := filepath.Join(t.TempDir(), "events.jsonl")
+	m := NewManager(Config{Fake: "320x240", FakeVNC: true, FakeLog: log, Linger: 200 * time.Millisecond, Logf: t.Logf})
+	t.Cleanup(m.Close)
+	if info := m.Info(); !info.Available || info.Kind != "vnc" || info.Video != "vnc" || info.Name != "Test screen" {
+		t.Fatalf("what the daemon says about it: %+v", info)
+	}
+	// A viewer that reads JPEG tiles and asks the server for a middling picture, in the protocol's own way.
+	c, done := look(t, m, Request{}, append(append([]int32{}, allEncodings...), pseudoJPEGQuality0+4)...)
+	if w, h := c.fb.Bounds().Dx(), c.fb.Bounds().Dy(); w != 320 || h != 240 {
+		t.Fatalf("the screen is %dx%d", w, h)
+	}
+	waitFor(t, "the picture of the test screen", func() bool {
+		return near(c.at(40, 60), FakeRed, 22) && near(c.at(280, 60), FakeGreen, 22) && near(c.at(40, 200), FakeBlue, 22) && near(c.at(280, 200), FakeYellow, 22)
+	})
+	if ready := c.said("ready"); ready == nil || ready["passThrough"] != true || ready["name"] != "Test screen" {
+		t.Errorf("what the viewer was told at the start: %v", ready)
+	}
+	c.pointer(1, 40, 30)
+	c.pointer(0, 40, 30)
+	c.key('a', true)
+	c.key('a', false)
+	wrote := func(pred func(FakeEvent) bool) bool {
+		b, _ := os.ReadFile(log)
+		for _, line := range strings.Split(string(b), "\n") {
+			var e FakeEvent
+			if json.Unmarshal([]byte(line), &e) == nil && pred(e) {
+				return true
+			}
+		}
+		return false
+	}
+	waitFor(t, "the click on the test screen", func() bool {
+		return wrote(func(e FakeEvent) bool { return e.Kind == "button" && e.Down && e.X == 40 && e.Y == 30 })
+	})
+	waitFor(t, "the key", func() bool {
+		return wrote(func(e FakeEvent) bool { return e.Kind == "key" && e.Keysym == 'a' && e.Down })
+	})
+	waitFor(t, "the picture quality that was asked for", func() bool {
+		return wrote(func(e FakeEvent) bool { return e.Kind == "quality" && e.Level == 5 })
+	})
+	_ = c.conn.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the viewer's leaving was not noticed")
+	}
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { KEY_COMBOS, reconnectDelayMs, statsLabel, toRemotePoint, wheelKind } from './remoteDesktop.js';
+import { KEY_COMBOS, encoderLabel, reconnectDelayMs, statsLabel, toRemotePoint, vncQualityLevel, wheelKind } from './remoteDesktop.js';
 
 describe('the remote desktop', () => {
   it('scrolls smoothly for a touchpad and by clicks for a wheel that clicks', () => {
@@ -22,6 +22,11 @@ describe('the remote desktop', () => {
     expect(statsLabel({ fps: 29.6, kbps: 1432, rttMs: 42 })).toBe('30 fps · 1.4 Mbit/s · 42 ms');
     expect(statsLabel({ fps: 0, kbps: 0, rttMs: 38 })).toBe('38 ms');
     expect(statsLabel({ fps: 4, kbps: 310, rttMs: 0 })).toBe('4 fps · 310 kbit/s');
+  });
+
+  it('asks a VNC server for the picture in its own figures', () => {
+    expect(['high', 'balanced', 'low', 'anything else'].map(vncQualityLevel)).toEqual([9, 7, 4, 7]);
+    expect(encoderLabel('vnc')).toContain('VNC server');
   });
 
   it('waits longer between tries, up to eight seconds', () => {

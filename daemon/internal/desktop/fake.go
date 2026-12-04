@@ -28,7 +28,7 @@ import (
 
 // FakeEvent is something a viewer did to the fake screen.
 type FakeEvent struct {
-	Kind   string  `json:"kind"` // move | button | scroll | steps | key | clipboard | resize
+	Kind   string  `json:"kind"` // move | button | scroll | steps | key | clipboard | resize | quality
 	X      float64 `json:"x,omitempty"`
 	Y      float64 `json:"y,omitempty"`
 	Button int     `json:"button,omitempty"`
@@ -37,6 +37,9 @@ type FakeEvent struct {
 	Text   string  `json:"text,omitempty"`
 	W      int     `json:"w,omitempty"`
 	H      int     `json:"h,omitempty"`
+	// Level is the picture quality a viewer asked a VNC server for, 1 (worst) to 10 (best): one more than
+	// the protocol's figure, so that the worst is not left out of the line as a nought.
+	Level int `json:"level,omitempty"`
 }
 
 // FakeCopyKey is the key that makes the fake desktop copy something: F12.
@@ -158,6 +161,13 @@ func (s *FakeSource) record(e FakeEvent) {
 	case s.kick <- struct{}{}:
 	default:
 	}
+}
+
+// askedQuality writes down the picture quality a viewer asked for in the protocol's own way.
+func (s *FakeSource) askedQuality(level int) {
+	s.mu.Lock()
+	s.record(FakeEvent{Kind: "quality", Level: level + 1})
+	s.mu.Unlock()
 }
 
 func (s *FakeSource) PointerMove(x, y float64) {

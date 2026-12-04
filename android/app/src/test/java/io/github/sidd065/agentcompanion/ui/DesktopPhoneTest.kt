@@ -84,12 +84,30 @@ abstract class DesktopTestBase : PhoneScreenTestBase() {
     protected fun near(argb: Int, r: Int, g: Int, b: Int, tolerance: Int = 30): Boolean =
         abs((argb shr 16 and 0xff) - r) <= tolerance && abs((argb shr 8 and 0xff) - g) <= tolerance && abs((argb and 0xff) - b) <= tolerance
 
+    /**
+     * The test screen's four quarters, each looked at in two places: the screen draws a square where its
+     * pointer is, and the pointer is wherever the test before left it while the screen is still the same one
+     * (the daemon keeps a screen for a moment after its viewer has gone).
+     */
+    private val quarters = listOf(
+        Triple(listOf(100 to 100, 480 to 250), "red", Triple(200, 30, 30)),
+        Triple(listOf(1180 to 100, 800 to 250), "green", Triple(30, 170, 30)),
+        Triple(listOf(100 to 620, 480 to 470), "blue", Triple(30, 60, 220)),
+        Triple(listOf(1180 to 620, 800 to 470), "yellow", Triple(230, 220, 40)),
+    )
+
     protected fun waitForPicture() {
-        waitFor("the picture of the desktop", timeoutMs = 30_000) {
-            phase() == "Live" && findView(DesktopView::class.java)?.renderer?.let { r ->
-                near(r.pixelAt(100, 100), 200, 30, 30) && near(r.pixelAt(1180, 100), 30, 170, 30) &&
-                    near(r.pixelAt(100, 620), 30, 60, 220) && near(r.pixelAt(1180, 620), 230, 220, 40)
-            } == true
+        try {
+            waitFor("the picture of the desktop", timeoutMs = 30_000) {
+                phase() == "Live" && findView(DesktopView::class.java)?.renderer?.let { r ->
+                    quarters.all { (places, _, c) -> places.any { (x, y) -> near(r.pixelAt(x, y), c.first, c.second, c.third) } }
+                } == true
+            }
+        } catch (e: AssertionError) {
+            // What was there instead, and how big the picture is.
+            val r = findView(DesktopView::class.java)?.renderer
+            val seen = r?.let { quarters.joinToString("; ") { (places, name, _) -> name + " " + places.joinToString(" ") { (x, y) -> "%06x".format(it.pixelAt(x, y) and 0xffffff) } } }
+            throw AssertionError("${e.message}\nphase ${phase()}, picture ${r?.width}x${r?.height}, in the quarters: $seen")
         }
     }
 
@@ -718,5 +736,60 @@ class DesktopLockedPhoneTest : DesktopTestBase() {
         // And the list of terminals says that it is locked.
         composeRule.runOnUiThread { showing.value = "list" }
         waitFor("the list to say so") { shown("the screen is locked") }
+    }
+}
+
+/**
+ * A computer whose desktop comes from a VNC server of its own (a Raspberry Pi's wayvnc, a Mac's screen sharing):
+ * the daemon passes the protocol on, and the app talks to that server as the VNC client it is. Here the server
+ * is the daemon's stand-in for one (AGENTC_DESKTOP_FAKE_VNC), with the test screen on it.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [34], qualifiers = "w360dp-h800dp-xxhdpi")
+class DesktopVncPhoneTest : DesktopTestBase() {
+
+    companion object {
+        private lateinit var box: TestDaemon
+
+        @JvmStatic
+        @BeforeClass
+        fun startDaemon() {
+            box = TestDaemon.start(extraEnv = mapOf("AGENTC_DESKTOP_FAKE_VNC" to "1"))
+        }
+
+        @JvmStatic
+        @AfterClass
+        fun stopDaemon() {
+            runCatching { box.stop() }
+        }
+    }
+
+    override val daemon: TestDaemon get() = box
+
+    @Test
+    fun aDesktopFromAVncServer_isShownAndUsed_andItsPictureIsSetTheVncWay() {
+        open()
+        waitForPicture()
+        // What is shown says that it comes through a VNC server, and makes up no figures it does not have.
+        waitFor("what is shown to be named") { shown("vnc") && shown("1280×720") }
+        assertFalse(textsOnScreen(), shown(" fps") || shown(" ms"))
+        saveShot("desktop-phone-vnc.png")
+
+        // A tap is a click where it lands; what is typed arrives.
+        tapAt(400f, 300f)
+        waitFor("the click on the VNC server's screen") {
+            events("button").any { it.flag("down") && it.int("button") == 1 && abs(it.num("x") - 400) < 3 && abs(it.num("y") - 300) < 3 }
+        }
+        press(KeyEvent.KEYCODE_A)
+        waitFor("the key at the VNC server") { events("key").any { it.int("keysym") == 'a'.code && it.flag("down") } }
+
+        // How good a picture: the server is asked in the protocol's own figures (one more is written down:
+        // 8 for the 7 of Balanced, 5 for the 4 of Data saver).
+        waitFor("the wish for a balanced picture") { events("quality").any { it.int("level") == 8 } }
+        composeRule.onNodeWithTag("desktop-more-btn").performClick()
+        composeRule.onNodeWithTag("desktop-quality-low").performClick()
+        waitFor("the wish for a light picture") { events("quality").lastOrNull()?.int("level") == 5 }
+        waitForPicture()
     }
 }

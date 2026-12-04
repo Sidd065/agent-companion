@@ -86,6 +86,8 @@ export function encoderLabel(name: string): string {
       return 'Video (VP8)';
     case 'jpeg':
       return 'Pictures (JPEG): slower than video. GStreamer with x264enc or vp8enc on the computer gives video.';
+    case 'vnc':
+      return "Through the computer's own VNC server";
     default:
       return name;
   }
@@ -97,6 +99,16 @@ export const DESKTOP_QUALITIES: Array<{ id: string; label: string; hint: string 
   { id: 'balanced', label: 'Balanced', hint: 'A good picture at 30 a second.' },
   { id: 'low', label: 'Data saver', hint: 'A rougher picture at 20 a second. For a slow or metered line.' },
 ];
+
+/**
+ * The same choice in the figure a VNC server understands (0 worst to 9 best): what a computer whose desktop
+ * comes from a VNC server of its own is asked for. (The daemon's own pictures are set by the name.)
+ */
+export function vncQualityLevel(id: string): number {
+  if (id === 'high') return 9;
+  if (id === 'low') return 4;
+  return 7;
+}
 
 /** How long to wait before the next try to get the desktop back: 1 s, 2 s, 4 s, then 8 s each time. */
 export function reconnectDelayMs(attempt: number): number {
