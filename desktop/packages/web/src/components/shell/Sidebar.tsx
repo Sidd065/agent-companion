@@ -26,7 +26,17 @@ import { draftStore, threadDraftKey, useDraftMarkers } from '../../state/draftSt
 import { useOpenTerminalAt, useThreadActions } from '../../state/threadActions.js';
 import { hostMenu, projectMenu, sidebarMenu, threadMenu } from '../../menus/sidebarMenus.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
-import { matchesClientSearch, nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
+import {
+  localMatch,
+  matchCaption,
+  rankThreads,
+  stillAnswers,
+  threadFromHit,
+  tierSections,
+  type RankedThread,
+  type TaggedHit,
+} from '../../utils/searchRank.js';
 
 type RowSession = SessionSummary & { hostId: string; hostName: string };
 
@@ -127,7 +137,8 @@ export const Sidebar: React.FC = () => {
   const [workingShelfOpen, setWorkingShelfOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
   const [collapsedProjectGroups, setCollapsedProjectGroups] = useState<Record<string, boolean>>({});
-  const [remoteSearchHits, setRemoteSearchHits] = useState<Record<string, SearchHit & { hostId: string; hostName: string }>>({});
+  // What the computers found, and the words they were asked for.
+  const [remoteSearch, setRemoteSearch] = useState<{ query: string; hits: TaggedHit[] }>({ query: '', hits: [] });
   const [remoteSearching, setRemoteSearching] = useState(false);
   const remoteSearchSeqRef = useRef(0);
 
@@ -139,7 +150,7 @@ export const Sidebar: React.FC = () => {
     );
     if (qTrim.length < 2 || targetHosts.length === 0) {
       remoteSearchSeqRef.current++;
-      setRemoteSearchHits({});
+      setRemoteSearch({ query: '', hits: [] });
       setRemoteSearching(false);
       return;
     }
@@ -169,80 +180,63 @@ export const Sidebar: React.FC = () => {
         }),
       ).then((results) => {
         if (seq !== remoteSearchSeqRef.current) return;
-        const map: Record<string, SearchHit & { hostId: string; hostName: string }> = {};
+        const hits: TaggedHit[] = [];
         for (const r of results) {
-          if (r.status !== 'fulfilled') continue;
-          for (const hit of r.value) {
-            if (!hit.sessionId) continue;
-            const key = threadKey(hit.hostId, hit.sessionId);
-            const prev = map[key];
-            // Prefer a message match with a real snippet over a title-only hit
-            if (!prev || (hit.kind === 'message' && hit.snippet && (prev.kind !== 'message' || !prev.snippet))) {
-              map[key] = hit;
-            }
-          }
+          if (r.status === 'fulfilled') hits.push(...r.value);
         }
-        setRemoteSearchHits(map);
+        setRemoteSearch({ query: qTrim, hits });
         setRemoteSearching(false);
       });
     }, 180);
     return () => clearTimeout(timer);
   }, [query, hostList, selectedHostFilter, selectedProjectFilter, callHost]);
 
+  // The threads of the shelves: the ones that are not archived, of the computer and the project picked.
   const filteredSessions = useMemo(() => {
-    const q = query.trim();
-    const seen = new Set<string>();
     const out: RowSession[] = [];
     for (const s of allSessions) {
-      const key = threadKey(s.hostId, s.id);
-      const remoteHit = q ? remoteSearchHits[key] : undefined;
-      if (s.archived && !remoteHit) continue;
+      if (s.archived) continue;
       if (selectedHostFilter !== 'all' && s.hostId !== selectedHostFilter) continue;
       if (selectedProjectFilter !== 'all' && `${s.hostId}:${s.projectId || ''}` !== selectedProjectFilter && s.projectId !== selectedProjectFilter) {
-        if (!remoteHit) continue;
+        continue;
       }
-      if (q) {
-        const noteText = sessionNotes[key]?.text;
-        const localMatch = matchesClientSearch(q, s.title, s.cwd, s.branch, s.agent, s.hostName, s.lastText, noteText);
-        if (!localMatch && !remoteHit) {
-          continue;
-        }
-      }
-      seen.add(key);
       out.push(s);
     }
-    if (q) {
-      for (const [key, hit] of Object.entries(remoteSearchHits)) {
-        if (seen.has(key) || !hit.sessionId) continue;
-        seen.add(key);
-        out.push({
-          id: hit.sessionId,
-          agent: hit.agent || 'agy',
-          title: hit.title || 'Untitled session',
-          cwd: hit.path || '',
-          projectId: hit.projectId,
-          state: 'history',
-          updatedAt: hit.updatedAt || 0,
-          createdAt: hit.updatedAt || 0,
-          archived: false,
-          pinned: false,
-          settled: false,
-          turns: 0,
-          pendingPermissions: 0,
-          queued: 0,
-          known: true,
-          live: false,
-          skipPermissions: false,
-          contextUsed: 0,
-          contextSize: 0,
-          usage: { inputTokens: 0, outputTokens: 0, cachedReadTokens: 0, cachedWriteTokens: 0, thoughtTokens: 0, totalTokens: 0 },
-          hostId: hit.hostId,
-          hostName: hit.hostName,
-        });
-      }
-    }
     return out;
-  }, [allSessions, query, remoteSearchHits, selectedHostFilter, selectedProjectFilter, sessionNotes]);
+  }, [allSessions, selectedHostFilter, selectedProjectFilter]);
+
+  // What a search found, the best first (utils/searchRank.ts). While something is typed, this list takes the
+  // place of the shelves: a thread found by its name is to be at the top whether it is pinned, working or settled.
+  const searchQuery = query.trim();
+  const searchRows = useMemo(() => {
+    if (!searchQuery) return [];
+    // What the computers found for the words as they stood a moment ago is still good while more is typed
+    // (or taken back); what they found for other words is not.
+    const hits = stillAnswers(remoteSearch.query, searchQuery) ? remoteSearch.hits : [];
+    return rankThreads<RowSession>({
+      query: searchQuery,
+      sessions: allSessions.filter((s) => selectedHostFilter === 'all' || s.hostId === selectedHostFilter),
+      local: (s, terms) => {
+        // An archived thread, and one of another project than the one picked, is shown only when the search on
+        // its computer found it.
+        if (s.archived) return null;
+        if (selectedProjectFilter !== 'all' && `${s.hostId}:${s.projectId || ''}` !== selectedProjectFilter && s.projectId !== selectedProjectFilter) {
+          return null;
+        }
+        return localMatch(terms, {
+          title: s.title,
+          note: sessionNotes[threadKey(s.hostId, s.id)]?.text,
+          lastText: s.lastText,
+          cwd: s.cwd,
+          branch: s.branch,
+          hostName: s.hostName,
+          agent: s.agent,
+        });
+      },
+      hits,
+      fromHit: threadFromHit,
+    });
+  }, [allSessions, searchQuery, remoteSearch, selectedHostFilter, selectedProjectFilter, sessionNotes]);
 
   const { pinned, working, active, settled } = useMemo(() => {
     const pinnedList: RowSession[] = [];
@@ -290,7 +284,8 @@ export const Sidebar: React.FC = () => {
   const handleArchive = (s: RowSession) => threadActions.archive(s, true);
   const handleDelete = (s: RowSession) => threadActions.remove(s);
 
-  const renderRow = (s: RowSession) => {
+  // match: what a search found in the thread, when the row is one of its results.
+  const renderRow = (s: RowSession, match?: RankedThread<RowSession>) => {
     const isActive = s.hostId === activeHostId && s.id === activeSessionId;
     const badge = statusBadge(s);
     const proj = allProjects.find((p) => p.hostId === s.hostId && p.id === s.projectId);
@@ -389,20 +384,16 @@ export const Sidebar: React.FC = () => {
           </div>
         )}
 
-        {query.trim().length >= 2 && remoteSearchHits[threadKey(s.hostId, s.id)]?.snippet && (
+        {match?.snippet && (
           <div
             data-testid={`sidebar-search-snippet-${s.id}`}
-            className="flex items-start gap-1 mt-0.5 text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 border-l-2 border-[var(--accent)] rounded-r px-1.5 py-0.5 line-clamp-2"
+            className="flex items-start gap-1 mt-0.5 text-[11px] text-[var(--text-secondary)] bg-[var(--accent-soft)]/50 border-l-2 border-[var(--accent)] rounded-r px-1.5 py-0.5"
           >
             <Search className="w-2.5 h-2.5 shrink-0 mt-0.5 text-[var(--accent)]" />
-            <span className="truncate">
-              {remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind &&
-              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'title' &&
-              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'user' &&
-              remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind !== 'agent'
-                ? `[${remoteSearchHits[threadKey(s.hostId, s.id)]?.matchKind}] `
-                : ''}
-              {remoteSearchHits[threadKey(s.hostId, s.id)]?.snippet}
+            <span className="line-clamp-2 break-words min-w-0">
+              {/* Who said it and when (or what else the words were found in), then the piece itself. */}
+              {matchCaption(match) && <span className="text-[var(--text-muted)]">{matchCaption(match)}: </span>}
+              {match.snippet}
             </span>
           </div>
         )}
@@ -740,13 +731,31 @@ export const Sidebar: React.FC = () => {
             </button>
           </div>
         ) : (
+          searchQuery ? (
+          <div data-testid="search-results">
+            {searchRows.length === 0 ? (
+              <div className="px-4 py-3 text-xs text-[var(--text-muted)]">
+                {remoteSearching ? 'Searching…' : 'Nothing found'}
+              </div>
+            ) : (
+              tierSections(searchRows).map((section) => (
+                <div key={section.tier} className="mb-2" data-testid={`search-tier-${section.tier}`}>
+                  <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    {section.label} ({section.rows.length})
+                  </div>
+                  {section.rows.map((r) => renderRow(r.session, r))}
+                </div>
+              ))
+            )}
+          </div>
+          ) : (
           <>
             {pinned.length > 0 && (
               <div className="mb-2">
                 <div className="px-3 mb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
                   Pinned ({pinned.length})
                 </div>
-                {pinned.map(renderRow)}
+                {pinned.map((s) => renderRow(s))}
               </div>
             )}
 
@@ -760,7 +769,7 @@ export const Sidebar: React.FC = () => {
                   {workingShelfOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                   Working ({working.length})
                 </button>
-                {workingShelfOpen && working.map(renderRow)}
+                {workingShelfOpen && working.map((s) => renderRow(s))}
               </div>
             )}
 
@@ -792,13 +801,13 @@ export const Sidebar: React.FC = () => {
                           <span className="truncate">{grp.label}</span>
                           <span className="text-[10px] text-[var(--text-muted)]">({grp.rows.length})</span>
                         </button>
-                        {!isCollapsed && grp.rows.map(renderRow)}
+                        {!isCollapsed && grp.rows.map((s) => renderRow(s))}
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                active.map(renderRow)
+                active.map((s) => renderRow(s))
               )}
             </div>
 
@@ -813,10 +822,11 @@ export const Sidebar: React.FC = () => {
                   {settledOpen ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                   Settled ({settled.length})
                 </button>
-                {settledOpen && settled.map(renderRow)}
+                {settledOpen && settled.map((s) => renderRow(s))}
               </div>
             )}
           </>
+          )
         )}
       </div>
 

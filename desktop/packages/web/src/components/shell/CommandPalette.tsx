@@ -25,6 +25,7 @@ import { useApp } from '../../state/appStore.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
 import { matchesClientSearch, plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { localMatch, matchCaption, rankThreads, stillAnswers, threadFromHit, type MatchTier, type TaggedHit } from '../../utils/searchRank.js';
 
 interface PaletteAction {
   id: string;
@@ -35,7 +36,13 @@ interface PaletteAction {
   run: () => void;
 }
 
-type TaggedSearchHit = SearchHit & { hostId: string; hostName: string };
+/** What a found thread is listed under, by what the words were found in. */
+const THREAD_GROUPS: Record<MatchTier, string> = {
+  1: 'Threads',
+  2: 'In messages',
+  3: 'In thinking, tools',
+  4: 'Folder, branch',
+};
 
 export const CommandPalette: React.FC = () => {
   const {
@@ -64,7 +71,8 @@ export const CommandPalette: React.FC = () => {
 
   const [query, setQuery] = useState('');
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [remoteHits, setRemoteHits] = useState<TaggedSearchHit[]>([]);
+  // What the computers found, and the words they were asked for.
+  const [remote, setRemote] = useState<{ query: string; hits: TaggedHit[] }>({ query: '', hits: [] });
   const inputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
 
@@ -72,7 +80,7 @@ export const CommandPalette: React.FC = () => {
     if (commandPaletteOpen) {
       setQuery('');
       setSelectedIdx(0);
-      setRemoteHits([]);
+      setRemote({ query: '', hits: [] });
       setTimeout(() => inputRef.current?.focus(), 10);
     }
   }, [commandPaletteOpen]);
@@ -82,7 +90,7 @@ export const CommandPalette: React.FC = () => {
     const qTrim = query.trim();
     const connectedHosts = hostList.filter((h) => h.state === 'connected');
     if (!commandPaletteOpen || connectedHosts.length === 0 || qTrim.length < 2) {
-      setRemoteHits([]);
+      setRemote({ query: '', hits: [] });
       return;
     }
     const seq = ++searchSeqRef.current;
@@ -98,11 +106,11 @@ export const CommandPalette: React.FC = () => {
         }),
       ).then((results) => {
         if (seq !== searchSeqRef.current) return;
-        const merged: TaggedSearchHit[] = [];
+        const merged: TaggedHit[] = [];
         for (const r of results) {
           if (r.status === 'fulfilled') merged.push(...r.value);
         }
-        setRemoteHits(merged);
+        setRemote({ query: qTrim, hits: merged });
       });
     }, 180);
     return () => clearTimeout(timer);
@@ -262,44 +270,48 @@ export const CommandPalette: React.FC = () => {
       });
     }
 
-    for (const s of allSessions.slice(0, 40)) {
-      list.push({
-        id: `sess-${s.hostId}-${s.id}`,
-        label: plainInlineTitle(s.title) || 'Untitled session',
-        detail: `${s.hostName} · ${s.agent}${s.branch ? ' · ' + s.branch : ''}`,
-        group: 'Threads',
-        icon: <MessageSquare className="w-4 h-4" />,
-        run: () => { selectSession(s.hostId, s.id); close(); },
-      });
-    }
-
     const q = query.trim();
-    const filtered = q
-      ? list.filter((a) => matchesClientSearch(q, a.label, a.detail, a.group))
-      : list.slice(0, 28);
-
-    // Append full-text search hits across all connected daemons (deduped cleanly)
-    const seenHitSessions = new Set<string>();
-    for (const hit of remoteHits) {
-      if (!hit.sessionId) continue;
-      const skey = `${hit.hostId}:${hit.sessionId}`;
-      if (hit.kind === 'session' && filtered.some((a) => a.id === `sess-${hit.hostId}-${hit.sessionId}`)) {
-        continue;
+    if (!q) {
+      for (const s of allSessions.slice(0, 40)) {
+        list.push({
+          id: `sess-${s.hostId}-${s.id}`,
+          label: plainInlineTitle(s.title) || 'Untitled session',
+          detail: `${s.hostName} · ${s.agent}${s.branch ? ' · ' + s.branch : ''}`,
+          group: 'Threads',
+          icon: <MessageSquare className="w-4 h-4" />,
+          run: () => { selectSession(s.hostId, s.id); close(); },
+        });
       }
-      if (seenHitSessions.has(`${hit.kind}:${skey}`)) continue;
-      seenHitSessions.add(`${hit.kind}:${skey}`);
-      const hostPrefix = hostList.length > 1 ? `${hit.hostName} · ` : '';
-      const kindTag =
-        hit.matchKind && hit.matchKind !== 'title' && hit.matchKind !== 'user' && hit.matchKind !== 'agent'
-          ? `[${hit.matchKind}] `
-          : '';
+      return list.slice(0, 28);
+    }
+    const filtered = list.filter((a) => matchesClientSearch(q, a.label, a.detail, a.group));
+
+    // Then the threads, the best match first (utils/searchRank.ts): those found by their name, then by what
+    // was said in them, then by the rest.
+    const rows = rankThreads({
+      query: q,
+      sessions: allSessions,
+      // An archived thread is listed only when the search on its computer found it.
+      local: (s, terms) =>
+        s.archived
+          ? null
+          : localMatch(terms, { title: s.title, lastText: s.lastText, cwd: s.cwd, branch: s.branch, hostName: s.hostName, agent: s.agent }),
+      hits: stillAnswers(remote.query, q) ? remote.hits : [],
+      fromHit: threadFromHit,
+    });
+    for (const r of rows.slice(0, 40)) {
+      const s = r.session;
+      const where = matchCaption(r);
+      const hostPrefix = hostList.length > 1 ? `${s.hostName} · ` : '';
       filtered.push({
-        id: `hit-${hit.kind}-${hit.hostId}-${hit.sessionId}-${hit.updatedAt}`,
-        label: plainInlineTitle(hit.title) || hit.sessionId,
-        detail: `${hostPrefix}${kindTag}${hit.snippet || hit.path || ''}`,
-        group: hit.kind === 'message' ? 'Message Matches' : 'History Threads',
-        icon: <Search className="w-4 h-4 text-[var(--accent)]" />,
-        run: () => { selectSession(hit.hostId, hit.sessionId!); close(); },
+        id: `thread-${r.key}`,
+        label: plainInlineTitle(s.title) || 'Untitled session',
+        detail: r.snippet
+          ? `${hostPrefix}${where ? `${where}: ` : ''}${r.snippet}`
+          : `${s.hostName} · ${s.agent}${s.branch ? ' · ' + s.branch : ''}`,
+        group: THREAD_GROUPS[r.tier],
+        icon: r.tier === 1 ? <MessageSquare className="w-4 h-4" /> : <Search className="w-4 h-4 text-[var(--accent)]" />,
+        run: () => { selectSession(s.hostId, s.id); close(); },
       });
     }
     return filtered;
@@ -316,7 +328,7 @@ export const CommandPalette: React.FC = () => {
     pushToast,
     query,
     refreshHostTerminals,
-    remoteHits,
+    remote,
     selectSession,
     setAddProjectModalOpen,
     setCommandPaletteOpen,

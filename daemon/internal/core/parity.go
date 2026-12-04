@@ -38,11 +38,29 @@ type SearchHit struct {
 	SessionID string `json:"sessionId,omitempty"`
 	ProjectID string `json:"projectId,omitempty"`
 	Agent     string `json:"agent,omitempty"`
-	MatchKind string `json:"matchKind,omitempty"` // title | user | agent | thought | tool | plan | perm | notice | aside | history
+	// MatchKind says what the words were found in: title | user | agent | aside |
+	// question | draft | plan | thought | tool | attachment | perm | notice | history.
+	MatchKind string `json:"matchKind,omitempty"`
 	Title     string `json:"title"`
 	Snippet   string `json:"snippet,omitempty"`
 	Path      string `json:"path,omitempty"`
-	UpdatedAt int64  `json:"updatedAt,omitempty"`
+	// UpdatedAt is when the session was last worked in for a hit in its name,
+	// and when the piece that holds the words was said for a hit in its text.
+	UpdatedAt int64 `json:"updatedAt,omitempty"`
+	// Tier says how much the place the words were found in counts, strongest
+	// first: 1 the session's name, 2 something the user or the assistant said,
+	// 3 what happened along the way (thinking, tool calls, notices).
+	//
+	// Weak orders the hits of one tier, lower first: 0 the words as words, and
+	// next to each other when there are several; 1 the same with the last word
+	// only started ("port" in "portable"); 2 several words in one piece but
+	// apart; 3 in different pieces of the session; 4 and more when a word was
+	// only found inside a longer one ("port" in "report").
+	//
+	// The hits come sorted by tier, then weakness, then newest first. An app
+	// that shows the hits of several computers together sorts them the same way.
+	Tier int `json:"tier,omitempty"`
+	Weak int `json:"weak,omitempty"`
 }
 
 // ManagedProcess reports a live agent process managed by this daemon.
@@ -606,12 +624,25 @@ func foldSearchRune(r rune) string {
 }
 
 func foldSearchText(s string) string {
+	if isASCII(s) {
+		// Nearly all of what is searched; the letter-by-letter way below gives the same.
+		return strings.ToLower(s)
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
 		b.WriteString(foldSearchRune(r))
 	}
 	return b.String()
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 func matchAllTerms(foldedHaystack string, terms []string) bool {
@@ -639,19 +670,7 @@ func caseFoldTermsSnippet(text string, terms []string, contextRunesBefore, conte
 	if len(terms) == 0 {
 		return "", false
 	}
-	var lowBuf strings.Builder
-	lowBuf.Grow(len(text))
-	foldedByteToOrigByte := make([]int, 0, len(text)+1)
-	for origIdx, r := range text {
-		folded := foldSearchRune(r)
-		for k := 0; k < len(folded); k++ {
-			foldedByteToOrigByte = append(foldedByteToOrigByte, origIdx)
-		}
-		lowBuf.WriteString(folded)
-	}
-	foldedByteToOrigByte = append(foldedByteToOrigByte, len(text))
-
-	lowStr := lowBuf.String()
+	lowStr, foldedByteToOrigByte := foldWithOffsets(text)
 	firstIdx := -1
 	firstLen := 0
 	for _, term := range terms {
@@ -667,6 +686,38 @@ func caseFoldTermsSnippet(text string, terms []string, contextRunesBefore, conte
 	if firstIdx < 0 {
 		return "", false
 	}
+	return cutSnippet(text, foldedByteToOrigByte, firstIdx, firstLen, contextRunesBefore, contextRunesAfter), true
+}
+
+// foldWithOffsets folds a text for searching (as foldSearchText does) and says,
+// for every byte of the folded text, at which byte of the text its letter
+// starts. One more entry closes the list: the length of the text.
+func foldWithOffsets(text string) (string, []int) {
+	var lowBuf strings.Builder
+	lowBuf.Grow(len(text))
+	foldedByteToOrigByte := make([]int, 0, len(text)+1)
+	for origIdx, r := range text {
+		folded := foldSearchRune(r)
+		for k := 0; k < len(folded); k++ {
+			foldedByteToOrigByte = append(foldedByteToOrigByte, origIdx)
+		}
+		lowBuf.WriteString(folded)
+	}
+	foldedByteToOrigByte = append(foldedByteToOrigByte, len(text))
+	return lowBuf.String(), foldedByteToOrigByte
+}
+
+// snippetAt cuts a readable piece out of a text around the n bytes at `at` of
+// its folded form (foldSearchText), with some of what stands before and after.
+func snippetAt(text string, at, n, contextRunesBefore, contextRunesAfter int) string {
+	_, foldedByteToOrigByte := foldWithOffsets(text)
+	if at < 0 || at >= len(foldedByteToOrigByte) {
+		at, n = 0, 0
+	}
+	return cutSnippet(text, foldedByteToOrigByte, at, n, contextRunesBefore, contextRunesAfter)
+}
+
+func cutSnippet(text string, foldedByteToOrigByte []int, firstIdx, firstLen, contextRunesBefore, contextRunesAfter int) string {
 	matchStart := foldedByteToOrigByte[firstIdx]
 	endFoldIdx := min(firstIdx+firstLen, len(foldedByteToOrigByte)-1)
 	matchEnd := foldedByteToOrigByte[endFoldIdx]
@@ -701,7 +752,7 @@ func caseFoldTermsSnippet(text string, terms []string, contextRunesBefore, conte
 	snip := strings.ReplaceAll(text[start:end], "\r\n", " ")
 	snip = strings.ReplaceAll(snip, "\n", " ")
 	snip = strings.ReplaceAll(snip, "\r", " ")
-	return strings.TrimSpace(snip), true
+	return strings.TrimSpace(snip)
 }
 
 // ---- Unified Skills Discovery ----

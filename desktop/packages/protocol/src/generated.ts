@@ -434,6 +434,8 @@ export interface SearchHit {
   snippet?: string;
   path?: string;
   updatedAt?: number;
+  tier?: number;
+  weak?: number;
 }
 
 export interface ManagedProcess {

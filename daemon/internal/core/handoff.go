@@ -80,13 +80,16 @@ func BuildConversationContext(title string, items []*Item, cps []checkpoints.Tur
 	return BuildHandoff(HandoffSource{Title: title, ContextOnly: true}, items, cps)
 }
 
+// handoffHeader starts every handoff text. Search knows a handoff by it too.
+const handoffHeader = "# Handoff context from previous thread"
+
 // BuildHandoff compiles the handoff text. It is deterministic for a given input.
 func BuildHandoff(src HandoffSource, items []*Item, cps []checkpoints.TurnCheckpoint) string {
 	turns, queued, turnEnds := splitHandoffTurns(items)
 
 	var sb strings.Builder
 	// The first line is matched by tests and by agents that special-case handoffs; keep it stable.
-	sb.WriteString("# Handoff context from previous thread")
+	sb.WriteString(handoffHeader)
 	if t := strings.TrimSpace(src.Title); t != "" {
 		sb.WriteString(": " + t)
 	}

@@ -327,6 +327,14 @@ var (
 	tagRe     = regexp.MustCompile(`(?s)<[a-z-]+>.*?</[a-z-]+>`)
 )
 
+// TypedPrompt turns the text of a user message in a transcript into what the
+// user typed. ok is false for text the CLI wrote in the user's name: the output
+// of a command, a reminder, the notice that a task has finished.
+func TypedPrompt(s string) (text string, ok bool) {
+	t, skip := promptText(s)
+	return t, !skip
+}
+
 // promptText turns a user message's text into what the user typed.
 // skip reports text the CLI generated rather than the user.
 func promptText(s string) (text string, skip bool) {

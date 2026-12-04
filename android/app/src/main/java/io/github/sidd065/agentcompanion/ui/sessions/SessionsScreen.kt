@@ -74,8 +74,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import io.github.sidd065.agentcompanion.core.SessionSummary
 import io.github.sidd065.agentcompanion.core.Term
@@ -239,7 +243,9 @@ fun SessionsScreen() {
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
     var remoteSearching by remember { mutableStateOf(false) }
-    var remoteHits by remember { mutableStateOf<Map<String, Pair<HostConnection, SearchHit>>>(emptyMap()) }
+    // What the computers found, and the words they were asked for.
+    var remoteHits by remember { mutableStateOf<List<Pair<HostConnection, SearchHit>>>(emptyList()) }
+    var remoteQuery by remember { mutableStateOf("") }
     var refreshing by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
     var notesFor by remember { mutableStateOf<Pair<HostConnection, SessionSummary>?>(null) }
@@ -253,13 +259,14 @@ fun SessionsScreen() {
     LaunchedEffect(query, conns, projectFilter) {
         val qTrim = query.trim()
         if (qTrim.length < 2 || conns.isEmpty()) {
-            remoteHits = emptyMap()
+            remoteHits = emptyList()
+            remoteQuery = ""
             remoteSearching = false
             return@LaunchedEffect
         }
         remoteSearching = true
         delay(220)
-        val merged = LinkedHashMap<String, Pair<HostConnection, SearchHit>>()
+        val merged = ArrayList<Pair<HostConnection, SearchHit>>()
         coroutineScope {
             conns.map { c ->
                 async {
@@ -275,67 +282,61 @@ fun SessionsScreen() {
                     }.getOrDefault(emptyList())
                     c to hits
                 }
-            }.awaitAll().forEach { (c, hits) ->
-                for (hit in hits) {
-                    val sid = hit.sessionId ?: continue
-                    val key = "${c.config.id}:$sid"
-                    val prev = merged[key]?.second
-                    if (prev == null || (hit.kind == "message" && !hit.snippet.isNullOrBlank() && (prev.kind != "message" || prev.snippet.isNullOrBlank()))) {
-                        merged[key] = c to hit
-                    }
-                }
-            }
+            }.awaitAll().forEach { (c, hits) -> hits.forEach { merged += c to it } }
         }
         remoteHits = merged
+        remoteQuery = qTrim
         remoteSearching = false
     }
 
     val qTrim = query.trim()
-    val visible = remember(hosted, filter, agentFilter, projectFilter, qTrim, remoteHits, settings) {
-        val seen = HashSet<String>()
-        val out = ArrayList<Pair<HostConnection, SessionSummary>>()
-        for ((c, s) in hosted) {
-            val key = "${c.config.id}:${s.id}"
-            val remoteHit = if (qTrim.length >= 2) remoteHits[key]?.second else null
-            val f = when (filter) {
-                "working" -> s.busy && !s.needsYou
-                "input" -> s.needsYou
-                "idle" -> !s.busy && !s.needsYou && !s.archived && !s.settled
-                "settled" -> s.settled && !s.archived
-                "archived" -> s.archived
-                else -> (!s.archived && !s.settled) || remoteHit != null
-            }
-            if (!f) continue
-            if (agentFilter != null && s.agent != agentFilter) continue
-            if (projectFilter != null && "${c.config.id}:${s.projectId}" != projectFilter && remoteHit == null) continue
-            if (qTrim.isNotEmpty()) {
-                val localOk = matchesSessionSearch(qTrim, s, settings.noteFor(c.config.id, s.id)?.text.orEmpty())
-                if (!localOk && remoteHit == null) continue
-            }
-            seen += key
-            out += (c to s)
+    val hasQuery = qTrim.isNotEmpty()
+    fun chipShows(s: SessionSummary, whole: Boolean) = when (filter) {
+        "working" -> s.busy && !s.needsYou
+        "input" -> s.needsYou
+        "idle" -> !s.busy && !s.needsYou && !s.archived && !s.settled
+        "settled" -> s.settled && !s.archived
+        "archived" -> s.archived
+        else -> whole || (!s.archived && !s.settled)
+    }
+    // The usual list: the sessions the chips are set to show, the one last worked in first.
+    val visible = remember(hosted, filter, agentFilter, projectFilter) {
+        hosted.filter { (c, s) ->
+            chipShows(s, whole = false) && (agentFilter == null || s.agent == agentFilter) &&
+                (projectFilter == null || "${c.config.id}:${s.projectId}" == projectFilter)
         }
-        if (qTrim.length >= 2 && (filter == "all" || filter == "idle")) {
-            for ((key, pair) in remoteHits) {
-                if (key in seen) continue
-                val (c, hit) = pair
-                val sid = hit.sessionId ?: continue
-                val hitAgent = hit.agent.ifBlank { "agy" }
-                if (agentFilter != null && hitAgent != agentFilter) continue
-                seen += key
-                out += (c to SessionSummary(
-                    id = sid,
-                    agent = hitAgent,
-                    title = hit.title.ifBlank { "Untitled session" },
-                    cwd = hit.path.orEmpty(),
-                    projectId = hit.projectId,
-                    state = "history",
-                    updatedAt = hit.updatedAt,
-                    createdAt = hit.updatedAt,
-                ))
-            }
-        }
-        out
+    }
+    // What a search found, the best first (SearchRank.kt). While something is typed, this takes the place of
+    // the usual list: a session found by its name is to be at the top whether it is pinned or from last month.
+    val ranked = remember(hosted, filter, agentFilter, projectFilter, qTrim, remoteHits, remoteQuery, settings) {
+        if (!hasQuery) return@remember emptyList<RankedSession<HostConnection>>()
+        rankSessions(
+            query = qTrim,
+            sessions = hosted.filter { (_, s) -> chipShows(s, whole = true) && (agentFilter == null || s.agent == agentFilter) },
+            hostId = { it.config.id },
+            local = { c, s, terms ->
+                when {
+                    // A settled or archived session in the whole list, and one of another project than the one
+                    // picked, is shown only when the search on its computer found it.
+                    filter == "all" && (s.archived || s.settled) -> null
+                    projectFilter != null && "${c.config.id}:${s.projectId}" != projectFilter -> null
+                    else -> localMatch(
+                        terms,
+                        LocalFields(
+                            title = s.title, note = settings.noteFor(c.config.id, s.id)?.text, lastText = s.lastText,
+                            cwd = s.cwd, branch = s.branch, hostName = c.config.label, agent = s.agent,
+                        ),
+                    )
+                }
+            },
+            // What the computers found for the words as they stood a moment ago is still good while more is typed.
+            hits = if (stillAnswers(remoteQuery, qTrim)) remoteHits else emptyList(),
+            // A session never opened here is neither working nor settled: it belongs to the whole list and to the idle ones.
+            unknown = { _, hit ->
+                if (filter != "all" && filter != "idle") null
+                else sessionFromHit(hit).takeIf { agentFilter == null || it.agent == agentFilter }
+            },
+        )
     }
     val agentsPresent = sessions.map { it.agent }.distinct().sorted()
     val counts = mapOf(
@@ -441,15 +442,16 @@ fun SessionsScreen() {
                         Icons.AutoMirrored.Outlined.Chat, "What are we building?",
                         if (multi && hostFilter == null) "Start an agent session in any folder on any of your computers." else "Start an agent session in any folder on ${conn.config.label}.",
                     ) { Button(onClick = { nav.navigate(Routes.newSession(host = hostFilter)) }) { Text("Start your first session") } }
-                    visible.isEmpty() && remoteSearching -> LoadingBox(text = "Searching all sessions…")
-                    visible.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing here", null)
+                    hasQuery && ranked.isEmpty() && remoteSearching -> LoadingBox(text = "Searching all sessions…")
+                    hasQuery && ranked.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing found", null)
+                    !hasQuery && visible.isEmpty() -> EmptyState(Icons.Outlined.Search, "Nothing here", null)
                     else -> Column(Modifier.fillMaxSize()) {
                         if (remoteSearching) {
                             LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
                         }
                         SessionList(visible, hostedTerms, settings.groupBy, multi && hostFilter == null,
                             noteLookup = { hId, sId -> settings.noteFor(hId, sId)?.text },
-                            matchLookup = { hId, sId -> if (qTrim.length >= 2) remoteHits["$hId:$sId"]?.second else null },
+                            ranked = if (hasQuery) ranked else null, query = qTrim,
                             onOpen = { (c, s) -> nav.navigate(Routes.chat(s.id, host = c.config.id)) }, onLong = { menuFor = it })
                     }
                 }
@@ -487,10 +489,16 @@ private fun SessionList(
     groupBy: String,
     showHost: Boolean,
     noteLookup: (String, String) -> String? = { _, _ -> null },
-    matchLookup: (String, String) -> SearchHit? = { _, _ -> null },
+    /** What a search found, the best first: shown in place of the usual list while something is typed. */
+    ranked: List<RankedSession<HostConnection>>? = null,
+    query: String = "",
     onOpen: (Pair<HostConnection, SessionSummary>) -> Unit,
     onLong: (Pair<HostConnection, SessionSummary>) -> Unit,
 ) {
+    if (ranked != null) {
+        SearchResults(ranked, terms, query, showHost, noteLookup, onOpen, onLong)
+        return
+    }
     val homesByHost = list.map { it.first }.distinctBy { it.config.id }.associate { c ->
         c.config.id to androidx.compose.runtime.key(c.config.id) { c.rememberHomeDir() }
     }
@@ -524,27 +532,66 @@ private fun SessionList(
         if (pinned.isNotEmpty()) {
             item { GroupHeader("Pinned") }
             items(pinned, key = { "p:" + it.first.config.id + it.second.id }) { p ->
-                val hit = matchLookup(p.first.config.id, p.second.id)
                 SessionRow(p.second, p.first.rememberHomeDir(), Modifier.combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }),
-                    host = if (showHost) p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id),
-                    matchSnippet = hit?.snippet, matchKind = hit?.matchKind)
+                    host = if (showHost) p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id))
             }
         }
         groups.forEach { (g, items) ->
             if (g.isNotEmpty()) item(key = "h:$g") { GroupHeader(g) }
             items(items, key = { it.first.config.id + it.second.id }) { p ->
-                val hit = matchLookup(p.first.config.id, p.second.id)
                 SessionRow(p.second, p.first.rememberHomeDir(), Modifier.combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }).animateItem(),
-                    host = if (showHost && groupBy != "host") p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id),
-                    matchSnippet = hit?.snippet, matchKind = hit?.matchKind)
+                    host = if (showHost && groupBy != "host") p.first.config.label else null, noteText = noteLookup(p.first.config.id, p.second.id))
+            }
+        }
+    }
+}
+
+/**
+ * What a search found: under what the words were found in (the name, messages, the rest), the best first. No
+ * pinned shelf and no groups by date or folder here: the order is the point.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SearchResults(
+    ranked: List<RankedSession<HostConnection>>,
+    terms: List<Pair<HostConnection, Term>>,
+    query: String,
+    showHost: Boolean,
+    noteLookup: (String, String) -> String?,
+    onOpen: (Pair<HostConnection, SessionSummary>) -> Unit,
+    onLong: (Pair<HostConnection, SessionSummary>) -> Unit,
+) {
+    // Agents running in terminals are not searched through; of them, the ones whose name or folder has the words.
+    val words = parseClientSearchTerms(query)
+    val foundTerms = terms.filter { (_, t) ->
+        t.kind in setOf("agy", "claude", "codex") && foldSearchText(t.name + "\n" + t.cwd).let { hay -> words.all { hay.contains(it) } }
+    }
+    val sections = ranked.groupBy { it.tier }.toList()
+    val listState = rememberLazyListState()
+    // Other words, other results: from the top again. And the best stay on top when a computer answers late.
+    LaunchedEffect(query) { listState.scrollToItem(0) }
+    KeepListAtTop(listState, ranked, foundTerms)
+    LazyColumn(Modifier.fillMaxSize().testTag("search-results"), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+        if (foundTerms.isNotEmpty()) {
+            item(key = "h:terminals") { GroupHeader("Live in terminals") }
+            items(foundTerms, key = { "t:" + it.first.config.id + it.second.id }) { (c, t) -> TermRow(c, t, if (showHost) c.config.label else null) }
+        }
+        sections.forEach { (tier, rows) ->
+            item(key = "tier:$tier") { GroupHeader("${tierLabel(tier)} (${rows.size})", Modifier.testTag("search-tier-$tier")) }
+            items(rows, key = { it.host.config.id + it.session.id }) { r ->
+                val p = r.host to r.session
+                SessionRow(r.session, r.host.rememberHomeDir(),
+                    Modifier.testTag("search-row-${r.session.id}").combinedClickable(onClick = { onOpen(p) }, onLongClick = { onLong(p) }).animateItem(),
+                    host = if (showHost) r.host.config.label else null, noteText = noteLookup(r.host.config.id, r.session.id),
+                    matchSnippet = r.snippet, matchKind = r.kind, matchAt = r.saidAt)
             }
         }
     }
 }
 
 @Composable
-private fun GroupHeader(t: String) {
-    Text(t, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 4.dp))
+private fun GroupHeader(t: String, modifier: Modifier = Modifier) {
+    Text(t, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary, modifier = modifier.padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 4.dp))
 }
 
 @Composable
@@ -581,7 +628,11 @@ fun termStateLabel(s: String): String = when {
 private fun Modifier.combinedClickableCompat(onClick: () -> Unit): Modifier = this.combinedClickable(onClick = onClick)
 
 @Composable
-fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null, matchSnippet: String? = null, matchKind: String? = null) {
+fun SessionRow(
+    s: SessionSummary, home: String?, modifier: Modifier = Modifier, host: String? = null, noteText: String? = null,
+    /** For a row that a search found: the piece that holds the words, what it is from, and when it was said. */
+    matchSnippet: String? = null, matchKind: String? = null, matchAt: Long = 0,
+) {
     val ex = LocalExtra.current
     Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.Top) {
         Box(Modifier.padding(top = 6.dp)) { StatusDot(s.state, s.attentionMark) }
@@ -634,8 +685,8 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
                 }
             }
             if (!matchSnippet.isNullOrBlank()) {
-                val tag = matchKind?.takeIf { it.isNotBlank() && it !in setOf("title", "user", "agent") }
-                    ?.let { "[$it] " }.orEmpty()
+                // Who said it and when (or what else the words were found in), then the piece itself.
+                val caption = listOf(matchLabel(matchKind), relTime(matchAt)).filter { it.isNotBlank() }.joinToString(" · ")
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                     shape = RoundedCornerShape(8.dp),
@@ -645,7 +696,10 @@ fun SessionRow(s: SessionSummary, home: String?, modifier: Modifier = Modifier, 
                         Icon(Icons.Outlined.Search, null, Modifier.padding(top = 2.dp).size(13.dp), tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(5.dp))
                         Text(
-                            tag + matchSnippet.take(220),
+                            buildAnnotatedString {
+                                if (caption.isNotEmpty()) withStyle(SpanStyle(color = ex.muted)) { append("$caption: ") }
+                                append(matchSnippet.take(220))
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,

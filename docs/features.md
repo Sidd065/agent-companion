@@ -28,10 +28,34 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Hand the work off to another agent | ✓ | ✓ | |
 | Compact the conversation | ✓ | ✓ | |
 | Ask a side question (`/btw`) | ✓ | ✓ | |
-| Search threads and what was said in them | ✓ | ✓ | |
+| Search threads and what was said in them | ✓ | ✓ | The best match first, on both: see [What a search puts first](#what-a-search-puts-first). The laptop's command palette lists threads the same way. |
 | Notes on a thread | ✓ | ✓ | Kept on the device. |
 | Pin, archive, mark as settled | ✓ | ✓ | |
 | Snooze a thread | — | — | The laptop's command palette can set a time ("Snooze Current Thread for 1 Hour"), but nothing acts on it: the thread stays where it is, on both apps. To be finished or taken out. |
+
+### What a search puts first
+
+A search looks at a thread's name, at everything in the thread, and at what stands on its row. What it finds
+is listed under where the words were found, in this order:
+
+1. **In the name.**
+2. **In messages:** what you typed and what the assistant answered. Side questions, questions put to you and
+   plans put to you to approve count as said too.
+3. **In thinking and tool calls:** everything else that happened in the thread: thinking, commands and what
+   they printed, files that were read, notices, and the summary that a handoff or a compaction leaves behind.
+4. **In the folder, branch or computer.**
+
+Within each group the better match comes first: the word itself before a longer word that starts with it
+("port" before "portable"), and both before a word it is only part of ("report"); several words next to each
+other before the same words elsewhere in one message, and those before words found in different messages.
+Equally good matches come newest first, going by when the words were said and not by when the thread was last
+worked in. A thread is listed once, in the best group it is found in.
+
+Each result says where the words were found (*You*, *Tool call*, *Thinking*…), when, and shows the place.
+
+The daemon does the looking and the ordering, so the first results it sends are the best ones and not merely
+the newest. With a computer whose daemon does not order its results yet (0.6.9 and before) the apps still
+show the four groups, newest first within each; only the finer order within a group is missing.
 
 ## Reading what the agent does
 

@@ -229,7 +229,15 @@ data class SearchHit(
     val title: String = "",
     val snippet: String? = null,
     val path: String? = null,
+    /** When the session was last worked in for a hit in its name, when the words were said for a hit in its text. */
     val updatedAt: Long = 0,
+    /**
+     * What the place the words were found in counts for: 1 the session's name, 2 something the user or the
+     * assistant said, 3 the rest (thinking, tool calls). 0 from a daemon that does not rank its hits yet.
+     */
+    val tier: Int = 0,
+    /** Orders the hits of one tier, lower first: whole words and words together before parts of words and words apart. */
+    val weak: Int = 0,
 )
 
 @Serializable

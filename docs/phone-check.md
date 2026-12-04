@@ -61,6 +61,9 @@ uninstalled first. Look at what it holds before doing that: uninstalling deletes
 - [ ] ⋮ → Hand off to another agent… with a first instruction: a new thread opens and gets it.
 - [ ] ⋮ → Compact conversation asks first, then does it.
 - [ ] Long-press a reply → Select text: long-press, drag, Copy.
+- [ ] Search (the magnifier above the list) for a word that is in one session's name and was said in others:
+      the named one is first, under *In the name*; then *In messages*, the newest first, each with who said
+      it, when, and the place; what only a tool printed comes last. Closing the search brings the usual list back.
 
 **The rest, briefly**
 
