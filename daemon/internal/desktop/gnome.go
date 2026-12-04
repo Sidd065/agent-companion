@@ -355,6 +355,8 @@ type gnomeSource struct {
 	ownClip string
 	scroll  *time.Timer
 	refused map[string]bool
+	kb      keyOverlay // keys added for what the keyboard's layout lacks (gnome_keymap_linux.go)
+	kbMu    sync.Mutex // guards kb: the input uses it, and whoever closes the session puts the keymap back
 
 	in   chan func()
 	sigs chan *dbus.Signal
@@ -433,6 +435,7 @@ func (b *gnomeBackend) open(req Request) (Source, error) {
 	for _, match := range [][]dbus.MatchOption{
 		{dbus.WithMatchObjectPath(s.stream), dbus.WithMatchInterface(mutterSC + ".Stream")},
 		{dbus.WithMatchObjectPath(rdPath), dbus.WithMatchInterface(mutterRD + ".Session")},
+		{dbus.WithMatchObjectPath(rdPath), dbus.WithMatchInterface("org.freedesktop.DBus.Properties"), dbus.WithMatchMember("PropertiesChanged")},
 		{dbus.WithMatchObjectPath("/org/gnome/Mutter/DisplayConfig"), dbus.WithMatchInterface(mutterDC), dbus.WithMatchMember("MonitorsChanged")},
 	} {
 		if err := conn.AddMatchSignal(match...); err != nil {
@@ -526,6 +529,8 @@ func (s *gnomeSource) Close() {
 		if s.inhibit != 0 {
 			_ = s.conn.Object("org.gnome.SessionManager", "/org/gnome/SessionManager").Call("org.gnome.SessionManager.Uninhibit", 0, s.inhibit).Err
 		}
+		// The session gets its own keymap back, if it was given ours.
+		s.resetKeymap()
 		_ = s.rd.Call(mutterRD+".Session.Stop", 0).Err
 		_ = s.conn.Close()
 	})
@@ -657,6 +662,14 @@ func (s *gnomeSource) signals() {
 				return
 			case mutterDC + ".MonitorsChanged":
 				s.monitorsChanged()
+			case "org.freedesktop.DBus.Properties.PropertiesChanged":
+				if len(sig.Body) >= 2 {
+					if changed, ok := sig.Body[1].(map[string]dbus.Variant); ok {
+						if cur, ok := changed["CurrentKeymap"].Value().(map[string]dbus.Variant); ok {
+							s.keymapChanged(cur)
+						}
+					}
+				}
 			case mutterRD + ".Session.SelectionOwnerChanged":
 				if len(sig.Body) == 1 {
 					if opts, ok := sig.Body[0].(map[string]dbus.Variant); ok {
@@ -853,8 +866,16 @@ func (s *gnomeSource) Scroll(dx, dy float64) {
 //
 // Mutter looks for that key in the layout the desktop's keyboard has at the
 // moment (first, second and third level, pressing Shift or AltGr as needed).
-// A character that this layout has no key for is not typed: Mutter writes
-// "No keycode found for keyval" to its log and that is all.
+// A character that this layout has no key for is not typed that way: Mutter
+// writes "No keycode found for keyval" to its log and that is all. Such
+// characters get a key of their own (gnome_keymap_linux.go), which is pressed
+// by its number.
 func (s *gnomeSource) Key(keysym uint32, down bool) {
-	s.do(func() { s.tell("NotifyKeyboardKeysym", keysym, down) })
+	s.do(func() {
+		if code := s.keycodeFor(keysym, down); code != 0 {
+			s.tell("NotifyKeyboardKeycode", uint32(code-8), down)
+			return
+		}
+		s.tell("NotifyKeyboardKeysym", keysym, down)
+	})
 }
