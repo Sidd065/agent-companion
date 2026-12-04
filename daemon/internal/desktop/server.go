@@ -140,8 +140,10 @@ type viewer struct {
 	quality     Quality
 	extMouse    bool
 	buttons     int
-	clipboard   string // what the viewer last put on the desktop's clipboard, or the desktop on the viewer's
-	clipPending bool   // the viewer was told there is text and has not fetched it
+	keys        map[uint32]bool // the keys this viewer holds down
+	gone        bool            // it left: what still arrives from it is not passed on
+	clipboard   string          // what the viewer last put on the desktop's clipboard, or the desktop on the viewer's
+	clipPending bool            // the viewer was told there is text and has not fetched it
 	notify      chan struct{}
 }
 
@@ -264,6 +266,7 @@ func Serve(t Transport, src Source, opt Options) error {
 	go v.reader()
 	v.sendJSON(map[string]any{"type": "ready", "name": src.Name(), "width": first.W, "height": first.H, "smoothScroll": true, "quality": v.quality.Name})
 	v.run(w, first.W, first.H)
+	v.letGo()
 	v.drain(time.Second)
 	v.fail(nil)
 	if v.err != nil && !errors.Is(v.err, io.EOF) {
@@ -394,7 +397,7 @@ func (v *viewer) message(kind byte) error {
 		if err != nil {
 			return err
 		}
-		v.src.Key(binary.BigEndian.Uint32(b[3:]), b[0] != 0)
+		v.key(binary.BigEndian.Uint32(b[3:]), b[0] != 0)
 		return nil
 	case 5: // PointerEvent
 		b, err := v.need(5)
@@ -512,7 +515,7 @@ func (v *viewer) message(kind byte) error {
 			return err
 		}
 		if b[0] == 0 {
-			v.src.Key(binary.BigEndian.Uint32(b[3:]), binary.BigEndian.Uint16(b[1:]) != 0)
+			v.key(binary.BigEndian.Uint32(b[3:]), binary.BigEndian.Uint16(b[1:]) != 0)
 		}
 		return nil
 	}
@@ -534,12 +537,57 @@ func (v *viewer) greet(encs map[int32]bool) {
 	}
 }
 
-func (v *viewer) pointer(mask int, x, y float64) {
-	v.src.PointerMove(x, y)
+// key passes a key on, and keeps in mind which ones are down.
+func (v *viewer) key(sym uint32, down bool) {
+	if sym == 0 {
+		return
+	}
 	v.mu.Lock()
+	if v.gone {
+		v.mu.Unlock()
+		return
+	}
+	if down {
+		if v.keys == nil {
+			v.keys = map[uint32]bool{}
+		}
+		// (A key held down arrives again and again, as a keyboard repeats it: that is passed on as it is.)
+		v.keys[sym] = true
+	} else {
+		delete(v.keys, sym)
+	}
+	v.mu.Unlock()
+	v.src.Key(sym, down)
+}
+
+// letGo releases what the viewer still holds when it leaves. A connection
+// that breaks in the middle of Ctrl+C must not leave Ctrl down on a desktop
+// that others use after it.
+func (v *viewer) letGo() {
+	v.mu.Lock()
+	keys, buttons := v.keys, v.buttons
+	v.keys, v.buttons, v.gone = nil, 0, true
+	v.mu.Unlock()
+	for sym := range keys {
+		v.src.Key(sym, false)
+	}
+	for _, b := range []struct{ bit, button int }{{0, ButtonLeft}, {1, ButtonMiddle}, {2, ButtonRight}, {7, ButtonBack}, {8, ButtonForward}} {
+		if buttons&(1<<b.bit) != 0 {
+			v.src.PointerButton(b.button, false)
+		}
+	}
+}
+
+func (v *viewer) pointer(mask int, x, y float64) {
+	v.mu.Lock()
+	if v.gone {
+		v.mu.Unlock()
+		return
+	}
 	was := v.buttons
 	v.buttons = mask
 	v.mu.Unlock()
+	v.src.PointerMove(x, y)
 	for _, b := range []struct{ bit, button int }{{0, ButtonLeft}, {1, ButtonMiddle}, {2, ButtonRight}, {7, ButtonBack}, {8, ButtonForward}} {
 		if (was^mask)&(1<<b.bit) != 0 {
 			v.src.PointerButton(b.button, mask&(1<<b.bit) != 0)

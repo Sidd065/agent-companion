@@ -12,6 +12,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"io"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -703,6 +704,40 @@ func TestViewer_WithoutTheExtensions_GetsAPictureForEveryRequest(t *testing.T) {
 	defer c.mu.Unlock()
 	if len(c.fences) != 0 || c.contOK || c.cursors != 0 {
 		t.Errorf("the client was sent what it did not ask for: fences %v, continuous %v, cursors %d", c.fences, c.contOK, c.cursors)
+	}
+}
+
+// A connection that breaks while a key and a button are down: the desktop
+// gets them back, or Ctrl would stay pressed for whoever uses it next.
+func TestViewer_ThatLeaves_LetsGoOfWhatItHeld(t *testing.T) {
+	src, conn, done := serve(t, 320, 240, Options{})
+	c := connect(t, conn, allEncodings...)
+	waitFor(t, "the picture", func() bool { return near(c.at(50, 50), FakeRed, 12) })
+	c.key(0xffe3, true) // Ctrl
+	c.key('c', true)
+	c.key('c', false)
+	c.pointer(1, 40, 40)
+	waitFor(t, "the key and the button to arrive", func() bool {
+		return hasEvent(src, func(e FakeEvent) bool { return e.Kind == "button" && e.Button == ButtonLeft && e.Down })
+	})
+	_ = conn.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server did not end with the viewer")
+	}
+	var after []string
+	for _, e := range src.Events() {
+		switch e.Kind {
+		case "key":
+			after = append(after, fmt.Sprintf("key %x %v", e.Keysym, e.Down))
+		case "button":
+			after = append(after, fmt.Sprintf("button %d %v", e.Button, e.Down))
+		}
+	}
+	want := "key ffe3 true, key 63 true, key 63 false, button 1 true, key ffe3 false, button 1 false"
+	if got := strings.Join(after, ", "); got != want {
+		t.Errorf("what the desktop was told:\n  %s\nwant\n  %s", got, want)
 	}
 }
 

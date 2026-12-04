@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"time"
 
@@ -85,6 +86,18 @@ func (s *Server) registerDesktopMethods() {
 		if s.Desktop == nil {
 			return desktop.Info{Problem: "This daemon does not show desktops."}, nil
 		}
+		return s.Desktop.Info(), nil
+	}
+	// The lock screen is taken away for whoever is about to look, and put back when they leave. A paired
+	// device may ask for that: it can already do anything on this computer that its user can.
+	m["desktop.unlock"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		if s.Desktop == nil {
+			return nil, errors.New("this daemon does not show desktops")
+		}
+		if err := s.Desktop.Unlock(); err != nil {
+			return nil, err
+		}
+		log.Printf("desktop: unlocked at the request of %s", c.Device)
 		return s.Desktop.Info(), nil
 	}
 }

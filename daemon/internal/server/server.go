@@ -82,7 +82,7 @@ type Server struct {
 	Started   time.Time
 	Listeners func() []string
 	// Desktop shows the computer's graphical desktop (desktop.go). Nil: not offered.
-	Desktop *desktop.Manager
+	Desktop      *desktop.Manager
 	ConfigSet    func(map[string]any) (map[string]any, error)
 	ConfigGet    func() map[string]any
 	TunnelReload func() (map[string]any, error)

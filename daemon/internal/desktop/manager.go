@@ -4,6 +4,8 @@ import (
 	"errors"
 	"sync"
 	"time"
+
+	"github.com/godbus/dbus/v5"
 )
 
 // Manager is the daemon's desk for desktops: it knows what kind of desktop
@@ -38,6 +40,9 @@ type Info struct {
 	Video string `json:"video,omitempty"`
 	// Resizable says that the screen takes the size its viewer asks for.
 	Resizable bool `json:"resizable,omitempty"`
+	// OwnScreen says that a viewer can be given a screen of its own next to
+	// the computer's monitors (Request.Own): one that has the viewer's size.
+	OwnScreen bool `json:"ownScreen,omitempty"`
 	// Viewers is how many are looking now.
 	Viewers int `json:"viewers"`
 	// Problem says, in words for the user, why the desktop cannot be shown; Hint what to do about it.
@@ -51,6 +56,9 @@ type Request struct {
 	Width   int    `json:"width"`
 	Height  int    `json:"height"`
 	Quality string `json:"quality"`
+	// Own asks for a screen of the viewer's own, of that size, where the
+	// desktop can make one, instead of a monitor of the computer's as it is.
+	Own bool `json:"own,omitempty"`
 }
 
 // backend is one way of getting at a desktop.
@@ -66,14 +74,25 @@ type passThrough interface {
 	serve(t Transport, req Request) error
 }
 
+// locker is a desktop whose lock screen the daemon can take away and put back.
+type locker interface {
+	unlock() error
+	lock() error
+}
+
 type Manager struct {
 	cfg Config
 
 	mu      sync.Mutex
-	back    backend
 	src     Source
 	viewers int
 	idle    *time.Timer
+	// relock is set while the screen is unlocked because a viewer asked: it is locked again when nobody looks.
+	relock    locker
+	relockArm *time.Timer
+	// The connection to the session bus over which questions are asked (gnome.go).
+	bus     *dbus.Conn
+	busAddr string
 }
 
 // NewManager makes the Manager. It looks at nothing yet.
@@ -164,6 +183,55 @@ func (m *Manager) count(d int) {
 	m.mu.Unlock()
 }
 
+// Unlock takes the lock screen away so that the desktop can be shown. The
+// screen is locked again when the last viewer has gone, or after a minute if
+// none came.
+func (m *Manager) Unlock() error {
+	l, ok := m.pick().(locker)
+	if !ok {
+		return errors.New("this desktop cannot be unlocked from here")
+	}
+	if err := l.unlock(); err != nil {
+		return err
+	}
+	m.logf("desktop: the screen was unlocked for a viewer")
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.relock = l
+	if m.relockArm != nil {
+		m.relockArm.Stop()
+	}
+	m.relockArm = time.AfterFunc(time.Minute, func() {
+		m.mu.Lock()
+		nobody := m.viewers == 0 && m.src == nil
+		m.mu.Unlock()
+		if nobody {
+			m.lockAgain()
+		}
+	})
+	return nil
+}
+
+// lockAgain puts the lock screen back if it was this daemon that took it away.
+func (m *Manager) lockAgain() {
+	m.mu.Lock()
+	l := m.relock
+	m.relock = nil
+	if m.relockArm != nil {
+		m.relockArm.Stop()
+		m.relockArm = nil
+	}
+	m.mu.Unlock()
+	if l == nil {
+		return
+	}
+	if err := l.lock(); err != nil {
+		m.logf("desktop: the screen could not be locked again: %v", err)
+		return
+	}
+	m.logf("desktop: the screen is locked again")
+}
+
 // acquire returns the screen that is being captured, starting the capture if nobody looks yet.
 func (m *Manager) acquire(b backend, req Request) (Source, error) {
 	m.mu.Lock()
@@ -211,6 +279,7 @@ func (m *Manager) release(src Source) {
 		m.mu.Unlock()
 		src.Close()
 		m.logf("desktop: nobody is looking any more")
+		m.lockAgain()
 	})
 }
 
@@ -222,9 +291,16 @@ func (m *Manager) Close() {
 	if m.idle != nil {
 		m.idle.Stop()
 	}
+	bus := m.bus
+	m.bus = nil
 	m.mu.Unlock()
 	if src != nil {
 		src.Close()
+	}
+	// A screen that was unlocked for a viewer does not stay open because the daemon stops.
+	m.lockAgain()
+	if bus != nil {
+		_ = bus.Close()
 	}
 }
 
