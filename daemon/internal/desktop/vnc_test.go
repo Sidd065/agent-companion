@@ -602,11 +602,31 @@ func TestVNC_TheKeysTheServerCannotType_AreTakenOutOfWhatIsPassedOn_InTheirOrder
 	if want := append(append([]byte{99, 1, 2, 3}, key(0x10020b9, true)...), key(0xe9, false)...); !bytes.Equal(got, want) || len(k.log) != 1 {
 		t.Errorf("after a message nobody knows: passed on %v, typed %v", got, k.log)
 	}
-	// And nothing is cut at all where nobody types.
+	// Where nobody types, everything is passed on.
 	got = nil
 	s = clientStream{forward: func(b []byte) error { got = append(got, b...); return nil }}
-	_ = s.feed(all[:5])
-	if !bytes.Equal(got, all[:5]) {
-		t.Errorf("without a typer, a piece was held back")
+	_ = s.feed(all)
+	if !bytes.Equal(got, all) {
+		t.Errorf("without a typer, not everything was passed on")
+	}
+
+	// A viewer's offer to send keys by their place on the keyboard is taken out of its list, whoever types:
+	// the VNC server then gets every key by its character.
+	offer := []byte{2, 0, 0, 4}
+	for _, e := range []int32{7, pseudoQEMUKeys, 0, pseudoCursor} {
+		offer = be.AppendUint32(offer, uint32(e))
+	}
+	wantOffer := []byte{2, 0, 0, 3}
+	for _, e := range []int32{7, 0, pseudoCursor} {
+		wantOffer = be.AppendUint32(wantOffer, uint32(e))
+	}
+	for _, typer := range []keyTyper{nil, &typed{}} {
+		got = nil
+		s = clientStream{keys: typer, forward: func(b []byte) error { got = append(got, b...); return nil }}
+		_ = s.feed(append([]byte{}, offer[:9]...))
+		_ = s.feed(append(append([]byte{}, offer[9:]...), key('a', true)...))
+		if want := append(append([]byte{}, wantOffer...), key('a', true)...); !bytes.Equal(got, want) {
+			t.Errorf("the list of what the viewer can do was passed on as %v, not %v", got, want)
+		}
 	}
 }

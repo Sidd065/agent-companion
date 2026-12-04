@@ -279,10 +279,39 @@ func clientMessageLen(b []byte) int {
 	return n
 }
 
-// clientStream passes on what a viewer sends, except the keys a keyTyper
-// types itself. For that it cuts the stream into the protocol's messages; the
-// moment it meets one it does not know, it stops looking and passes
-// everything on as it comes.
+// pseudoQEMUKeys is how a viewer says that it can send keys by their place on
+// the keyboard (QEMU's extended key event) instead of by the character.
+const pseudoQEMUKeys = -258
+
+// withoutKeysByPlace takes that offer out of a viewer's list of what it can
+// do. A key's place means the character of the *desktop's* keyboard layout
+// at that place: with a British layout on the computer and an American one
+// on the laptop in front of the user, Shift+2 would type " for @. Sent by
+// character, a key types what is printed on it where the user sits; that is
+// what every viewer does when the server never takes up the offer.
+func withoutKeysByPlace(msg []byte) []byte {
+	n := int(binary.BigEndian.Uint16(msg[2:]))
+	out := make([]byte, 4, len(msg))
+	copy(out, msg[:4])
+	kept := 0
+	for i := 0; i < n; i++ {
+		e := msg[4+4*i : 8+4*i]
+		if int32(binary.BigEndian.Uint32(e)) == pseudoQEMUKeys {
+			continue
+		}
+		out = append(out, e...)
+		kept++
+	}
+	binary.BigEndian.PutUint16(out[2:], uint16(kept))
+	return out
+}
+
+// clientStream passes on what a viewer sends to a computer's own VNC server,
+// with two things changed on the way: keys are always sent by their character
+// (withoutKeysByPlace), and the keys a keyTyper types itself are left out.
+// For that it cuts the stream into the protocol's messages; the moment it
+// meets one it does not know, it stops looking and passes everything on as
+// it comes.
 type clientStream struct {
 	keys    keyTyper
 	forward func([]byte) error
@@ -297,7 +326,7 @@ type clientStream struct {
 const settle = 30 * time.Millisecond
 
 func (s *clientStream) feed(data []byte) error {
-	if s.keys == nil || s.plain {
+	if s.plain {
 		return s.forward(data)
 	}
 	s.buf = append(s.buf, data...)
@@ -323,7 +352,10 @@ func (s *clientStream) feed(data []byte) error {
 		}
 		msg := s.buf[:n]
 		s.buf = s.buf[n:]
-		if msg[0] == 4 {
+		if msg[0] == 2 {
+			msg = withoutKeysByPlace(msg)
+		}
+		if msg[0] == 4 && s.keys != nil {
 			if sym := binary.BigEndian.Uint32(msg[4:]); s.keys.wants(sym) {
 				if err := flush(); err != nil {
 					return err
