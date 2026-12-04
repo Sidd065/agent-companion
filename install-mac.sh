@@ -124,6 +124,21 @@ else
   echo "agents:      ${agents[*]}"
 fi
 
+# ------------------------------------------------- the page for share links
+# A share link opens a page that the daemon carries inside its binary. The page is built with Node.js; a
+# daemon built without it is whole except that it offers no share links.
+step "Building the page that share links open"
+if command -v npm >/dev/null 2>&1; then
+  if { [[ -d "$REPO/desktop/node_modules" ]] || ( cd "$REPO/desktop" && npm ci --no-audit --no-fund ); } && "$REPO/scripts/build-share-page.sh"; then
+    :
+  else
+    warn "the page could not be built: this daemon will not offer share links. Everything else works."
+  fi
+else
+  echo "Node.js is not installed, so this daemon will not offer share links. Everything else works."
+  echo "For share links: brew install node, and run this again."
+fi
+
 # ----------------------------------------------------------------- build
 step "Building agentc"
 BUILD_DIR="$(mktemp -d)"

@@ -36,14 +36,25 @@ jobs:
           cache-dependency-path: |
             daemon/go.sum
             e2e/go.sum
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
       - name: Tools
         run: |
           brew install tmux
-          sw_vers; uname -m; go version; tmux -V; bash --version | head -1; python3 --version
+          sw_vers; uname -m; go version; node --version; tmux -V; bash --version | head -1; python3 --version
           echo "TMPDIR=$TMPDIR"; echo "getconf: $(getconf DARWIN_USER_TEMP_DIR)"
           # What the daemon's memory figures are worked out from, beside what the system's own tool prints.
           sysctl hw.memsize hw.pagesize vm.page_free_count vm.page_speculative_count vm.page_purgeable_count vm.page_pageable_external_count vm.loadavg || true
           vm_stat | head -8
+      - name: The page that share links open, into the daemon's sources
+        # The daemon carries it inside its binary. Built first, so that every daemon this job builds has it:
+        # the ones under test and the one that is kept for a release.
+        run: |
+          (cd desktop && npm ci --no-audit --no-fund)
+          scripts/build-share-page.sh
       - name: Vet and unit tests
         working-directory: daemon
         run: |
@@ -78,6 +89,8 @@ jobs:
           version="$(node -p "require('../desktop/package.json').version")"
           go build -trimpath -ldflags "-X main.version=$version" -o "../agentc-darwin-$arch" .
           "../agentc-darwin-$arch" version
+          # It carries the page that share links open: this line of the page's document is in the binary.
+          grep -a -q -F 'name="agentc-host-key"' "../agentc-darwin-$arch"
           codesign -dv "../agentc-darwin-$arch" 2>&1 | grep -E 'Signature|Identifier' || true
       - name: Keep the daemon
         if: ${{ !cancelled() }}

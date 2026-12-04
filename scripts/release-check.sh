@@ -21,8 +21,8 @@
 #   scripts/release-check.sh --packaged DIR --without-macos
 #                                            for a release that deliberately has no macOS files
 #
-# Needs: go, node and npm, xvfb-run, a JDK and the Android SDK (ANDROID_HOME), tmux, git; --packaged also dpkg-deb
-# and unzip.
+# Needs: go, node and npm (with the desktop workspace's packages installed: npm ci in desktop/), xvfb-run, a JDK
+# and the Android SDK (ANDROID_HOME), tmux, git; --packaged also dpkg-deb and unzip.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -93,7 +93,15 @@ finish() {
 # over the app people have.
 APK_KEY_SHA256="9839c92cc6ebbfe525e079f4cd70fdd26693b9b7bdd4095e9f6b73a36a84c5e7"
 # The laptop tests that stand for everyday use and do not depend on a made-up version or release.
-PACKAGED_SPECS=(e2e/everyday-use.spec.ts e2e/connection.spec.ts e2e/restart.spec.ts e2e/reading-output.spec.ts e2e/activity.spec.ts e2e/advanced.spec.ts)
+# share-page: the released daemon serves the page that share links open, to a real browser.
+PACKAGED_SPECS=(e2e/everyday-use.spec.ts e2e/connection.spec.ts e2e/restart.spec.ts e2e/reading-output.spec.ts e2e/activity.spec.ts e2e/advanced.spec.ts e2e/share-page.spec.ts)
+
+# A daemon carries the page that share links open inside its binary (scripts/build-share-page.sh, before go
+# build). One built without it works, and silently offers no share links. This line of the page's document is
+# in the binary exactly when the page is.
+has_share_page() { # <a daemon binary>
+  grep -a -q -F 'name="agentc-host-key"' "$1"
+}
 
 packaged_files() {
   local v; v="$("$PACKAGED/agentc-linux-amd64" version | sed 's/^agentc //')"
@@ -116,6 +124,12 @@ packaged_files() {
   fi
   [[ "$missing" == "0" ]] || return 1
   (cd "$PACKAGED" && sha256sum -c SHA256SUMS) || return 1
+  local daemons=(agentc-linux-amd64 agentc-linux-arm64)
+  [[ "$WITHOUT_MACOS" == "1" ]] || daemons+=(agentc-darwin-arm64 agentc-darwin-amd64)
+  for f in "${daemons[@]}"; do
+    has_share_page "$PACKAGED/$f" || { echo "$f was built without the page that share links open (scripts/build-share-page.sh before go build)"; return 1; }
+  done
+  echo "every daemon carries the page that share links open"
   if [[ "$WITHOUT_MACOS" != "1" ]]; then
     file "$PACKAGED/agentc-darwin-arm64" | grep -q "Mach-O.*arm64" || { echo "agentc-darwin-arm64 is not a program for Apple silicon"; return 1; }
     file "$PACKAGED/agentc-darwin-amd64" | grep -q "Mach-O.*x86_64" || { echo "agentc-darwin-amd64 is not a program for an Intel Mac"; return 1; }
@@ -189,6 +203,9 @@ fi
 step "laptop: types" laptop-types desktop npm run typecheck
 step "laptop: unit tests" laptop-unit desktop npm test
 step "laptop: build" laptop-build desktop npm run build
+# The page that share links open, as the daemons of a release carry it. (The end-to-end tests below would build
+# it themselves when it is missing or stale; here a page that does not build is a failure of its own.)
+step "share page: build, into the daemon's sources" share-page . scripts/build-share-page.sh
 # A daemon built before the Go sources changed must not be reused.
 rm -rf "$ROOT/desktop/e2e/.bin"
 if [[ "$QUICK" == "1" ]]; then

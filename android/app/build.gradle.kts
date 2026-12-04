@@ -61,6 +61,19 @@ android {
     }
 }
 
+// The tests' temporary files stay out of /tmp. For every run the screen tests unpack a graphics library of
+// 200 MB into the temporary folder, and a run that is killed leaves it there. Where /tmp is a RAM disk with a
+// limit per user (Ubuntu), the next run then fails before its first test with "Unable to load Robolectric
+// native runtime library" (Disk quota exceeded), for a reason that has nothing to do with the app.
+tasks.withType<Test>().configureEach {
+    val tmp = layout.buildDirectory.dir("test-tmp").get().asFile
+    doFirst {
+        tmp.deleteRecursively()
+        tmp.mkdirs()
+    }
+    systemProperty("java.io.tmpdir", tmp.absolutePath)
+}
+
 dependencies {
     implementation(project(":terminal"))
 

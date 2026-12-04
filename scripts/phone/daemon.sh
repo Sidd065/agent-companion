@@ -43,6 +43,8 @@ running() { [ -f "$ROOT/pid" ] && kill -0 "$(cat "$ROOT/pid")" 2>/dev/null; }
 
 case "${1:-status}" in
   build)
+    # The page that share links open goes into the daemon's binary; without it the app offers no Share.
+    HOME="$REAL_HOME" "$REPO/scripts/build-share-page.sh" || echo "the page for share links was not built (npm ci in desktop/ first): this daemon will offer none"
     (cd "$REPO/daemon" && HOME="$REAL_HOME" go build -ldflags "-X main.version=$(git -C "$REPO" describe --tags --always --dirty 2>/dev/null || echo dev)" -o "$ROOT/agentc" . \
       && HOME="$REAL_HOME" go build -o "$ROOT/fakeacp" ./cmd/fakeacp)
     "$ROOT/agentc" version

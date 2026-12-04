@@ -79,6 +79,54 @@ export function makeE2ETempDir(prefix: string): string {
 
 let binariesBuilt = false;
 
+/** When the newest file under these was last changed. */
+function newestChange(paths: string[]): number {
+  let newest = 0;
+  const look = (p: string) => {
+    let st: fs.Stats;
+    try {
+      st = fs.statSync(p);
+    } catch {
+      return;
+    }
+    if (st.isDirectory()) {
+      for (const name of fs.readdirSync(p)) if (name !== 'node_modules' && !name.startsWith('dist')) look(path.join(p, name));
+    } else if (st.mtimeMs > newest) {
+      newest = st.mtimeMs;
+    }
+  };
+  paths.forEach(look);
+  return newest;
+}
+
+/**
+ * The page that a share link opens is built into the daemon (daemon/internal/shareweb/page, by
+ * scripts/build-share-page.sh). A checkout where it was never built gives a daemon without share links, and
+ * one where it was built before its sources changed gives a daemon with yesterday's page. Either way the
+ * tests would not be testing what is in the checkout, so the page is built here when it is missing or older
+ * than what it is made from.
+ */
+function ensureSharePage(env: NodeJS.ProcessEnv): void {
+  const index = path.join(REPO_ROOT, 'daemon', 'internal', 'shareweb', 'page', 'index.html');
+  const built = fs.existsSync(index) ? fs.statSync(index).mtimeMs : 0;
+  const pkgs = path.join(REPO_ROOT, 'desktop', 'packages');
+  const sources = [
+    path.join(pkgs, 'web', 'src'),
+    path.join(pkgs, 'web', 'share.html'),
+    path.join(pkgs, 'web', 'vite.share.config.ts'),
+    path.join(pkgs, 'client-core', 'src'),
+    path.join(pkgs, 'protocol', 'src'),
+    path.join(REPO_ROOT, 'scripts', 'build-share-page.sh'),
+  ];
+  if (built && newestChange(sources) <= built) return;
+  try {
+    execFileSync('bash', [path.join(REPO_ROOT, 'scripts', 'build-share-page.sh')], { cwd: REPO_ROOT, env, stdio: 'pipe' });
+  } catch (e) {
+    const out = (e as { stdout?: Buffer; stderr?: Buffer }) || {};
+    throw new Error(`the page for share links could not be built (scripts/build-share-page.sh):\n${out.stdout || ''}${out.stderr || ''}`);
+  }
+}
+
 export function ensureGoBinaries(): { agentcBin: string; fakeacpBin: string; fakecodexBin: string } {
   // AGENTC_E2E_DAEMON: run the tests against this agentc binary (the one a release ships) instead of one built
   // from this checkout. The test agents are still built here.
@@ -103,6 +151,7 @@ export function ensureGoBinaries(): { agentcBin: string; fakeacpBin: string; fak
   if (given) {
     if (!fs.existsSync(agentc)) throw new Error(`AGENTC_E2E_DAEMON: no such file: ${agentc}`);
   } else {
+    ensureSharePage(env);
     execFileSync(goBin, ['build', '-o', AGENTC_BIN, '.'], {
       cwd: path.join(REPO_ROOT, 'daemon'),
       env,
