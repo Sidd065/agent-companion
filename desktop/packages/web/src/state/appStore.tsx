@@ -14,6 +14,7 @@ import type {
   ClaudeSetupTokenEvent,
   CustomModel,
   DaemonInfo,
+  DesktopInfo,
   Device,
   HostConnectionState,
   Notification,
@@ -220,6 +221,8 @@ interface AppContextValue {
   setViewMode: (m: MainViewMode) => void;
   /** The computer whose graphical desktop is shown (view mode "desktop"). */
   desktopHostId: string;
+  /** What each computer last said about its desktop by itself (somebody looks, it was locked or unlocked). */
+  desktopNews: Record<string, DesktopInfo>;
   /** Shows the desktop of a computer in place of the thread. */
   openDesktop: (hostId: string) => void;
   /** Back from the desktop to the thread that was open. */
@@ -424,6 +427,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [viewMode, setViewMode] = useState<MainViewMode>('draft');
   const [desktopHostId, setDesktopHostId] = useState('');
+  const [desktopNews, setDesktopNews] = useState<Record<string, DesktopInfo>>({});
   const [activeHostId, setActiveHostIdState] = useState<string>('');
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [draft, setDraft] = useState<DraftConfig>({
@@ -965,6 +969,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         case 'schedules.changed': {
           const sc = data as { tasks: ScheduledTask[]; runs: ScheduleRunRecord[] };
           setHosts((prev) => (prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], schedules: sc } } : prev));
+          break;
+        }
+        case 'desktop.changed': {
+          const about = data as DesktopInfo;
+          if (about && typeof about === 'object') setDesktopNews((prev) => ({ ...prev, [hostId]: about }));
           break;
         }
         case 'host.url': {
@@ -1778,6 +1787,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     viewMode,
     setViewMode,
     desktopHostId,
+    desktopNews,
     openDesktop,
     closeDesktop,
     activeHostId: activeHost?.creds.id ?? '',

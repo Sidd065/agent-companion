@@ -31,10 +31,12 @@ import (
 //
 // Two kinds of screen:
 //
-//   - a monitor that is there and on is shown as it is (RecordMonitor);
-//   - where none is on (a laptop with its lid closed, a computer without a
-//     monitor) Mutter is asked for a monitor of its own (RecordVirtual), which
-//     has the size the viewer asks for.
+//   - a monitor that is there is shown as it is (RecordMonitor), asleep or not;
+//   - where there is none to look at (a laptop with its lid closed and nothing
+//     else attached, a computer without a monitor) Mutter is asked for a
+//     monitor of its own (RecordVirtual), which has the size the viewer asks
+//     for. On the laptop with its lid closed that monitor becomes the only
+//     one: Mutter moves every window to it, and back when the viewer leaves.
 //
 // A locked screen cannot be shown: Mutter refuses the session ("Session
 // creation inhibited"), and closes one that is open when the screen locks.
@@ -199,6 +201,9 @@ func lidClosed() bool {
 	return closed
 }
 
+// planMonitor, when set, is the monitor to show whatever state it is in. For trying things out (real_test.go).
+var planMonitor string
+
 // plan decides what is shown: a monitor that is on, by its connector, or ""
 // for a screen of the viewer's own.
 func (b *gnomeBackend) plan(conn *dbus.Conn) (connector string, w, h int) {
@@ -206,12 +211,15 @@ func (b *gnomeBackend) plan(conn *dbus.Conn) (connector string, w, h int) {
 	if err != nil || len(mons) == 0 {
 		return "", 0, 0
 	}
-	// Monitors asleep show nothing new: Mutter does not draw for them.
-	if v, err := conn.Object(mutterDC, "/org/gnome/Mutter/DisplayConfig").GetProperty(mutterDC + ".PowerSaveMode"); err == nil {
-		if mode, ok := v.Value().(int32); ok && mode != 0 {
-			return "", 0, 0
+	if planMonitor != "" {
+		for _, m := range mons {
+			if m.Connector == planMonitor {
+				return m.Connector, m.W, m.H
+			}
 		}
 	}
+	// (A monitor that is asleep is shown as well as one that is on: Mutter goes on drawing for it. Tried on a
+	// laptop whose panel was off.)
 	lid := lidClosed()
 	for _, m := range mons {
 		if strings.HasPrefix(m.Connector, "Meta-") && len(mons) == 1 {
@@ -356,6 +364,8 @@ type gnomeSource struct {
 }
 
 func (s *gnomeSource) pointerInPicture() {}
+
+func (s *gnomeSource) ownScreen() bool { return s.connector == "" }
 
 func even(n, lo, hi int) int {
 	if n < lo {

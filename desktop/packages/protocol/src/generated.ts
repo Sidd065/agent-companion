@@ -473,6 +473,7 @@ export interface DesktopInfo {
   canUnlock?: boolean;
   video?: string;
   resizable?: boolean;
+  ownScreen?: boolean;
   viewers: number;
   problem?: string;
   hint?: string;

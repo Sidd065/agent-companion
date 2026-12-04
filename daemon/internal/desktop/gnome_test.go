@@ -109,6 +109,9 @@ func startGnome(t *testing.T) *gnomeRig {
 		"XDG_SESSION_TYPE=wayland", "XDG_CURRENT_DESKTOP=GNOME", "GSETTINGS_BACKEND=memory",
 		"DBUS_SESSION_BUS_ADDRESS=" + r.bus, "DBUS_SYSTEM_BUS_ADDRESS=" + systemBus, "NO_AT_BRIDGE=1", "GTK_A11Y=none",
 	}
+	// Should the test's shell fall over, that is for this test to say, not for the computer's crash reporter
+	// to write up and show to its user. (A core limit of exactly 1 is what tells the kernel not to call it.)
+	_ = syscall.Setrlimit(syscall.RLIMIT_CORE, &syscall.Rlimit{Cur: 1, Max: 1})
 	var started []*exec.Cmd
 	run := func(logName string, extra []string, name string, args ...string) *exec.Cmd {
 		cmd := exec.Command(name, args...)

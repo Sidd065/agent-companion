@@ -27,11 +27,17 @@ export interface CreateDaemonOptions {
   desktop?: string;
   /** Which encoder the test screen's pictures go through: "h264", "vp8" or "jpeg". Without it, the best the machine has. */
   desktopEncoder?: 'h264' | 'vp8' | 'jpeg';
+  /**
+   * Starts the test screen behind a lock screen: nothing is shown until the daemon was asked to unlock it
+   * (`desktop.unlock`), and the daemon locks it again a moment after the last viewer has left. Both are in
+   * `desktopEvents` ("unlock", "lock").
+   */
+  desktopLocked?: boolean;
 }
 
 /** Something a viewer did to the daemon's test screen (daemon/internal/desktop/fake.go). */
 export interface DesktopEvent {
-  kind: 'move' | 'button' | 'scroll' | 'steps' | 'key' | 'clipboard' | 'resize';
+  kind: 'move' | 'button' | 'scroll' | 'steps' | 'key' | 'clipboard' | 'resize' | 'unlock' | 'lock';
   x?: number;
   y?: number;
   button?: number;
@@ -618,6 +624,10 @@ export async function createHermeticDaemon(
       childEnv.AGENTC_DESKTOP_FAKE_LOG = desktopLog;
       if (opts.desktopEncoder) childEnv.AGENTC_DESKTOP_ENCODER = opts.desktopEncoder;
       else delete childEnv.AGENTC_DESKTOP_ENCODER;
+      if (opts.desktopLocked) childEnv.AGENTC_DESKTOP_FAKE_LOCKED = '1';
+      else delete childEnv.AGENTC_DESKTOP_FAKE_LOCKED;
+      // A screen is let go of, and locked again, sooner than the eight seconds of a real daemon.
+      childEnv.AGENTC_DESKTOP_LINGER = '1500ms';
     } else {
       childEnv.AGENTC_DESKTOP = 'off';
       delete childEnv.AGENTC_DESKTOP_FAKE;

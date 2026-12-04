@@ -45,7 +45,7 @@ const btn =
 const btnOn = 'bg-[var(--accent-soft)] text-[var(--accent)]';
 
 export const DesktopView: React.FC = () => {
-  const { hostList, desktopHostId, callHost, closeDesktop, pushToast } = useApp();
+  const { hostList, desktopHostId, desktopNews, callHost, closeDesktop, pushToast } = useApp();
   const host = hostList.find((h) => h.creds.id === desktopHostId);
   const hostId = host?.creds.id ?? '';
   const hostName = host ? formatHostDisplayName(host, hostList) : 'the computer';
@@ -317,6 +317,26 @@ export const DesktopView: React.FC = () => {
     document.addEventListener('fullscreenchange', onChange);
     return () => document.removeEventListener('fullscreenchange', onChange);
   }, []);
+
+  // A screen that could not be shown and can be now (somebody unlocked it, a session started) is shown without
+  // being asked again; one that got locked while nobody was shown anything says so.
+  const news = desktopNews[hostId];
+  const phaseRef = useRef(phase);
+  phaseRef.current = phase;
+  useEffect(() => {
+    if (!news) return;
+    const now = phaseRef.current;
+    if (news.available && (now === 'locked' || now === 'unavailable')) {
+      retryRef.current = 0;
+      setAttempt((n) => n + 1);
+    } else if (!news.available && news.locked && (now === 'ended' || now === 'unavailable')) {
+      setInfo(news);
+      setPhase('locked');
+      setMessage(news.problem || `The screen of ${hostName} is locked.`);
+      setHint('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [news]);
 
   const toggleFullScreen = () => {
     if (document.fullscreenElement) void document.exitFullscreen();

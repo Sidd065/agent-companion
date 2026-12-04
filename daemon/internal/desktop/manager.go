@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"os"
 	"sync"
 	"time"
 
@@ -19,6 +20,18 @@ type Config struct {
 	Fake string
 	// FakeLog is the file the test screen writes down what it is told in.
 	FakeLog string
+	// FakeLocked makes the test screen start behind a lock screen, which the
+	// daemon can take away and put back as it can GNOME's.
+	FakeLocked bool
+	// Linger is how long a screen stays captured after its last viewer has
+	// left (a viewer whose connection broke is often back at once), and
+	// UnlockWait how long a screen that was unlocked for a viewer waits for
+	// one. Zero: 8 seconds, and a minute.
+	Linger     time.Duration
+	UnlockWait time.Duration
+	// OnChange is called when what Info says has changed by the Manager's own doing (a screen it unlocked or
+	// locked again).
+	OnChange func()
 	// Disabled switches the desktop off: the apps are told it is not offered.
 	Disabled bool
 	Logf     func(format string, args ...any)
@@ -93,11 +106,25 @@ type Manager struct {
 	// The connection to the session bus over which questions are asked (gnome.go).
 	bus     *dbus.Conn
 	busAddr string
+	// Whether the test screen is locked.
+	fakeLocked bool
 }
 
 // NewManager makes the Manager. It looks at nothing yet.
 func NewManager(cfg Config) *Manager {
-	return &Manager{cfg: cfg}
+	if cfg.Linger <= 0 {
+		cfg.Linger = 8 * time.Second
+	}
+	if cfg.UnlockWait <= 0 {
+		cfg.UnlockWait = time.Minute
+	}
+	return &Manager{cfg: cfg, fakeLocked: cfg.FakeLocked}
+}
+
+func (m *Manager) changed() {
+	if m.cfg.OnChange != nil {
+		m.cfg.OnChange()
+	}
 }
 
 func (m *Manager) logf(format string, args ...any) {
@@ -113,7 +140,7 @@ func (m *Manager) pick() backend {
 		return nil
 	}
 	if w, h, ok := ParseSize(m.cfg.Fake); ok {
-		return &fakeBackend{w: w, h: h, log: m.cfg.FakeLog}
+		return &fakeBackend{m: m, w: w, h: h, log: m.cfg.FakeLog}
 	}
 	for _, find := range finders {
 		if b := find(m); b != nil {
@@ -140,7 +167,17 @@ func (m *Manager) Info() Info {
 	i := b.info()
 	m.mu.Lock()
 	i.Viewers = m.viewers
+	src := m.src
 	m.mu.Unlock()
+	// A screen that is being shown says itself whether it takes its viewer's size: what would be shown to
+	// a first viewer is not the question then.
+	if o, ok := src.(interface{ ownScreen() bool }); ok && i.Available {
+		select {
+		case <-src.Done():
+		default:
+			i.Resizable = o.ownScreen()
+		}
+	}
 	switch {
 	case CanH264():
 		i.Video = "h264"
@@ -187,21 +224,25 @@ func (m *Manager) count(d int) {
 // screen is locked again when the last viewer has gone, or after a minute if
 // none came.
 func (m *Manager) Unlock() error {
-	l, ok := m.pick().(locker)
+	b := m.pick()
+	l, ok := b.(locker)
 	if !ok {
 		return errors.New("this desktop cannot be unlocked from here")
+	}
+	if !b.info().Locked {
+		// Nothing to take away, and so nothing to put back: a screen its user left open stays open.
+		return nil
 	}
 	if err := l.unlock(); err != nil {
 		return err
 	}
 	m.logf("desktop: the screen was unlocked for a viewer")
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.relock = l
 	if m.relockArm != nil {
 		m.relockArm.Stop()
 	}
-	m.relockArm = time.AfterFunc(time.Minute, func() {
+	m.relockArm = time.AfterFunc(m.cfg.UnlockWait, func() {
 		m.mu.Lock()
 		nobody := m.viewers == 0 && m.src == nil
 		m.mu.Unlock()
@@ -209,6 +250,8 @@ func (m *Manager) Unlock() error {
 			m.lockAgain()
 		}
 	})
+	m.mu.Unlock()
+	m.changed()
 	return nil
 }
 
@@ -230,6 +273,7 @@ func (m *Manager) lockAgain() {
 		return
 	}
 	m.logf("desktop: the screen is locked again")
+	m.changed()
 }
 
 // acquire returns the screen that is being captured, starting the capture if nobody looks yet.
@@ -269,7 +313,7 @@ func (m *Manager) release(src Source) {
 	if m.viewers > 0 || m.src != src {
 		return
 	}
-	m.idle = time.AfterFunc(8*time.Second, func() {
+	m.idle = time.AfterFunc(m.cfg.Linger, func() {
 		m.mu.Lock()
 		if m.viewers > 0 || m.src != src {
 			m.mu.Unlock()
@@ -306,17 +350,52 @@ func (m *Manager) Close() {
 
 // fakeBackend is the test screen as a desktop.
 type fakeBackend struct {
+	m    *Manager
 	w, h int
 	log  string
 }
 
+func (f *fakeBackend) locked() bool {
+	f.m.mu.Lock()
+	defer f.m.mu.Unlock()
+	return f.m.fakeLocked
+}
+
 func (f *fakeBackend) info() Info {
+	if f.locked() {
+		return Info{Kind: "test", Name: "Test screen", Locked: true, CanUnlock: true, Problem: "The screen is locked."}
+	}
 	return Info{Available: true, Kind: "test", Name: "Test screen", Resizable: true}
 }
 
 func (f *fakeBackend) open(req Request) (Source, error) {
+	// (Called with the Manager's lock held.)
+	if f.m.fakeLocked {
+		return nil, ErrLocked
+	}
 	// As a real capture would: in the colours of the best video this computer makes.
 	return newFakeSource(f.w, f.h, f.log, !CanH264()), nil
+}
+
+// The test screen's lock, taken away and put back as a real one is. Both are written to the screen's log.
+func (f *fakeBackend) unlock() error { return f.setLocked(false) }
+func (f *fakeBackend) lock() error   { return f.setLocked(true) }
+
+func (f *fakeBackend) setLocked(locked bool) error {
+	f.m.mu.Lock()
+	f.m.fakeLocked = locked
+	f.m.mu.Unlock()
+	if f.log != "" {
+		if file, err := os.OpenFile(f.log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			kind := "unlock"
+			if locked {
+				kind = "lock"
+			}
+			_, _ = file.WriteString(`{"kind":"` + kind + `"}` + "\n")
+			_ = file.Close()
+		}
+	}
+	return nil
 }
 
 func (s *FakeSource) pointerInPicture() {}

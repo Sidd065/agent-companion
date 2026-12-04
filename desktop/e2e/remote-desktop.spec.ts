@@ -354,6 +354,45 @@ for (const encoder of ['h264', 'vp8', 'jpeg'] as const) {
   });
 }
 
+test.describe.serial('a computer whose screen is locked', () => {
+  let s: Setup;
+  test.beforeAll(async () => {
+    s = await launch('rdesk-locked', { desktop: '1280x720', desktopLocked: true });
+  });
+  test.afterAll(async () => {
+    await shutdown(s);
+  });
+
+  const lockEvents = () =>
+    s.daemon
+      .desktopEvents()
+      .filter((e) => e.kind === 'lock' || e.kind === 'unlock')
+      .map((e) => e.kind)
+      .join(' ');
+
+  test('says so, is unlocked from here, and is locked again after leaving', async () => {
+    const { page } = s;
+    await page.getByTestId('desktop-view-btn').click();
+    await expect(page.getByTestId('desktop-view')).toHaveAttribute('data-phase', 'locked', { timeout: 20_000 });
+    await expect(page.getByTestId('desktop-notice')).toContainText('locked');
+    expect(lockEvents()).toBe('');
+
+    await page.getByTestId('desktop-unlock-btn').click();
+    await expect(page.getByTestId('desktop-view')).toHaveAttribute('data-phase', 'live', { timeout: 20_000 });
+    await expectPixel(page, 100, 100, RED, 'the picture after unlocking');
+    expect(lockEvents()).toBe('unlock');
+
+    // Leaving: the daemon puts the lock back by itself.
+    await page.getByTestId('desktop-close-btn').click();
+    await expect(page.getByTestId('desktop-view')).toHaveCount(0);
+    await expect.poll(lockEvents, { timeout: 15_000 }).toBe('unlock lock');
+
+    // And says so to an app that looks again.
+    await page.getByTestId('desktop-view-btn').click();
+    await expect(page.getByTestId('desktop-view')).toHaveAttribute('data-phase', 'locked', { timeout: 20_000 });
+  });
+});
+
 test.describe('a computer whose desktop is switched off', () => {
   let s: Setup;
   test.beforeAll(async () => {
