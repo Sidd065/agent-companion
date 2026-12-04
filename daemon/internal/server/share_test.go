@@ -823,4 +823,12 @@ func TestShareLink_WhatCanBeAskedFor(t *testing.T) {
 	if info["local"] != true {
 		t.Errorf("link of a daemon without a public address: %v", info)
 	}
+	// One that listens on every address has none to put in a link: the computer's own always answers.
+	for _, every := range []string{"[::]:9473", "0.0.0.0:9473"} {
+		h.srv.Listeners = func() []string { return []string{every} }
+		made := h.owner.call(t, "share.create", map[string]any{"sessionId": sid}).(map[string]any)
+		if u, _ := made["url"].(string); !strings.HasPrefix(u, "http://127.0.0.1:9473/s/") || made["local"] != true {
+			t.Errorf("link of a daemon that listens on %s: %v", every, made)
+		}
+	}
 }

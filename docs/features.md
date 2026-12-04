@@ -91,13 +91,15 @@ Good to know:
 
 - **Anyone who has the link can use it**, until it runs out or is revoked. It is as good as a key: send it
   the way you would send one.
-- The address is the computer's public one (its tunnel). A computer without one makes links that only work on
-  its own network, and the apps say so on the link.
+- The address is the computer's public one (its tunnel). A computer without one makes links that open only
+  on the computer itself (or on its own network, if its daemon listens there), and the apps say so on the
+  link. Once the computer has its address again, the same link is listed with it.
 - The part after `#` is the link's key. A browser does not send that part to any server, and what the page
   shows travels encrypted from the daemon to the browser, as it does for the apps.
 - A link outlives a restart of the daemon. It ends when it is revoked, when its time is up, or when its thread
   is deleted.
-- Through one link, a message at a time: up to five can wait for you, each up to 16,000 characters.
+- Through one link, a message at a time: up to five can wait for you, each up to 16,000 characters. A link
+  can be open in 24 browsers at once.
 - Any thread in the list can be shared, also one that no app has opened yet (a conversation started in a
   terminal, say): the daemon takes it up when the link is made, as it does when an app opens it.
 - When the computer cannot be asked for a thread's links (no connection), the apps say that they do not

@@ -49,7 +49,7 @@ export const ShareLinkRow: React.FC<{
         <div className={`mt-0.5 ${link.prompt === 'direct' ? 'text-[var(--warning)]' : 'text-[var(--text-secondary)]'}`}>{accessLabel(link)}</div>
         <div className="mt-0.5 text-[var(--text-muted)]">
           {lifeLabel(link)} · {openedLabel(link)}
-          {link.local ? ' · works on this network only' : ''}
+          {link.local ? ' · no public address: opens only on that computer or its own network' : ''}
         </div>
       </div>
       <div className="flex shrink-0 items-center gap-1">
@@ -367,7 +367,7 @@ export const ShareDialog: React.FC = () => {
                 </div>
                 {made.local && (
                   <div className="mt-1 text-[var(--warning)]">
-                    {hostName} has no public address: the link only works on its own network.
+                    {hostName} has no public address right now: this link opens only on {hostName} itself or on its own network, not from anywhere else.
                   </div>
                 )}
               </div>

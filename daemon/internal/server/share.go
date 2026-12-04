@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"path"
 	"strings"
@@ -128,8 +129,9 @@ type ShareInfo struct {
 	LastOpened int64  `json:"lastOpened,omitempty"`
 	Opens      int    `json:"opens,omitempty"`
 	CreatedBy  string `json:"createdBy,omitempty"`
-	// URL is the link itself. Local is set when it only works on this
-	// computer's own network: the daemon has no public address.
+	// URL is the link itself. Local is set when the daemon has no public
+	// address: the link then opens only on the computer itself, or on its own
+	// network if the daemon listens there.
 	URL   string `json:"url"`
 	Local bool   `json:"local,omitempty"`
 	// Viewers is the number of connections open through the link now.
@@ -143,6 +145,12 @@ func (s *Server) shareInfo(l core.ShareLink) ShareInfo {
 		if s.Listeners != nil {
 			if ls := s.Listeners(); len(ls) > 0 {
 				base = ls[0] // an address like 127.0.0.1:9473
+			}
+		}
+		// A daemon that listens on every address has none to name: the computer's own always answers.
+		if host, port, err := net.SplitHostPort(base); err == nil {
+			if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
+				base = net.JoinHostPort("127.0.0.1", port)
 			}
 		}
 		if base != "" && !strings.Contains(base, "://") {

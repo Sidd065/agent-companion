@@ -160,7 +160,10 @@ class SessionListAcrossHostsTest : PhoneScreenTestBase() {
     fun terminals_theSecondComputersNewerOnes_areWhatTheListShows() {
         val (_, b) = oldBoxAnswersFirst()
         composeRule.setContent { Harness { TerminalsScreen() } }
-        waitFor("old-box's terminals") { shown("Old term $OLD_TERMS") }
+        // Any of them: they were made within a second or two, a terminal's age is kept in whole seconds, and
+        // which of several of the same age comes first is not said. (Waiting for the last one made failed
+        // when that one happened to be below the screen.)
+        waitFor("old-box's terminals") { composeRule.onAllNodesWithText("Old term", substring = true).fetchSemanticsNodes().isNotEmpty() }
         assertFalse("new-box cannot have answered yet; on screen: ${textsOnScreen()}", shown("New term $NEW_TERMS"))
 
         newBoxAnswers(b)

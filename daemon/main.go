@@ -1400,7 +1400,7 @@ func shareCmd(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "\nAnyone with this link can open %q %s.\n", fmt.Sprint(out["title"]), what)
 	if out["local"] == true {
-		fmt.Fprintln(os.Stderr, "This daemon has no public address: the link only works on this computer's own network.")
+		fmt.Fprintln(os.Stderr, "This daemon has no public address right now: the link opens only on this computer, or on its own network if the daemon listens there.")
 	}
 	fmt.Fprintf(os.Stderr, "End it with: agentc share revoke %v\n", out["id"])
 	return 0

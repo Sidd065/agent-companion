@@ -260,7 +260,7 @@ data class ShareInfo(
     val opens: Int = 0,
     val createdBy: String = "",
     val url: String = "",
-    /** The daemon has no public address: the link only works on its own network. */
+    /** The daemon has no public address: the link opens only on the computer itself or on its own network. */
     val local: Boolean = false,
     /** Connections open through the link now. */
     val viewers: Int = 0,

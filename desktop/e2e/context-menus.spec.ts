@@ -229,6 +229,7 @@ test.describe.serial('Right-click menus', () => {
       'New thread in this folder',
       'Fork into a new thread',
       'Hand off to another agent…',
+      'Share…',
       'Continue in a terminal',
       'Compact context',
       '---',
@@ -243,6 +244,15 @@ test.describe.serial('Right-click menus', () => {
     ]);
     expect((await menuOf(row(threadB)))[0]).toBe('Rename');
     await closeMenu();
+  });
+
+  test('sharing opens the dialog that makes a link to that thread', async () => {
+    await choose(row(threadA), 'Share…');
+    const dialog = page.getByTestId('share-dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId('share-create-btn')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
   });
 
   test('pinning, and taking it back from the same menu', async () => {

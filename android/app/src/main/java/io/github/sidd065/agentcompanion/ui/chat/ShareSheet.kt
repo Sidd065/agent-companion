@@ -101,7 +101,7 @@ internal fun ShareLinkRow(link: ShareInfo, showSession: Boolean, onCopy: () -> U
         Text(link.accessLabel(), style = MaterialTheme.typography.bodySmall, color = if (link.prompt == "direct") ex.warning else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
             listOf(shareLifeLabel(link.expiresAt), shareOpenedLabel(link.opens, link.lastOpened), shareViewersLabel(link.viewers),
-                if (link.local) "works on its own network only" else "").filter { it.isNotBlank() }.joinToString(" · "),
+                if (link.local) "no public address: opens only on that computer or its own network" else "").filter { it.isNotBlank() }.joinToString(" · "),
             style = MaterialTheme.typography.labelSmall, color = ex.muted,
         )
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -262,7 +262,7 @@ fun ShareSheet(conn: HostConnection, sessionId: String, title: String, skipPermi
                     Column(Modifier.padding(10.dp)) {
                         Text("The link is on the clipboard. Anyone who has it can open the session.", style = MaterialTheme.typography.bodySmall)
                         Text(m.url, style = MaterialTheme.typography.labelSmall, color = ex.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("share-made-url"))
-                        if (m.local) Text("${conn.config.label} has no public address: the link only works on its own network.", style = MaterialTheme.typography.bodySmall, color = ex.warning)
+                        if (m.local) Text("${conn.config.label} has no public address right now: this link opens only on ${conn.config.label} itself or on its own network, not from anywhere else.", style = MaterialTheme.typography.bodySmall, color = ex.warning)
                         OutlinedButton(onClick = { ctx.sendLink(m.url, title) }, modifier = Modifier.padding(top = 4.dp)) { Text("Send it…") }
                     }
                 }
