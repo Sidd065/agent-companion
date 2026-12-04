@@ -14,6 +14,8 @@ import io.github.sidd065.agentcompanion.core.SessionExtras
 import io.github.sidd065.agentcompanion.core.SessionSummary
 import io.github.sidd065.agentcompanion.core.ShareInfo
 import io.github.sidd065.agentcompanion.BuildConfig
+import io.github.sidd065.agentcompanion.desktop.CAP_DESKTOP
+import io.github.sidd065.agentcompanion.desktop.DesktopInfo
 import io.github.sidd065.agentcompanion.core.CustomModel
 import io.github.sidd065.agentcompanion.core.DeviceKeys
 import io.github.sidd065.agentcompanion.core.Project
@@ -75,6 +77,9 @@ class HostConnection(
     val terms: StateFlow<List<Term>> = _terms
     private val _hello = MutableStateFlow<JsonObject?>(null)
     val hello: StateFlow<JsonObject?> = _hello
+    private val _desktop = MutableStateFlow<DesktopInfo?>(null)
+    /** What the computer last said about its graphical desktop: when asked ([refreshDesktop]) or by itself. */
+    val desktop: StateFlow<DesktopInfo?> = _desktop
     private val _agents = MutableStateFlow<List<AgentProfile>>(emptyList())
     val agents: StateFlow<List<AgentProfile>> = _agents
     private val _projects = MutableStateFlow<List<Project>>(emptyList())
@@ -124,6 +129,7 @@ class HostConnection(
         }
         scope.launch { refreshTerms() }
         scope.launch { runCatching { refreshProjects() } }
+        scope.launch { runCatching { refreshDesktop() } }
         scope.launch { catchUpNotifications() }
         scope.launch { runCatching { onConnectedHook(this@HostConnection) } }
     }
@@ -192,6 +198,9 @@ class HostConnection(
             }
             "terms.changed" -> {
                 runCatching { _terms.value = ev.data.decode(ListSerializer(Term.serializer())) }
+            }
+            "desktop.changed" -> {
+                runCatching { _desktop.value = ev.data.decode(DesktopInfo.serializer()) }
             }
             "projects.changed" -> {
                 runCatching { _projects.value = ev.data.decode(ListSerializer(Project.serializer())) }
@@ -278,6 +287,17 @@ class HostConnection(
     /** Sends a guest's waiting message on to the agent, or discards it. */
     suspend fun shareProposal(sessionId: String, id: String, send: Boolean) {
         rpc.call("share.proposal", params { put("sessionId", sessionId); put("id", id); put("send", send) })
+    }
+
+    /** Asks the computer about its desktop. Null from a daemon that knows nothing of desktops. */
+    suspend fun refreshDesktop(): DesktopInfo? {
+        if (!hasCapability(CAP_DESKTOP)) {
+            _desktop.value = null
+            return null
+        }
+        val info = rpc.call("desktop.info", timeoutMs = 20_000).decode(DesktopInfo.serializer())
+        _desktop.value = info
+        return info
     }
 
     fun hasCapability(cap: String): Boolean {

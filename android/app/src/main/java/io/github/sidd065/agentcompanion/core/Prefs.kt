@@ -55,6 +55,14 @@ data class AppSettings(
     val recentCodexModels: List<String> = emptyList(),
     /** Agent preselected for new sessions and terminals. */
     val defaultAgent: String = "agy",
+    /** A remote desktop: what a finger is ("touch": on the screen itself, "trackpad": a laptop's touchpad). */
+    val desktopTouchMode: String = "touch",
+    /** A remote desktop: how sharp and how heavy its pictures are (high|balanced|low). */
+    val desktopQuality: String = "balanced",
+    /** A remote desktop: what is copied there is on this device's clipboard too. */
+    val desktopShareClipboard: Boolean = true,
+    /** A remote desktop whose screen is made to measure takes the shape of this device's screen. */
+    val desktopFollowSize: Boolean = true,
 ) {
     val activeHost: HostConfig? get() = hosts.firstOrNull { it.id == activeHostId } ?: hosts.firstOrNull()
 
@@ -180,6 +188,10 @@ class Prefs(
         val customCodexModels = stringPreferencesKey("custom_codex_models")
         val recentCodexModels = stringPreferencesKey("recent_codex_models")
         val defaultAgent = stringPreferencesKey("default_agent")
+        val desktopTouch = stringPreferencesKey("desktop_touch_mode")
+        val desktopQuality = stringPreferencesKey("desktop_quality")
+        val desktopClipboard = booleanPreferencesKey("desktop_share_clipboard")
+        val desktopFollowSize = booleanPreferencesKey("desktop_follow_size")
     }
 
     private val hostsSer = ListSerializer(HostConfig.serializer())
@@ -221,6 +233,10 @@ class Prefs(
         customCodexModels = p[K.customCodexModels]?.let { runCatching { AppJson.decodeFromString(customModelsSer, it) }.getOrNull() } ?: emptyList(),
         recentCodexModels = p[K.recentCodexModels]?.let { runCatching { AppJson.decodeFromString(stringListSer, it) }.getOrNull() } ?: emptyList(),
         defaultAgent = p[K.defaultAgent] ?: "agy",
+        desktopTouchMode = p[K.desktopTouch] ?: "touch",
+        desktopQuality = p[K.desktopQuality] ?: "balanced",
+        desktopShareClipboard = p[K.desktopClipboard] ?: true,
+        desktopFollowSize = p[K.desktopFollowSize] ?: true,
     )
 
     private val _flow = MutableStateFlow(runBlocking { read(store.data.first()) })
@@ -268,6 +284,10 @@ class Prefs(
             p[K.customCodexModels] = AppJson.encodeToString(customModelsSer, n.customCodexModels)
             p[K.recentCodexModels] = AppJson.encodeToString(stringListSer, n.recentCodexModels)
             p[K.defaultAgent] = n.defaultAgent
+            p[K.desktopTouch] = n.desktopTouchMode
+            p[K.desktopQuality] = n.desktopQuality
+            p[K.desktopClipboard] = n.desktopShareClipboard
+            p[K.desktopFollowSize] = n.desktopFollowSize
         }
         _flow.value = read(updated)
     }

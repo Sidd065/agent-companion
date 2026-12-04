@@ -155,6 +155,7 @@ abstract class PhoneScreenTestBase {
                 ROUTE_TERM_TEXT,
                 arguments = listOf(navArgument("tid") { type = NavType.StringType }, navArgument("sp") { type = NavType.IntType; defaultValue = 12 }, hArg),
             ) { Themed(nav) { TerminalTextScreen(termId = it.arguments?.getString("tid").orEmpty(), fontSp = it.arguments?.getInt("sp") ?: 12) } }
+            composable(ROUTE_DESKTOP, arguments = listOf(hArg)) { Themed(nav) { Text("opened the desktop", Modifier.testTag("opened-desktop")) } }
             composable(
                 ROUTE_CHAT,
                 arguments = listOf(navArgument("sid") { type = NavType.StringType }, navArgument("prefill") { type = NavType.StringType; defaultValue = "" }, hArg),
@@ -178,6 +179,15 @@ abstract class PhoneScreenTestBase {
         val base = windows.first()
         val bmp = Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888)
         composeRule.runOnUiThread {
+            // A surface for video cannot be drawn into a picture like this one (and has nothing on it here:
+            // there is no video decoder in these tests). It sits out.
+            val surfaces = ArrayList<View>()
+            fun collect(v: View) {
+                if (v is android.view.TextureView && v.visibility == View.VISIBLE) surfaces += v
+                if (v is ViewGroup) for (i in 0 until v.childCount) collect(v.getChildAt(i))
+            }
+            windows.forEach { collect(it) }
+            surfaces.forEach { it.visibility = View.INVISIBLE }
             val canvas = Canvas(bmp)
             for (v in windows) {
                 val lp = v.layoutParams as? WindowManager.LayoutParams
@@ -191,6 +201,7 @@ abstract class PhoneScreenTestBase {
                 v.draw(canvas)
                 canvas.restore()
             }
+            surfaces.forEach { it.visibility = View.VISIBLE }
         }
         FileOutputStream(File(outDir, name)).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         return bmp

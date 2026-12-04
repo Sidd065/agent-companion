@@ -51,7 +51,11 @@ internal class TestDaemon private constructor(
     val version: String,
 ) {
     companion object {
-        fun start(daemonBinary: File? = null): TestDaemon {
+        /**
+         * @param extraEnv more of the daemon's surroundings, on top of the usual ones (for instance a test
+         *   screen that starts locked).
+         */
+        fun start(daemonBinary: File? = null, extraEnv: Map<String, String> = emptyMap()): TestDaemon {
             val userHome = System.getProperty("user.home")!!
             // Not under /tmp: unix socket paths are limited to 108 bytes.
             val tmp = File(userHome, ".cache/agc-td-" + UUID.randomUUID().toString().take(6)).apply { mkdirs() }
@@ -96,7 +100,9 @@ internal class TestDaemon private constructor(
                 "AGENTC_DESKTOP" to "on",
                 "AGENTC_DESKTOP_FAKE" to "1280x720",
                 "AGENTC_DESKTOP_FAKE_LOG" to File(tmp, "desktop-events.jsonl").absolutePath,
-            )
+                // A screen is let go of (and locked again) sooner than the eight seconds of a real daemon.
+                "AGENTC_DESKTOP_LINGER" to "1200ms",
+            ) + extraEnv
             fun run(vararg args: String): Pair<Int, String> {
                 val p = ProcessBuilder(agentc.absolutePath, *args).apply { environment().putAll(env) }.redirectErrorStream(true).start()
                 val out = p.inputStream.bufferedReader().readText()
@@ -147,6 +153,15 @@ internal class TestDaemon private constructor(
     fun goAway() {
         process.destroy()
         if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(3, TimeUnit.SECONDS)
+    }
+
+    /** What the daemon's test screen was told so far (see daemon/internal/desktop/fake.go), one thing per entry. */
+    fun desktopEvents(): List<kotlinx.serialization.json.JsonObject> {
+        val f = File(tmp, "desktop-events.jsonl")
+        if (!f.exists()) return emptyList()
+        return f.readLines().filter { it.isNotBlank() }.mapNotNull { line ->
+            runCatching { io.github.sidd065.agentcompanion.core.AppJson.parseToJsonElement(line).jsonObject }.getOrNull()
+        }
     }
 
     /** The end of the daemon's own log, for a failing test to show. */

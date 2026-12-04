@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DesktopWindows
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Link
@@ -78,6 +79,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -135,6 +137,12 @@ fun TerminalsScreen() {
     var killing by remember { mutableStateOf<Pair<HostConnection, Term>?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     LaunchedEffect(conns) { conns.forEach { c -> runCatching { c.refreshTerms() } } }
+    // The computers' graphical desktops, where they have one: above the terminals, which are the other way in.
+    LaunchedEffect(conns) { conns.forEach { c -> launch { runCatching { c.refreshDesktop() } } } }
+    val desktops = conns.mapNotNull { c ->
+        val d by androidx.compose.runtime.key(c.config.id) { c.desktop.collectAsState() }
+        d?.takeIf { it.available || it.locked || it.kind.isNotBlank() }?.let { c to it }
+    }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Terminals") }) },
         bottomBar = { BottomTabs(nav) },
@@ -147,13 +155,42 @@ fun TerminalsScreen() {
                 refreshing = true
                 scope.launch { conns.forEach { c -> runCatching { c.refreshTerms() } }; refreshing = false }
             }, modifier = Modifier.fillMaxSize()) {
-                if (terms.isEmpty()) {
+                if (terms.isEmpty() && desktops.isEmpty()) {
                     EmptyState(Icons.Outlined.Terminal, "No terminals", "Open a shell, agy, Claude Code or Codex on ${if (multi) "any of your computers" else conn.config.label}. On a computer, run `agyr` to start agy in a terminal you can pick up here.")
                 } else {
                     // Newest first, from the top, also when the newest are on a computer that answered later.
                     val listState = rememberLazyListState()
                     KeepListAtTop(listState, terms)
                     LazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(bottom = 96.dp)) {
+                        items(desktops, key = { "desktop-" + it.first.config.id }) { (dc, d) ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { nav.navigate(Routes.desktop(host = dc.config.id)) }.padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("desktop-row-${dc.config.id}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Outlined.DesktopWindows, null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (multi) "Desktop of ${dc.config.label}" else "Desktop", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (d.locked) { Spacer(Modifier.width(6.dp)); Pill("locked", LocalExtra.current.warning) }
+                                        if (d.viewers > 0) { Spacer(Modifier.width(6.dp)); Pill(if (d.viewers == 1) "1 looking" else "${d.viewers} looking", LocalExtra.current.running) }
+                                    }
+                                    Text(
+                                        desktopRowLine(d),
+                                        style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                        if (desktops.isNotEmpty() && terms.isEmpty()) {
+                            item(key = "no-terminals") {
+                                Text(
+                                    "No terminals. Open a shell, agy, Claude Code or Codex with the button below.",
+                                    style = MaterialTheme.typography.bodySmall, color = LocalExtra.current.muted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
+                                )
+                            }
+                        }
                         items(terms, key = { it.first.config.id + it.second.id }) { (tc, t) ->
                             val home = tc.rememberHomeDir()
                             Box {
@@ -325,6 +362,13 @@ fun NewTerminalSheet(onDismiss: () -> Unit, hostPicker: @Composable () -> Unit =
     }
     if (picking) DirectoryPicker(conn, cwd, onDismiss = { picking = false }) { cwd = it; picking = false }
     if (flagsOpen) io.github.sidd065.agentcompanion.ui.components.AgentFlagsSheet(kind, conn, onDismiss = { flagsOpen = false })
+}
+
+/** What the list says under a computer's desktop: what it is, or why it cannot be shown. */
+internal fun desktopRowLine(d: io.github.sidd065.agentcompanion.desktop.DesktopInfo): String = when {
+    d.locked -> listOf(d.name.ifBlank { "Its screen" }, "the screen is locked").joinToString(" · ")
+    d.available -> listOfNotNull(d.name.ifBlank { null }, "see and use its screen").joinToString(" · ")
+    else -> d.problem.ifBlank { "cannot be shown right now" }
 }
 
 private data class XKey(val label: String, val keyCode: Int = 0, val text: String? = null, val mod: String? = null)

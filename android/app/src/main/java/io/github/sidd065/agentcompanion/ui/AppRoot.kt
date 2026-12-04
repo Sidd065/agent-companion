@@ -198,6 +198,8 @@ object Routes {
     fun text(key: String) = "text/$key"
     fun select(key: String) = "select/$key"
     fun asides(sessionId: String, host: String? = null) = "asides/$sessionId?${h(host)}"
+    /** The graphical desktop of a computer. */
+    fun desktop(host: String? = null) = "desktop?${h(host)}"
 }
 
 internal const val ROUTE_FOLDER = "folder?path={path}&h={h}"
@@ -208,6 +210,7 @@ internal const val ROUTE_TERM = "term/{tid}?h={h}"
 internal const val ROUTE_TERM_TEXT = "termtext/{tid}?sp={sp}&h={h}"
 internal const val ROUTE_DIFF = "diff/{sid}?path={path}&h={h}"
 internal const val ROUTE_ARTIFACT = "artifact/{sid}?path={path}&h={h}"
+internal const val ROUTE_DESKTOP = "desktop?h={h}"
 
 /** Provides [hostId] (blank = the selected host) to a host-scoped screen. */
 @Composable
@@ -430,6 +433,11 @@ private fun MainNav(nav: NavHostController, settings: AppSettings) {
         ) {
             HostScope(it.arguments?.getString("h")) {
                 io.github.sidd065.agentcompanion.ui.chat.ArtifactScreen(sessionId = it.arguments.navString("sid"), path = it.arguments.navString("path"))
+            }
+        }
+        composable(ROUTE_DESKTOP, arguments = listOf(hArg)) {
+            HostScope(it.arguments?.getString("h")) {
+                androidx.compose.runtime.key(LocalHostId.current) { io.github.sidd065.agentcompanion.ui.desktop.DesktopScreen() }
             }
         }
         composable("text/{key}", arguments = listOf(navArgument("key") { type = NavType.StringType })) {

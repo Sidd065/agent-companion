@@ -57,6 +57,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -293,6 +294,26 @@ fun ManageScreen() {
                     )
                 }
                 Text("Pair another phone with `agentc pair` on ${conn.config.label}.", style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
+            }
+
+            // The computer's graphical desktop
+            val desk by conn.desktop.collectAsState()
+            LaunchedEffect(conn.config.id, reload) { runCatching { conn.refreshDesktop() } }
+            desk?.let { d ->
+                Block("Desktop", action = {
+                    if (d.available || d.locked) TextButton(onClick = { nav.navigate(io.github.sidd065.agentcompanion.ui.Routes.desktop(host = conn.config.id)) }, modifier = Modifier.testTag("host-desktop-open")) { Text("Open") }
+                }) {
+                    Text(
+                        when {
+                            d.locked -> "${d.name.ifBlank { "The desktop" }} of ${conn.config.label}. Its screen is locked; it can be unlocked from here."
+                            d.available -> "${d.name.ifBlank { "The desktop" }} of ${conn.config.label}: see its screen and use it from this device." +
+                                if (d.viewers > 0) " ${if (d.viewers == 1) "One device is" else "${d.viewers} devices are"} looking at it now." else ""
+                            else -> d.problem.ifBlank { "${conn.config.label} has no desktop to show." }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (!d.available && d.hint.isNotBlank()) Text(d.hint, style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
+                }
             }
 
             // Share links: sessions that someone who is not paired can open in a browser
