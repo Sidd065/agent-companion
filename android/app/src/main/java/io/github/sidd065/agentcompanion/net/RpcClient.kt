@@ -37,7 +37,14 @@ data class ServerEvent(val name: String, val data: JsonElement)
 
 sealed interface ConnState {
     data object Idle : ConnState
-    data class Connecting(val attempt: Int, val lastError: String?) : ConnState
+
+    /**
+     * [quiet]: the connection is being made again just after it dropped, or just after the app came back to the
+     * front, and has not taken long yet. Phones cut the network of an app that is not in front (some within
+     * seconds), so this happens on almost every switch between apps; it is news only when it takes a while.
+     * It turns false after [RpcClient.QUIET_MS].
+     */
+    data class Connecting(val attempt: Int, val lastError: String?, val quiet: Boolean = false) : ConnState
     data class Connected(val hello: JsonObject) : ConnState
     data class Failed(val error: String) : ConnState
 }
@@ -66,15 +73,82 @@ class RpcClient(
     private val wake = MutableStateFlow(0)
     @Volatile private var running = false
 
+    /** Until when a connection being made again is not worth a banner (wall clock, ms). */
+    @Volatile private var quietUntil = 0L
 
+    /** The next try goes at once, without the wait between tries. */
+    @Volatile private var noWait = false
+    private var loudJob: Job? = null
+
+    /** A drop, or the app coming back, from now: QUIET_MS before it is said. */
+    private fun hush() {
+        quietUntil = System.currentTimeMillis() + QUIET_MS
+    }
+
+    private fun connecting(attempt: Int, err: String?): ConnState.Connecting {
+        val left = quietUntil - System.currentTimeMillis()
+        if (left > 0) {
+            loudJob?.cancel()
+            loudJob = scope.launch {
+                delay(left)
+                val s = _state.value
+                if (s is ConnState.Connecting && s.quiet) _state.value = s.copy(quiet = false)
+            }
+        }
+        return ConnState.Connecting(attempt, err, quiet = left > 0)
+    }
+
+
+    /** Starts connecting; for a client that is running already, the same as [resume]. */
     fun start() {
-        if (running) return
+        if (running) {
+            resume()
+            return
+        }
         running = true
+        hush()
         loop = scope.launch { connectLoop() }
+    }
+
+    /**
+     * The app is in front again. A connection that dropped while it was not is made again at once, not after
+     * the wait between tries it may be in (up to half a minute after several failed tries in the background),
+     * and quietly while that is quick. One that seems to be there is asked whether it still is: after a while
+     * away a connection can be dead without anything having said so, and every call on it would wait for
+     * nothing.
+     */
+    fun resume() {
+        if (!running) return
+        when (val s = _state.value) {
+            is ConnState.Connecting -> {
+                hush()
+                _state.value = connecting(s.attempt, s.lastError)
+                noWait = true
+                wake.value++
+            }
+            is ConnState.Connected -> probe()
+            else -> {}
+        }
+    }
+
+    /** Asks the daemon whether this connection still carries anything; makes a new one at once when not. */
+    private fun probe() {
+        val socket = ws ?: return
+        scope.launch {
+            val alive = runCatching { callRaw("ping", null, PROBE_MS) }.isSuccess
+            if (!alive && ws === socket && _state.value is ConnState.Connected) {
+                Log.i("RpcClient", "${host.label}: no answer on the connection; making a new one")
+                hush()
+                noWait = true
+                socket.cancel()
+            }
+        }
     }
 
     fun stop() {
         running = false
+        noWait = false
+        loudJob?.cancel()
         loop?.cancel()
         loop = null
         ws?.close()
@@ -87,8 +161,11 @@ class RpcClient(
     fun reconnectNow() {
         val s = _state.value
         if (s is ConnState.Connected) {
-            // Probe: a dead socket will fail quickly and trigger the loop.
-            ws?.sendText("""{"id":0,"method":"ping"}""")
+            // A connection over the network that went away stays open on this side until something is sent
+            // on it and gets no answer.
+            probe()
+        } else {
+            noWait = true
         }
         wake.value++
     }
@@ -98,7 +175,7 @@ class RpcClient(
         var lastErr: String? = null
         while (scope.isActive && running) {
             attempt++
-            _state.value = ConnState.Connecting(attempt, lastErr)
+            _state.value = connecting(attempt, lastErr)
             val keys = runCatching { keyPairProvider(host) }.getOrElse {
                 _state.value = ConnState.Failed("This phone's key for ${host.label} is unavailable (${it.message}). Pair again.")
                 return
@@ -130,6 +207,9 @@ class RpcClient(
                 if (hello2.isSuccess) {
                     _state.value = ConnState.Connected(hello2.getOrThrow().jsonObject)
                     lastErr = closed.await()
+                    // It was there and dropped: tried again at once, and said only if that takes a while.
+                    hush()
+                    noWait = true
                 } else {
                     lastErr = hello2.exceptionOrNull()?.message
                     socket.cancel()
@@ -149,10 +229,14 @@ class RpcClient(
             failPending(lastErr ?: "disconnected")
             if (!running) break
             Log.i("RpcClient", "${host.label}: disconnected: $lastErr")
-            _state.value = ConnState.Connecting(attempt + 1, lastErr)
-            val backoff = (1000L shl minOf(attempt, 5)).coerceAtMost(30_000)
-            val w = wake.value
-            withTimeoutOrNull(backoff) { wake.first { it != w } }
+            _state.value = connecting(attempt + 1, lastErr)
+            if (noWait) {
+                noWait = false
+            } else {
+                val backoff = (1000L shl minOf(attempt, 5)).coerceAtMost(30_000)
+                val w = wake.value
+                withTimeoutOrNull(backoff) { wake.first { it != w } }
+            }
         }
     }
 
@@ -219,4 +303,12 @@ class RpcClient(
     }
 
     val isConnected: Boolean get() = _state.value is ConnState.Connected
+
+    companion object {
+        /** How long a connection may take to be back before a banner says it is gone. */
+        const val QUIET_MS = 4_000L
+
+        /** How long a connection that seems to be there has to answer when the app comes back. */
+        const val PROBE_MS = 3_000L
+    }
 }

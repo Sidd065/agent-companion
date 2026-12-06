@@ -30,6 +30,36 @@ import java.util.concurrent.atomic.AtomicLong
 
 enum class DownloadStatus { Running, Done, Failed, Cancelled }
 
+enum class UploadStatus { Queued, Running, Done, Failed, Cancelled }
+
+/**
+ * A file from the phone on its way to a computer. Uploads of one pick share a [batch] and go one after the
+ * other; they go on when the screen that started them is left.
+ */
+data class UploadTask(
+    val id: Long,
+    val batch: Long,
+    val hostId: String,
+    val dir: String,
+    val fileName: String,
+    /** Its size, or -1 when the phone does not say. */
+    val totalBytes: Long = -1L,
+    val doneBytes: Long = 0L,
+    val status: UploadStatus = UploadStatus.Queued,
+    val error: String? = null,
+    val startedAt: Long = 0L,
+    val endedAt: Long = 0L,
+) {
+    val fraction: Float?
+        get() = if (totalBytes > 0L) (doneBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
+
+    val finished: Boolean get() = status == UploadStatus.Done || status == UploadStatus.Failed || status == UploadStatus.Cancelled
+
+    /** Bytes a second so far. */
+    fun speed(now: Long = System.currentTimeMillis()): Long =
+        if (status == UploadStatus.Running && startedAt > 0L && now - startedAt >= 300L) doneBytes * 1000L / (now - startedAt) else 0L
+}
+
 data class DownloadResult(
     val uri: Uri?,
     val displayPath: String,
@@ -60,6 +90,11 @@ object FileTransfer {
     private val jobs = ConcurrentHashMap<Long, Job>()
     private val _downloads = MutableStateFlow<List<DownloadTask>>(emptyList())
     val downloads: StateFlow<List<DownloadTask>> = _downloads
+    private val _uploads = MutableStateFlow<List<UploadTask>>(emptyList())
+    val uploads: StateFlow<List<UploadTask>> = _uploads
+
+    /** The computer and folder of each upload that has arrived, for a list of that folder to show it. */
+    val uploaded = kotlinx.coroutines.flow.MutableSharedFlow<Pair<String, String>>(extraBufferCapacity = 32)
 
     private val extraMimeByExt = mapOf(
         "apk" to "application/vnd.android.package-archive",
@@ -101,27 +136,105 @@ object FileTransfer {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
-    /** Uploads a phone document to a directory on the host. Returns the remote path. */
-    suspend fun upload(ctx: Context, conn: HostConnection, uri: Uri, dir: String, overwrite: Boolean = false): String = withContext(Dispatchers.IO) {
-        val cr = ctx.contentResolver
-        var name = "upload"
+    /** The name and size of a document on the phone (-1 when it does not say). */
+    fun describe(ctx: Context, uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "upload"
         var size = -1L
-        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) {
-                name = c.getString(0) ?: name
-                size = if (c.isNull(1)) -1 else c.getLong(1)
+        runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    name = c.getString(0) ?: name
+                    size = if (c.isNull(1)) -1 else c.getLong(1)
+                }
             }
         }
+        if (size < 0 && uri.scheme == "file") uri.path?.let { size = File(it).length() }
+        return name to size
+    }
+
+    /** Uploads a phone document to a directory on the host. Returns the remote path. */
+    suspend fun upload(
+        ctx: Context,
+        conn: HostConnection,
+        uri: Uri,
+        dir: String,
+        overwrite: Boolean = false,
+        onProgress: (Long) -> Unit = {},
+    ): String = withContext(Dispatchers.IO) {
+        val name = describe(ctx, uri).first
         val target = dir.trimEnd('/') + "/" + name
-        val input = cr.openInputStream(uri) ?: throw IOException("can't read $name")
+        val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("can't read $name")
         try {
-            input.use { conn.upload(target, it, overwrite) }
+            input.use { conn.upload(target, it, overwrite, onProgress) }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             if (e.message?.contains("file exists") == true) throw IOException("$name already exists")
             throw e
         }
-        @Suppress("UNUSED_VARIABLE") val ignored = size
         target
+    }
+
+    /**
+     * Sends documents of the phone to a folder on a computer, one after the other, in the app's own scope: they
+     * go on when the screen is left. Returns the batch, for [cancelUploads].
+     */
+    fun startUploads(ctx: Context, conn: HostConnection, uris: List<Uri>, dir: String): Long {
+        val appCtx = ctx.applicationContext
+        val scope: CoroutineScope = runCatching { appCtx.graph.scope }.getOrElse { conn.scope }
+        val batch = nextId.getAndIncrement()
+        val tasks = uris.map { u ->
+            val (name, size) = describe(appCtx, u)
+            UploadTask(id = nextId.getAndIncrement(), batch = batch, hostId = conn.config.id, dir = dir, fileName = name, totalBytes = size)
+        }
+        // What finished before is replaced by the new pick; what is still going stays.
+        _uploads.update { list -> list.filter { !it.finished } + tasks }
+        scope.launch {
+            for ((task, uri) in tasks.zip(uris)) {
+                if (_uploads.value.firstOrNull { it.id == task.id }?.status != UploadStatus.Queued) continue
+                updateUpload(task.id) { it.copy(status = UploadStatus.Running, startedAt = System.currentTimeMillis()) }
+                val job = launch {
+                    try {
+                        upload(appCtx, conn, uri, dir) { done -> updateUpload(task.id) { it.copy(doneBytes = done) } }
+                        updateUpload(task.id) {
+                            it.copy(status = UploadStatus.Done, doneBytes = maxOf(it.doneBytes, it.totalBytes), endedAt = System.currentTimeMillis())
+                        }
+                        uploaded.tryEmit(conn.config.id to dir)
+                    } catch (ce: CancellationException) {
+                        updateUpload(task.id) { it.copy(status = UploadStatus.Cancelled, endedAt = System.currentTimeMillis()) }
+                        throw ce
+                    } catch (t: Throwable) {
+                        val msg = t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
+                        updateUpload(task.id) { it.copy(status = UploadStatus.Failed, error = msg, endedAt = System.currentTimeMillis()) }
+                    }
+                }
+                uploadJobs[task.id] = job
+                job.join()
+                uploadJobs.remove(task.id)
+            }
+        }
+        return batch
+    }
+
+    /** Stops what of a batch has not arrived yet: the file on its way, and those after it. */
+    fun cancelUploads(batch: Long) {
+        _uploads.value.filter { it.batch == batch && !it.finished }.forEach { t ->
+            if (t.status == UploadStatus.Queued) {
+                updateUpload(t.id) { it.copy(status = UploadStatus.Cancelled, endedAt = System.currentTimeMillis()) }
+            }
+            uploadJobs.remove(t.id)?.cancel()
+        }
+    }
+
+    /** Takes a batch that has finished off the screen. */
+    fun dismissUploads(batch: Long) {
+        _uploads.update { list -> list.filterNot { it.batch == batch && it.finished } }
+    }
+
+    private val uploadJobs = ConcurrentHashMap<Long, Job>()
+
+    private fun updateUpload(id: Long, fn: (UploadTask) -> UploadTask) {
+        _uploads.update { list -> list.map { if (it.id == id) fn(it) else it } }
     }
 
     internal fun cachePathHash(path: String): String =
@@ -406,6 +519,9 @@ object FileTransfer {
         jobs.values.forEach { it.cancel() }
         jobs.clear()
         _downloads.value = emptyList()
+        uploadJobs.values.forEach { it.cancel() }
+        uploadJobs.clear()
+        _uploads.value = emptyList()
     }
 
     private fun updateTask(id: Long, fn: (DownloadTask) -> DownloadTask) {

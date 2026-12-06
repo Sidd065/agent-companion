@@ -62,6 +62,9 @@ class App : Application() {
 
 val Context.graph: AppGraph get() = (applicationContext as App).graph
 
+/** How long the connections are kept after the app has left the front (without the background connection). */
+const val BACKGROUND_GRACE_MS = 5 * 60_000L
+
 /** Process-wide singletons and connection lifecycle. */
 class AppGraph(val app: Application) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -160,8 +163,10 @@ class AppGraph(val app: Application) {
                     } else {
                         stopService()
                         stopJob?.cancel()
+                        // A grace period: someone who switches to another app and back within it finds the
+                        // computers still there (where the phone lets the app keep its connections that long).
                         stopJob = scope.launch {
-                            delay(60_000)
+                            delay(BACKGROUND_GRACE_MS)
                             conns.values.forEach { it.stop() }
                         }
                     }

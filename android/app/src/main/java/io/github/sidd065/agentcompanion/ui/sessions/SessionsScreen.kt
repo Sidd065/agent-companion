@@ -199,7 +199,8 @@ fun ConnectionBanner(conn: HostConnection) {
     val ctx = LocalContext.current
     val text = when (val s = st) {
         is ConnState.Connected -> return
-        is ConnState.Connecting -> reconnectingText(conn.config.label, s.attempt, s.lastError)
+        // (Made again just after a drop or a switch back to the app, and quickly so far: no banner for that.)
+        is ConnState.Connecting -> if (s.quiet) return else reconnectingText(conn.config.label, s.attempt, s.lastError)
         is ConnState.Failed -> s.error
         ConnState.Idle -> "Not connected"
     }

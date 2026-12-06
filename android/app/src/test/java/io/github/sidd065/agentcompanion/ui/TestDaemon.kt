@@ -150,6 +150,18 @@ internal class TestDaemon private constructor(
      * The computer becomes unreachable: the daemon stops. Its state, its terminals and this phone's pairing
      * stay, as they do when the real service restarts or the network drops.
      */
+    /**
+     * The computer stops answering without anything being closed: what a connection is like when the network
+     * under it went away, or the phone held the app while it was not in front. [unpause] ends it.
+     */
+    fun pause() {
+        ProcessBuilder("kill", "-STOP", process.pid().toString()).start().waitFor(5, TimeUnit.SECONDS)
+    }
+
+    fun unpause() {
+        ProcessBuilder("kill", "-CONT", process.pid().toString()).start().waitFor(5, TimeUnit.SECONDS)
+    }
+
     fun goAway() {
         process.destroy()
         if (!process.waitFor(5, TimeUnit.SECONDS)) process.destroyForcibly().waitFor(3, TimeUnit.SECONDS)

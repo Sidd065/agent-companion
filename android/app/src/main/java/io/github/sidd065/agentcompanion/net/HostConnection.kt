@@ -66,7 +66,12 @@ class HostConnection(
     private val keyPairProvider: (HostConfig) -> Noise.KeyPair = DeviceKeys::keyPair,
     private val onHostUrl: (hostId: String, url: String) -> Unit = { _, _ -> },
 ) {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    // What fails in a call made in passing (a list refreshed after connecting, say) is written down, not thrown
+    // on: the connection that call went out on may already be gone, and an exception nobody catches ends the app.
+    val scope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default +
+            kotlinx.coroutines.CoroutineExceptionHandler { _, e -> Log.w("Host", "${config.label}: ${e.message}") },
+    )
     val rpc = RpcClient(config, http, scope, deviceName, keyPairProvider)
     private val deviceName = deviceName
 
@@ -127,7 +132,7 @@ class HostConnection(
         if (_agents.value.any { it.id == "codex" && it.available }) {
             scope.launch { runCatching { fetchProviderModels("codex", refresh = false) } }
         }
-        scope.launch { refreshTerms() }
+        scope.launch { runCatching { refreshTerms() } }
         scope.launch { runCatching { refreshProjects() } }
         scope.launch { runCatching { refreshDesktop() } }
         scope.launch { catchUpNotifications() }
@@ -441,7 +446,10 @@ class HostConnection(
             }
             return rpc.call("fs.uploadFinish", params { put("id", id) }).jsonObject
         } catch (e: Exception) {
-            runCatching { rpc.call("fs.uploadAbort", params { put("id", id) }) }
+            // Also when the upload was cancelled: the daemon is told, in a coroutine that is not cancelled itself.
+            withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching { rpc.call("fs.uploadAbort", params { put("id", id) }, timeoutMs = 10_000, connectWaitMs = 2_000) }
+            }
             throw e
         }
     }

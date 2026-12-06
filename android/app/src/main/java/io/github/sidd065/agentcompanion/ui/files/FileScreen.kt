@@ -3,6 +3,12 @@ package io.github.sidd065.agentcompanion.ui.files
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -425,19 +431,77 @@ private fun CodeView(text: String, lang: String?, wrap: Boolean, truncated: Bool
     }
 }
 
+/** The longest side a picture is decoded at when zoomed in: about what a phone draws in one piece. */
+private const val FULL_RES_MAX = 4096
+
+/**
+ * A picture that can be zoomed into (two fingers, or a double tap) and moved about. It is shown at the size of
+ * the screen at first; once zoomed in, a copy at the size it really has (up to [FULL_RES_MAX] on its longest
+ * side) is put over it, so that zooming in shows the picture's detail, not the screen-sized copy made larger.
+ * The bytes come once: the second decode reuses them (RemoteImageFetcher). Its semantics say the size of the
+ * copy on show, for tests.
+ */
 @Composable
-private fun ZoomableImage(url: Any) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+internal fun ZoomableImage(model: Any) {
+    val ctx = LocalContext.current
+    var scale by remember(model) { mutableFloatStateOf(1f) }
+    var offset by remember(model) { mutableStateOf(Offset.Zero) }
+    var box by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    var sharp by remember(model) { mutableStateOf(false) }
+    var shown by remember(model) { mutableStateOf("") }
+    // (Moved only as far as the picture reaches: it is scaled about the middle of the box.)
+    fun keepIn(o: Offset, s: Float): Offset {
+        val mx = (s - 1f) * box.width / 2f
+        val my = (s - 1f) * box.height / 2f
+        return Offset(o.x.coerceIn(-mx, mx), o.y.coerceIn(-my, my))
+    }
     val state = rememberTransformableState { zoom, pan, _ ->
         scale = (scale * zoom).coerceIn(1f, 8f)
-        offset = if (scale == 1f) Offset.Zero else offset + pan
+        offset = if (scale == 1f) Offset.Zero else keepIn(offset + pan, scale)
+        if (scale > 1.2f) sharp = true
     }
-    Box(Modifier.fillMaxSize().transformable(state), contentAlignment = Alignment.Center) {
+    val layer = Modifier.fillMaxSize().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y)
+    val sizeOf = { st: coil3.compose.AsyncImagePainter.State.Success -> "${st.result.image.width}x${st.result.image.height}" }
+    Box(
+        Modifier.fillMaxSize()
+            .onSizeChanged { box = it }
+            .pointerInput(model) {
+                detectTapGestures(onDoubleTap = { p ->
+                    if (scale > 1f) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    } else {
+                        // Zoomed in where the finger is.
+                        val s = 2.5f
+                        val c = Offset(box.width / 2f, box.height / 2f)
+                        scale = s
+                        offset = keepIn((p - c) * (1f - s), s)
+                        sharp = true
+                    }
+                })
+            }
+            .transformable(state)
+            .semantics { stateDescription = shown }
+            .testTag("zoomable-image"),
+        contentAlignment = Alignment.Center,
+    ) {
         AsyncImage(
-            model = url, contentDescription = null,
-            modifier = Modifier.fillMaxWidth().graphicsLayer(scaleX = scale, scaleY = scale, translationX = offset.x, translationY = offset.y),
+            model = model, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = layer,
+            onSuccess = { if (!sharp || shown.isEmpty()) shown = sizeOf(it) },
         )
+        if (sharp) {
+            val full = remember(model) {
+                coil3.request.ImageRequest.Builder(ctx).data(model)
+                    .size(FULL_RES_MAX, FULL_RES_MAX)
+                    .precision(coil3.size.Precision.INEXACT)
+                    .build()
+            }
+            AsyncImage(
+                model = full, contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                modifier = layer.testTag("zoomable-image-full"),
+                onSuccess = { shown = sizeOf(it) },
+            )
+        }
     }
 }
 

@@ -19,14 +19,56 @@ import java.io.IOException
  */
 data class RemoteImage(val hostId: String, val path: String? = null, val attachment: String? = null)
 
+/**
+ * The bytes of the pictures fetched in the last two minutes, so that one decoded again at another size (zoomed
+ * into, ZoomableImage) is not fetched again over the network. Small, and short-lived: a picture that changed on
+ * the computer is fetched anew soon enough.
+ */
+internal object RecentImageBytes {
+    private const val MAX_BYTES = 64L shl 20
+    private const val KEEP_MS = 120_000L
+
+    private class Entry(val bytes: ByteArray, val at: Long)
+
+    private val map = LinkedHashMap<String, Entry>(8, 0.75f, true)
+    private var total = 0L
+
+    @Synchronized
+    fun get(key: String): ByteArray? {
+        val e = map[key] ?: return null
+        if (System.currentTimeMillis() - e.at > KEEP_MS) {
+            map.remove(key)
+            total -= e.bytes.size
+            return null
+        }
+        return e.bytes
+    }
+
+    @Synchronized
+    fun put(key: String, bytes: ByteArray) {
+        if (bytes.size > MAX_BYTES / 2) return
+        map.remove(key)?.let { total -= it.bytes.size }
+        map[key] = Entry(bytes, System.currentTimeMillis())
+        total += bytes.size
+        val it = map.entries.iterator()
+        while (total > MAX_BYTES && it.hasNext()) {
+            val e = it.next()
+            if (e.key == key) continue
+            total -= e.value.bytes.size
+            it.remove()
+        }
+    }
+}
+
 class RemoteImageFetcher(private val data: RemoteImage, private val graph: AppGraph) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val conn = graph.connection(data.hostId) ?: throw IOException("host is not configured")
-        val bytes = when {
+        val key = "${data.hostId}|${data.path}|${data.attachment}"
+        val bytes = RecentImageBytes.get(key) ?: when {
             data.attachment != null -> conn.readAttachment(data.attachment)
             data.path != null -> conn.readFileBytes(data.path, 40L shl 20)
             else -> throw IOException("nothing to load")
-        }
+        }.also { RecentImageBytes.put(key, it) }
         return SourceFetchResult(
             source = ImageSource(Buffer().write(bytes), FileSystem.SYSTEM),
             mimeType = null,

@@ -318,9 +318,11 @@ func (s *Server) serveRPC(conn *secure.Conn) {
 			}
 		}
 	}()
+	var why error
 	for {
 		_, data, err := conn.ReadMessage()
 		if err != nil {
+			why = err
 			break
 		}
 		conn.ExtendRead(75 * time.Second)
@@ -336,7 +338,8 @@ func (s *Server) serveRPC(conn *secure.Conn) {
 	_ = conn.Close()
 	<-done
 	s.Devices.Flush()
-	log.Printf("client %s disconnected", c.ID)
+	// (Why says whose doing it was: the app closing it, the network or the phone cutting it, or nothing heard for long.)
+	log.Printf("client %s disconnected: %v", c.ID, why)
 }
 
 func (s *Server) dispatch(ctx context.Context, c *core.Client, req rpcReq) {

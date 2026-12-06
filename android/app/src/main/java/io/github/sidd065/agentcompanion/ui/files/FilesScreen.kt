@@ -260,13 +260,15 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
         runCatching { block() }.onFailure { snack.showSnackbar("$label: ${it.message}") }
         reload++
     }
+    // Uploads go on in the app's own scope, with their progress in a banner below (UploadStatusBanner), also
+    // when this screen is left and come back to.
     val upload = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) scope.launch {
-            snack.showSnackbar("Uploading ${uris.size} file(s)…")
-            uris.forEach { u ->
-                runCatching { FileTransfer.upload(ctx, conn, u, listing?.path ?: path) }.onFailure { snack.showSnackbar("Upload failed: ${it.message}") }
-            }
-            reload++
+        if (uris.isNotEmpty()) FileTransfer.startUploads(ctx, conn, uris, listing?.path ?: path)
+    }
+    // A file that arrived in the folder on screen is shown in it.
+    LaunchedEffect(hostId) {
+        FileTransfer.uploaded.collect { (h, dir) ->
+            if (h == hostId && dir.trimEnd('/') == (listing?.path ?: path).trimEnd('/')) reload++
         }
     }
 
@@ -447,6 +449,14 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                         }
                     },
                     onDismiss = { FileTransfer.dismissDownload(dl.id) },
+                )
+            }
+            val uploads by FileTransfer.uploads.collectAsState()
+            uploads.filter { it.hostId == hostId }.groupBy { it.batch }.values.lastOrNull()?.let { batch ->
+                UploadStatusBanner(
+                    batch,
+                    onCancel = { FileTransfer.cancelUploads(batch.first().batch) },
+                    onDismiss = { FileTransfer.dismissUploads(batch.first().batch) },
                 )
             }
             Breadcrumbs(cur, home) { updatePath(it) }
