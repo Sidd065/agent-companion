@@ -35,7 +35,8 @@ and terminals of all your computers together.
   Plus `agentc://` deep-link handling. Pair with your local `agentc` daemon in one click over its `0600` Unix socket, or
   paste any `agentc pair` link to manage multiple local and remote machines in one unified UI.
 - **Projects**: register local folders, initialize new Git repos, or clone URLs / GitHub `owner/repo` slugs,
-  with setup scripts that run for you.
+  with setup scripts that run for you. Remove one from the list when you are done with it (right-click it,
+  or the × on its row): its folder, files and threads stay.
 - **Per-Turn Hidden Git Checkpoints & Diff Review**: every agent turn automatically captures a non-destructive
   Git ref snapshot (`refs/agentc/checkpoints/<session>/<turn>`) using an ephemeral index (never touching your
   staging area). Inspect stacked or split turn/uncommitted/branch/staged diffs, drop inline review comments
@@ -58,7 +59,8 @@ and terminals of all your computers together.
 - **A computer's desktop**: see and use the graphical desktop of a paired computer from the laptop app
   and from the phone or a tablet, with touch, an on-screen keyboard, or a keyboard and mouse plugged into
   the tablet. GNOME on Wayland and X11 sessions (Xfce, MATE, xrdp's…) are shown by the daemon itself; a
-  Raspberry Pi's desktop through `wayvnc`; anything else through its own VNC server. See
+  Raspberry Pi's desktop through `wayvnc`; anything else through its own VNC server. A few GStreamer
+  packages make it smooth video instead of still tiles: [what to install](#for-the-computers-desktop). See
   [docs/features.md](docs/features.md#a-computers-desktop).
 - **Right-click anything**: a thread, a message, a code block, a link, a file, a terminal, a tab. The menu
   holds what can be done with it in the state it is in: pin, settle, fork or hand off a thread; copy a
@@ -75,7 +77,10 @@ and terminals of all your computers together.
 - **A dropped connection is visible and costs nothing**: when the laptop wakes up, the network changes or
   a daemon restarts, the app says that the connection is lost, when it tries again and when it is back. A
   message sent meanwhile is held and goes out by itself (or is given up with one click); a terminal
-  attaches again with its program still running. The phone holds messages the same way.
+  attaches again with its program still running. The phone holds messages the same way. Back in the phone
+  app after using another one, it checks its connections at once and remakes one the phone cut in a
+  moment, without a "Reconnecting" banner for that moment; connections are kept for 5 minutes in the
+  background.
 - **The laptop app updates itself**: it looks for a newer release, and one click downloads it, checks it
   against the release's published checksums, installs it and offers to restart. Settings → About has the
   switch and a "Check now" button.
@@ -123,7 +128,10 @@ and terminals of all your computers together.
   with their diffs, and which ones aren't pushed yet.
 - **History**: every conversation on each computer, with fork, rewind (previewing what it undoes), rename,
   pin, archive, delete, export and per-file diffs.
-- **Files**: browse, edit, upload, download, create, rename, move and delete files on any computer.
+- **Files**: browse, edit, upload, download, create, rename, move and delete files on any computer. An
+  upload shows the file, a progress bar, how much of it at what speed and which of how many, with a Cancel
+  button; it carries on when the connection drops for a while (switching apps, a network change) instead
+  of failing. Pictures open at screen size and are loaded at full resolution when you zoom in.
 - **Terminals**: a full terminal emulator for shells and the agents' own TUIs, with "needs you" status.
   Terminals keep running when you leave, and the laptop can attach to the same session (`claudr`, `agyr`).
   **Links** lists every link in the terminal whole, even when it wraps over several rows of a phone-sized
@@ -185,6 +193,40 @@ the `agentc` systemd user service. It needs `~/.local/bin` on your `PATH`.
 Direct downloads: [agentc-linux-amd64](https://github.com/Sidd065/agent-companion/releases/latest/download/agentc-linux-amd64)
 · [agentc-linux-arm64](https://github.com/Sidd065/agent-companion/releases/latest/download/agentc-linux-arm64)
 · [SHA256SUMS](https://github.com/Sidd065/agent-companion/releases/latest/download/SHA256SUMS)
+
+### For the computer's desktop
+
+The apps can show a paired computer's graphical desktop (optional; `"desktop": false` switches it off).
+What the daemon needs for it depends on the desktop:
+
+| The computer's desktop | Needed to show it | For a moving picture (video) |
+|---|---|---|
+| GNOME on Wayland (Ubuntu's desktop, Fedora Workstation) | GStreamer's tools and its PipeWire plugin | H.264 (`x264enc`), else VP8 (`vp8enc`) |
+| X11: Xfce, MATE, Cinnamon, KDE or i3 on X11, the sessions xrdp keeps | nothing | GStreamer's tools and H.264 or VP8 |
+| wlroots: labwc (a Raspberry Pi), sway, wayfire | `wayvnc` | what wayvnc sends |
+| Anything else with a VNC server or screen sharing of its own (a Mac, KDE on Wayland, x11vnc) | that server, named in [`desktopVnc`](#configuration) | what that server sends |
+
+On Debian, Ubuntu and Raspberry Pi OS, everything for the best picture at once:
+
+```sh
+sudo apt install gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-plugins-good \
+                 gstreamer1.0-plugins-ugly gstreamer1.0-pipewire
+```
+
+- `gstreamer1.0-tools`, `-plugins-base` and `-pipewire` read GNOME's screen: without them a GNOME desktop
+  is not shown at all (the app says what is missing).
+- `gstreamer1.0-plugins-ugly` brings `x264enc`, for H.264 video: phones and tablets decode it in hardware,
+  so it is the smoothest picture for the least data and battery. It is used whenever it is installed.
+- `gstreamer1.0-plugins-good` brings `vp8enc`, for VP8 video when H.264 is not there (and the RTP parts
+  both need).
+- With neither, the picture comes as still tiles (JPEG): it works, but anything that moves is choppy and
+  uses more data.
+
+On Fedora: `sudo dnf install gstreamer1-plugins-base-tools pipewire-gstreamer gstreamer1-plugins-good`, and
+`gstreamer1-plugins-ugly` from RPM Fusion for H.264. For a wlroots desktop, `sudo apt install wayvnc`
+(Raspberry Pi OS has it already). The daemon looks for these once, when a desktop is first shown: after
+installing them, restart it when no thread is at work (`systemctl --user restart agentc`, or
+`agentc install`, which asks first).
 
 ### macOS
 
@@ -496,6 +538,13 @@ removes something a user can do updates that list in the same commit.
   - `claude`: the Claude Code stream-json driver behind an in-process ACP adapter, plus history, replay and
     checkpoints.
   - `acp`, `agyproc` and `lsapi`: agy.
+  - `codex`, `acpproc`, `agycli` and `providers`: Codex, any other ACP agent, agy's own settings, and the
+    agents configured in Settings.
+  - `desktop`: a computer's desktop: GNOME through PipeWire, X11, `wayvnc` and other VNC servers; video
+    through GStreamer, or tiles.
+  - `projects`, `scripts`, `checkpoints`, `gitops` and `github`: projects and their scripts, per-turn
+    checkpoints, git and pull requests.
+  - `scheduler` and `usage`: scheduled prompts, and what each turn cost.
   - `term`: tmux.
   - `fsops`, `push` (FCM) and `qrterm`.
 - `desktop/`:
@@ -507,7 +556,9 @@ removes something a user can do updates that list in the same commit.
 - `android/app`:
   - `net/`: the Noise client, secure socket and RPC.
   - `core/`: models, pairing and Keystore-wrapped keys.
-  - `ui/`: Compose screens.
+  - `desktop/`: a computer's desktop (its stream, and the keys typed into it).
+  - `service/`: the background connection and notifications.
+  - `ui/`: Compose screens (the phone layout, and the tablet's from 600 dp).
 - `android/terminal`: Termux's `terminal-emulator` and `terminal-view` (Apache License 2.0), adapted to a
   remote PTY.
 

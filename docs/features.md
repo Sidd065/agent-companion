@@ -187,6 +187,7 @@ computer's desktop takes the whole screen.
 | What you can do | Phone | Laptop | Notes |
 | --- | :-: | :-: | --- |
 | See that the connection is lost, and try again now | ✓ | ✓ | |
+| Back in the app, a connection the device cut meanwhile is found and remade at once | ✓ | ✓ | Phone: on its return from another app; nothing is shown for a reconnect that takes under 4 s, and connections are kept for 5 minutes in the background. Laptop: when the window gets the focus or the network comes back. |
 | A message sent without a connection is held and sent when it is back | ✓ | ✓ | |
 | Notifications raised while the app was away are shown on return | ✓ | ✓ | |
 | Notifications while the app is closed | ✓ | — | Phone: push. The laptop app has to be running. |
@@ -199,6 +200,9 @@ computer's desktop takes the whole screen.
 | --- | :-: | :-: | --- |
 | Browse, open, edit, rename and delete files | ✓ | ✓ | |
 | Send a file to the computer, fetch one from it | ✓ | ✓ | |
+| See where an upload has got to, and stop it | ✓ | ✓ | The file, a bar, how much at what speed, which of how many; Cancel removes the part already sent. At the end what arrived, or what failed and why. Laptop: it goes on, and is shown again, when you switch thread or tab. |
+| An upload rides out a dropped connection | ✓ | ✓ | It waits up to 5 minutes for the computer to be back and goes on where it was. |
+| A picture at full resolution when zoomed in | ✓ | ✓ | Phone: shown at screen size, loaded at up to 4096 px a side once you zoom in or double-tap (double tap zooms in at the finger and back). Laptop: shown from the whole file. |
 
 ## Setting things up
 
@@ -213,6 +217,7 @@ computer's desktop takes the whole screen.
 | agy: MCP servers, skills, plugins, configuration files | ✓ | — | To do on the laptop. |
 | The daemon's scheduled tasks | ✓ | ✓ | |
 | Projects: add a folder, clone, start a repository; scripts | — | ✓ | The phone lists projects. |
+| Remove a project from the list | — | ✓ | Its right-click menu, the × on its row, or Settings → Projects & Scripts. The folder, its files and threads stay. |
 | Several colour themes and a key bindings editor | — | ✓ | The phone has light, dark and the system's colours. |
 | Which notifications to get | ✓ | ✓ | |
 
@@ -227,7 +232,7 @@ Copy, Paste).
 | Right-click on | What the menu offers |
 | --- | --- |
 | A thread (its row in the sidebar, its title in the title bar) | Open · Rename · Pin · Settle · New thread in this folder · Fork · Hand off to another agent · Share · Continue in a terminal · Compact context · Show folder in Files · Export as Markdown · Copy its title, folder path, branch name or thread ID · Archive · Delete |
-| A project | New thread in it · Show only its threads · Show folder in Files · Open a terminal there · Copy folder path |
+| A project | New thread in it · Show only its threads · Show folder in Files · Open a terminal there · Copy folder path · Remove project… |
 | A computer (its chip in the sidebar, its name in a thread's header) | New thread on it · Show only its threads · Reconnect · Health and processes · Copy address · Rename, unpair |
 | The sidebar itself | New thread · Add a project · Pair a computer · Group threads by project · Keep working threads in their own section · Archived threads |
 | A message | What is under the pointer first: a link (open, copy its address), a code block (copy, paste into the terminal, quote), a picture (open, copy, save), the selection (copy, quote). Then the message: copy it as written or as plain text, quote it, save a reply as a file. Then: fork from here, rewind to here |
