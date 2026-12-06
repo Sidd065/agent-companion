@@ -17,6 +17,7 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | What you can do | Phone | Laptop | Notes |
 | --- | :-: | :-: | --- |
 | Start a thread: agent, folder, model, permission mode | ✓ | ✓ | |
+| A thread of thousands of items opens at once | ✓ | ✓ | Phone (with agentc 0.6.12): the latest 400 items (at most about 4 MB) come first, and the part before each time the conversation is scrolled up to it. Laptop: the whole thread. |
 | Send a message while the agent works (queue it, or steer the turn) | ✓ | ✓ | |
 | Stop the turn | ✓ | ✓ | |
 | Keep what you typed, per thread, until you send it | ✓ | ✓ | On all your devices: begun on one, it is there on the others to go on with, as it is typed. The thread's computer keeps the text (a daemon after 0.6.9; with an older one it stays on the device it was typed on). Files you attached stay on the device you attached them on, and so does the message for a thread that is not started yet. |

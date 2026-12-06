@@ -55,7 +55,7 @@ export class TerminalStream {
           rows: this.rows,
           name: this.deviceName,
           platform: this.platform,
-          app: '0.6.11',
+          app: '0.6.12',
         },
       },
       {
