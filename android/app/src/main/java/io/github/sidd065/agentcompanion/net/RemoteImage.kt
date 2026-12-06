@@ -76,8 +76,9 @@ class RemoteImageFetcher(private val data: RemoteImage, private val graph: AppGr
         )
     }
 
-    class Factory(private val graph: AppGraph) : Fetcher.Factory<RemoteImage> {
-        override fun create(data: RemoteImage, options: Options, imageLoader: ImageLoader): Fetcher = RemoteImageFetcher(data, graph)
+    /** [graph] gives the app's graph at the time of each fetch. */
+    class Factory(private val graph: () -> AppGraph) : Fetcher.Factory<RemoteImage> {
+        override fun create(data: RemoteImage, options: Options, imageLoader: ImageLoader): Fetcher = RemoteImageFetcher(data, graph())
     }
 
     class Key : Keyer<RemoteImage> {

@@ -43,12 +43,15 @@ class App : Application() {
         super.onCreate()
         graph = AppGraph(this)
         instance = this
+        // The loader is made once for the process and kept; it asks for the graph of the app that runs now (in a
+        // test every test has an App of its own, and a loader holding the first one's graph reached its closed
+        // connections).
         SingletonImageLoader.setSafe { ctx ->
             ImageLoader.Builder(ctx)
                 .components {
-                    add(RemoteImageFetcher.Factory(graph))
+                    add(RemoteImageFetcher.Factory { instance.graph })
                     add(RemoteImageFetcher.Key())
-                    add(OkHttpNetworkFetcherFactory(callFactory = { graph.http }))
+                    add(OkHttpNetworkFetcherFactory(callFactory = { instance.graph.http }))
                 }
                 .build()
         }
