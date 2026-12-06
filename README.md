@@ -246,8 +246,7 @@ The script installs any missing `go`, `cloudflared` and `tmux` (and `node` for `
 Run it again to upgrade: the tunnel URL and paired devices are kept, and when the restart would interrupt
 agents at work, it says which and asks first (`--force` goes ahead).
 
-**From a release** (releases after 0.6.9 carry macOS files; 0.6.9 itself has none, so use the checkout for
-now):
+**From a release** (from 0.6.11 on; earlier releases have no macOS files):
 
 ```sh
 arch=$(uname -m | sed 's/x86_64/amd64/')          # arm64 on Apple silicon
