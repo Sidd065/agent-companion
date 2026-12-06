@@ -108,7 +108,7 @@ export interface DesktopBridge {
 const bridge: DesktopBridge = {
   isDesktop: true,
   platform: process.platform,
-  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.10',
+  version: process.env.AGENTC_DESKTOP_VERSION || '0.6.11',
   hostname: process.env.HOSTNAME || (process.platform === 'darwin' ? 'mac' : 'linux-desktop'),
   loadHosts: () => ipcRenderer.invoke('store:hosts:load'),
   saveHosts: (hosts) => ipcRenderer.invoke('store:hosts:save', hosts),

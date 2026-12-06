@@ -1246,7 +1246,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: clientPlatform(),
-          appVersion: window.agentcDesktop?.version ?? '0.6.10',
+          appVersion: window.agentcDesktop?.version ?? '0.6.11',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1404,7 +1404,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: clientPlatform(),
-        appVersion: window.agentcDesktop?.version ?? '0.6.10',
+        appVersion: window.agentcDesktop?.version ?? '0.6.11',
         isLocal,
       });
       mountSupervisor(credentials);
