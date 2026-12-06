@@ -422,9 +422,15 @@ class HostConnection(
         }
 
     /** Uploads [input] to [path] in chunks (atomic: the file appears when complete). */
+    /**
+     * Sends a file in pieces. When the connection drops under it (the phone cut the network of the app while it
+     * was in the background, a network change) it waits for the computer to be back, up to
+     * [UPLOAD_RECONNECT_WAIT_MS], and goes on where it was: the computer keeps a started upload for 15 minutes.
+     */
     suspend fun upload(path: String, input: java.io.InputStream, overwrite: Boolean, onProgress: (Long) -> Unit = {}): JsonObject {
-        val id = rpc.call("fs.uploadStart", params { put("path", path); put("overwrite", overwrite); put("mkdirs", true) })
-            .jsonObject["id"]!!.jsonPrimitive.content
+        val id = persist { wait ->
+            rpc.call("fs.uploadStart", params { put("path", path); put("overwrite", overwrite); put("mkdirs", true) }, connectWaitMs = wait)
+        }.jsonObject["id"]!!.jsonPrimitive.content
         try {
             val buf = ByteArray(512 * 1024)
             var off = 0L
@@ -436,15 +442,27 @@ class HostConnection(
                     n += r
                 }
                 if (n == 0) break
-                rpc.call("fs.uploadChunk", params {
-                    put("id", id); put("offset", off)
-                    put("data", android.util.Base64.encodeToString(buf, 0, n, android.util.Base64.NO_WRAP))
-                })
+                val data = android.util.Base64.encodeToString(buf, 0, n, android.util.Base64.NO_WRAP)
+                val at = off
+                persist(
+                    // The computer takes the bytes in order only: sent again a piece it has, it says so. That piece
+                    // had arrived before the connection went.
+                    again = { e -> if (e.message?.contains("unexpected offset") == true) JsonNull else null },
+                ) { wait -> rpc.call("fs.uploadChunk", params { put("id", id); put("offset", at); put("data", data) }, connectWaitMs = wait) }
                 off += n
                 onProgress(off)
                 if (n < buf.size) break
             }
-            return rpc.call("fs.uploadFinish", params { put("id", id) }).jsonObject
+            val sent = off
+            return persist(
+                // Finished just before the connection went, the computer no longer knows the upload: the file tells.
+                again = again@{ e ->
+                    if (e.message?.contains("not found") != true) return@again null
+                    val st = runCatching { rpc.call("fs.stat", params { put("path", path) }, timeoutMs = 15_000, connectWaitMs = 30_000) }.getOrNull()
+                    val size = (st as? JsonObject)?.get("size")?.jsonPrimitive?.longOrNull
+                    if (size == sent) buildJsonObject { put("bytes", sent) } else null
+                },
+            ) { wait -> rpc.call("fs.uploadFinish", params { put("id", id) }, connectWaitMs = wait) }.jsonObject
         } catch (e: Exception) {
             // Also when the upload was cancelled: the daemon is told, in a coroutine that is not cancelled itself.
             withContext(kotlinx.coroutines.NonCancellable) {
@@ -452,6 +470,34 @@ class HostConnection(
             }
             throw e
         }
+    }
+
+    /**
+     * Makes a call, and makes it again when the connection failed under it (not when the computer said no),
+     * waiting for the computer to be back. [again] is told the error the computer gave to a call made again, and
+     * returns a result when that means it had been done before the connection went.
+     */
+    private suspend fun persist(again: (suspend (RpcException) -> JsonElement?)? = null, call: suspend (connectWaitMs: Long) -> JsonElement): JsonElement {
+        var firstFailure = 0L
+        var tries = 0
+        while (true) {
+            try {
+                return call(if (tries == 0) 15_000L else UPLOAD_RECONNECT_WAIT_MS)
+            } catch (e: RpcException) {
+                if (e.remote) {
+                    if (tries > 0 && again != null) again(e)?.let { return it }
+                    throw e
+                }
+                if (firstFailure == 0L) firstFailure = System.currentTimeMillis()
+                if (tries >= 50 || System.currentTimeMillis() - firstFailure > UPLOAD_RECONNECT_WAIT_MS) throw e
+                tries++
+            }
+        }
+    }
+
+    companion object {
+        /** How long an upload waits for its computer when the connection drops under it. */
+        const val UPLOAD_RECONNECT_WAIT_MS = 5 * 60_000L
     }
 }
 

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTouchInput
+import io.github.sidd065.agentcompanion.net.ConnState
 import io.github.sidd065.agentcompanion.ui.PhoneScreenTestBase
 import io.github.sidd065.agentcompanion.ui.TestDaemon
 import kotlinx.coroutines.CoroutineScope
@@ -100,6 +101,36 @@ class UploadsAndZoomPhoneTest : PhoneScreenTestBase() {
             }
             waitFor("word that it arrived") { exists("Uploaded big.bin") }
         } finally {
+            conn.close()
+        }
+    }
+
+    @Test
+    fun anUpload_goesOn_whenTheConnectionDropsUnderIt() {
+        // Switching apps: the phone may cut the app's network, and on its return the app finds the connection
+        // dead and makes a new one. The upload waits for it and goes on where it was.
+        val conn = connect()
+        try {
+            val f = phoneFile("through.bin", 40 shl 20)
+            val dir = File(daemon.work, "drop-${System.nanoTime()}").apply { mkdirs() }
+            FileTransfer.startUploads(app, conn, listOf(Uri.fromFile(f)), dir.absolutePath)
+            until("the upload to be under way", 30_000) { (FileTransfer.uploads.value.firstOrNull()?.doneBytes ?: 0L) > 0L }
+            daemon.pause()
+            try {
+                conn.rpc.resume() // back in front: the connection is checked, gets no answer, and is given up
+                until("the connection to be given up", 15_000) { conn.rpc.state.value !is ConnState.Connected }
+                Thread.sleep(1_000)
+                assertEquals(UploadStatus.Running, FileTransfer.uploads.value.first().status)
+            } finally {
+                daemon.unpause()
+            }
+            until("the upload to end", 120_000) { FileTransfer.uploads.value.firstOrNull()?.finished == true }
+            val t = FileTransfer.uploads.value.first()
+            assertEquals("it arrived (${t.error})", UploadStatus.Done, t.status)
+            assertArrayEquals("what arrived is what was sent", f.readBytes(), File(dir, "through.bin").readBytes())
+            assertTrue("no part is left behind: ${dir.list()?.toList()}", dir.list()!!.none { it.contains(".upload-") })
+        } finally {
+            runCatching { daemon.unpause() }
             conn.close()
         }
     }

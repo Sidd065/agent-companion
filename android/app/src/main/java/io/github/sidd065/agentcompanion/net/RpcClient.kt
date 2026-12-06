@@ -31,7 +31,11 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
-class RpcException(message: String) : Exception(message)
+/**
+ * A call that failed. [remote] is true when the computer itself answered with this error; false when the call got
+ * no answer (not connected, the connection dropped), so it may or may not have been done.
+ */
+class RpcException(message: String, val remote: Boolean = false) : Exception(message)
 
 data class ServerEvent(val name: String, val data: JsonElement)
 
@@ -261,7 +265,7 @@ class RpcClient(
         val err = obj["error"]
         if (err != null && err !is JsonNull) {
             val msg = runCatching { err.jsonObject["message"]?.jsonPrimitive?.content }.getOrNull() ?: err.toString()
-            d.completeExceptionally(RpcException(msg))
+            d.completeExceptionally(RpcException(msg, remote = true))
         } else {
             d.complete(obj["result"] ?: JsonNull)
         }
