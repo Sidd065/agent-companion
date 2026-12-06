@@ -471,7 +471,9 @@ export const SettingsModal: React.FC = () => {
   // button in the sidebar, the command palette, a right-click menu.
   const modalRef = useRef<HTMLDivElement>(null);
   useEscapeToClose(settingsModalOpen, () => setSettingsModalOpen(false), modalRef);
+  const removeProject = useRemoveProject();
 
+  // (Every hook above this line: React needs the same hooks on every render, open or closed.)
   if (!settingsModalOpen) return null;
 
   const TAB_KEYWORDS: Record<string, string> = {
@@ -492,7 +494,6 @@ export const SettingsModal: React.FC = () => {
   );
   const archivedSessions = allSessions.filter((s) => s.archived);
   const hostProjects: Project[] = targetHost?.projects ?? [];
-  const removeProject = useRemoveProject();
   const selectedProj = hostProjects.find((p) => p.id === selectedProjId) ?? hostProjects[0] ?? null;
 
   const codexAgentProfile = (targetHost?.agents ?? []).find((a) => a.id === 'codex');

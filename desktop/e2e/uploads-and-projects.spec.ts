@@ -14,6 +14,7 @@ let daemon: HermeticDaemon;
 let configDir: string;
 let projectDir: string;
 let otherProjectDir: string;
+let thirdProjectDir: string;
 let srcDir: string;
 let saveDir: string;
 let app: ElectronApplication;
@@ -105,6 +106,7 @@ test.describe.serial('Uploads show their progress; projects can be removed', () 
     configDir = makeE2ETempDir('upl-cfg');
     projectDir = makeE2ETempDir('upl-proj');
     otherProjectDir = makeE2ETempDir('upl-other');
+    thirdProjectDir = makeE2ETempDir('upl-third');
     srcDir = makeE2ETempDir('upl-src');
     saveDir = makeE2ETempDir('upl-save');
     fs.writeFileSync(path.join(projectDir, 'README.md'), '# here\n');
@@ -126,7 +128,7 @@ test.describe.serial('Uploads show their progress; projects can be removed', () 
     }
     await quit();
     await daemon?.cleanup();
-    for (const d of [configDir, projectDir, otherProjectDir, srcDir, saveDir]) fs.rmSync(d, { recursive: true, force: true });
+    for (const d of [configDir, projectDir, otherProjectDir, thirdProjectDir, srcDir, saveDir]) fs.rmSync(d, { recursive: true, force: true });
   });
 
   test('an upload shows the file, how far it is and how fast, goes on after the computer stopped answering, and says it arrived', async () => {
@@ -224,8 +226,10 @@ test.describe.serial('Uploads show their progress; projects can be removed', () 
     };
     const one = path.basename(projectDir);
     const two = path.basename(otherProjectDir);
+    const three = path.basename(thirdProjectDir);
     await addProject(projectDir);
     await addProject(otherProjectDir);
+    await addProject(thirdProjectDir);
 
     // From its right-click menu, asked first; saying no keeps it.
     await choose(page.getByTestId(`project-item-${one}`), 'Remove project…');
@@ -247,8 +251,20 @@ test.describe.serial('Uploads show their progress; projects can be removed', () 
     await page.getByTestId(`project-item-${two}`).hover();
     await page.getByTestId(`project-remove-${two}`).click();
     await page.getByTestId('confirm-dialog-accept').click();
-    await expect(page.locator('[data-testid^="project-item-"]')).toHaveCount(0);
+    await expect(page.getByTestId(`project-item-${two}`)).toHaveCount(0);
     expect(fs.existsSync(otherProjectDir)).toBe(true);
+
+    // And Settings → Projects & Scripts.
+    await page.getByTestId('open-settings-btn').click();
+    await expect(page.getByTestId('settings-modal')).toBeVisible();
+    await page.getByTestId('settings-tab-projects').click();
+    await expect(page.getByTestId('settings-project-select')).toContainText(three);
+    await page.getByTestId('settings-project-remove').click();
+    await page.getByTestId('confirm-dialog-accept').click();
+    await expect(page.getByTestId('settings-project-select')).toHaveCount(0);
+    await page.getByTestId('settings-close-btn').click();
+    await expect(page.locator('[data-testid^="project-item-"]')).toHaveCount(0);
+    expect(fs.existsSync(thirdProjectDir)).toBe(true);
 
     // And the computer has forgotten them, not only this window.
     const saved = JSON.parse(fs.readFileSync(path.join(daemon.rootDir, 'st', 'agentc', 'projects.json'), 'utf8'));
