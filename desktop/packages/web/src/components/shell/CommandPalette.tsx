@@ -82,9 +82,14 @@ export const CommandPalette: React.FC = () => {
   const [remote, setRemote] = useState<{ query: string; hits: TaggedHit[] }>({ query: '', hits: [] });
   const inputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
+  // Where the pointer was last seen over the list. Only a pointer that moves picks a row: when the list
+  // changes under a pointer at rest (as the query is typed), the row it is over must not take the place of
+  // the one the keys chose, or Enter would run something else.
+  const pointerAtRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (commandPaletteOpen) {
+      pointerAtRef.current = null;
       setQuery('');
       setSelectedIdx(0);
       setRemote({ query: '', hits: [] });
@@ -420,7 +425,11 @@ export const CommandPalette: React.FC = () => {
               <button
                 key={a.id}
                 type="button"
-                onMouseEnter={() => setSelectedIdx(idx)}
+                onMouseMove={(e) => {
+                  const last = pointerAtRef.current;
+                  pointerAtRef.current = { x: e.clientX, y: e.clientY };
+                  if (last && (last.x !== e.clientX || last.y !== e.clientY)) setSelectedIdx(idx);
+                }}
                 onClick={() => a.run()}
                 className={`w-full flex items-center justify-between gap-3 px-4 py-2 text-left text-xs cursor-pointer ${
                   idx === selectedIdx ? 'bg-[var(--accent-soft)] text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'

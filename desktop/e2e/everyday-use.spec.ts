@@ -386,6 +386,36 @@ test.describe.serial('Everyday use on the desktop', () => {
     await expect(page.getByTestId('composer-attachment-chip')).toHaveCount(0);
   });
 
+  test('the command palette runs what the keys chose, even with the mouse resting over its list', async () => {
+    const rows = page.getByTestId('command-palette').locator('button');
+    const chosen = async () => rows.evaluateAll((els) => els.findIndex((el) => el.className.includes('accent-soft')));
+    // Where the fifth row of the palette is.
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(rows.nth(6)).toBeVisible();
+    const box = (await rows.nth(4).boundingBox())!;
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('command-palette')).toBeHidden();
+    // The pointer rests there, and the palette opens under it: the keys' choice (the first row) stays.
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.keyboard.press('ControlOrMeta+k');
+    await expect(rows.nth(6)).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await chosen()).toBe(0);
+    // Typing changes the list under the resting pointer: still the first row.
+    await page.getByTestId('command-palette-input').fill('e');
+    await expect(rows.nth(5)).toBeVisible();
+    await page.waitForTimeout(400);
+    expect(await chosen()).toBe(0);
+    await page.keyboard.press('ArrowDown');
+    expect(await chosen()).toBe(1);
+    // Moving the mouse picks the row it is over.
+    const third = (await rows.nth(2).boundingBox())!;
+    await page.mouse.move(third.x + 20, third.y + third.height / 2, { steps: 4 });
+    await expect.poll(chosen).toBe(2);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('command-palette')).toBeHidden();
+  });
+
   // Keep this test last in the group: once the shell cancels a navigation, the test
   // driver keeps waiting for it to finish and its click helpers stop working. The
   // app itself carries on, which is what the checks below (run inside the page) show.

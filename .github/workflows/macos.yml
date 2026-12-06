@@ -145,7 +145,9 @@ jobs:
       - name: End-to-end tests, in the real app
         if: ${{ !cancelled() }}
         working-directory: desktop
-        run: npx playwright test
+        # Each run of the tests empties its output folder first: the two runs here keep theirs apart, so that
+        # what a failure left is still there for "Keep what the failed tests left".
+        run: npx playwright test --output test-results/e2e
       - name: Package (the app, a disk image, an archive)
         if: ${{ !cancelled() }}
         working-directory: desktop
@@ -177,7 +179,7 @@ jobs:
         run: |
           app="$(find "$PWD/release" -maxdepth 2 -name 'Agent Companion.app' -type d | head -1)"
           AGENTC_E2E_APP="$app/Contents/MacOS/Agent Companion" \
-            npx playwright test e2e/update-mac.spec.ts e2e/everyday-use.spec.ts e2e/context-menus.spec.ts
+            npx playwright test --output test-results/packaged e2e/update-mac.spec.ts e2e/everyday-use.spec.ts e2e/context-menus.spec.ts
       - name: Keep the package
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
