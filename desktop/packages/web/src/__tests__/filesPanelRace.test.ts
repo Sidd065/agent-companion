@@ -5,7 +5,6 @@ import {
   applyRenamedOpenFile,
   applySavedFileResult,
   isFilesPanelSaveValid,
-  isFilesPanelUploadTargetCurrent,
   resetFilesPanelScopeSeq,
   shouldClearDirtyAfterSave,
   type FilesPanelSeqRefs,
@@ -111,7 +110,6 @@ describe('FilesPanel async file/host switch race guards (D-09)', () => {
       dirReqSeq: { current: 5 },
       fileReqSeq: { current: 2 },
       saveReqSeq: { current: 0 },
-      uploadReqSeq: { current: 0 },
       deleteReqSeq: { current: 0 },
     };
     const openFileRef: { current: ReadResult | null } = { current: { ...fileA } };
@@ -155,13 +153,12 @@ describe('FilesPanel async file/host switch race guards (D-09)', () => {
     expect(openFileRef.current?.mtime).toBe(1500);
   });
 
-  it('host/workspace reset advances scopeSeq and blocks stale saves, uploads, and clears deleted openFileRef (R2-D03)', () => {
+  it('host/workspace reset advances scopeSeq and blocks stale saves and clears deleted openFileRef (R2-D03)', () => {
     const refs: FilesPanelSeqRefs = {
       scopeSeq: { current: 1 },
       dirReqSeq: { current: 2 },
       fileReqSeq: { current: 3 },
       saveReqSeq: { current: 1 },
-      uploadReqSeq: { current: 1 },
       deleteReqSeq: { current: 1 },
     };
     const guardScopeSeq = refs.scopeSeq.current;
@@ -178,25 +175,6 @@ describe('FilesPanel async file/host switch race guards (D-09)', () => {
         currentFileSeq: refs.fileReqSeq.current,
       }),
     ).toBe(false);
-
-    expect(
-      isFilesPanelUploadTargetCurrent({
-        guardScopeSeq,
-        currentScopeSeq: refs.scopeSeq.current,
-        targetHostId: 'host-a',
-        currentHostId: 'host-b',
-      }),
-    ).toBe(false);
-
-    // Same host & unchanged scopeSeq allows post-upload directory reload.
-    expect(
-      isFilesPanelUploadTargetCurrent({
-        guardScopeSeq: refs.scopeSeq.current,
-        currentScopeSeq: refs.scopeSeq.current,
-        targetHostId: 'host-b',
-        currentHostId: 'host-b',
-      }),
-    ).toBe(true);
 
     // Deleting open file or its parent directory clears openFile, while unrelated delete preserves it.
     expect(applyDeletedOpenFile(fileA, '/repo/other.ts', '/home/user')).toBe(fileA);
@@ -247,7 +225,6 @@ describe('FilesPanel async file/host switch race guards (D-09)', () => {
       dirReqSeq: { current: 4 },
       fileReqSeq: { current: 7 },
       saveReqSeq: { current: 3 },
-      uploadReqSeq: { current: 0 },
       deleteReqSeq: { current: 0 },
     };
     const guardScopeSeq = refs.scopeSeq.current;

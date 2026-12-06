@@ -168,3 +168,40 @@ export function useOpenTerminalAt() {
     [callHost, pushToast, upsertHostTerminal, openRightTab],
   );
 }
+
+/** A project as the lists show it: which computer it is on, its id there, its name and folder. */
+export interface ProjectTarget {
+  hostId: string;
+  id: string;
+  name: string;
+  path: string;
+}
+
+/**
+ * Takes a project off its computer's list, after asking. Only the entry goes: the folder, its files, its
+ * worktrees and its threads stay where they are, and it can be added again. Resolves true when it was removed.
+ */
+export function useRemoveProject() {
+  const { callHost, pushToast } = useApp();
+  return useMemo(
+    () =>
+      async (p: ProjectTarget): Promise<boolean> => {
+        const ok = await confirmAction({
+          title: `Remove ${p.name} from projects?`,
+          message: `Only the entry in the list goes: the folder ${p.path}, its files and its threads stay where they are, and you can add it again at any time.`,
+          confirmLabel: 'Remove',
+          danger: true,
+        });
+        if (!ok) return false;
+        try {
+          await callHost(p.hostId, 'projects.remove', { id: p.id });
+          pushToast({ text: `${p.name} removed from projects`, level: 'info' });
+          return true;
+        } catch (err) {
+          pushToast({ text: `Could not remove ${p.name}: ${(err as Error).message}`, level: 'error' });
+          return false;
+        }
+      },
+    [callHost, pushToast],
+  );
+}

@@ -4,7 +4,14 @@ import { base64ToBytes, bytesToBase64, parsePairLink, type PairLink } from './pa
 import { SecureSocket } from './socket.js';
 
 export class RpcError extends Error {
-  constructor(message: string) {
+  /**
+   * @param remote true when the computer itself answered with this error; false when the call did not get an
+   *   answer (not connected, the connection dropped, no reply in time), so it may or may not have been done.
+   */
+  constructor(
+    message: string,
+    readonly remote = false,
+  ) {
     super(message);
     this.name = 'RpcError';
   }
@@ -97,7 +104,7 @@ export class RpcClient {
       this.pending.delete(msg.id);
       clearTimeout(p.timer);
       if (msg.error) {
-        p.reject(new RpcError(msg.error.message || 'RPC error'));
+        p.reject(new RpcError(msg.error.message || 'RPC error', true));
       } else {
         p.resolve(msg.result);
       }

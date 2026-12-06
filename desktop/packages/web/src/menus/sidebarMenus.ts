@@ -65,6 +65,8 @@ export interface ProjectMenuInput {
   toggleFilter: () => void;
   showInFiles: () => void;
   openTerminal: () => void;
+  /** Takes it off the list (the folder and its threads stay). */
+  remove: () => void;
   copied?: (what: string) => void;
 }
 
@@ -78,6 +80,8 @@ export function projectMenu(p: ProjectMenuInput): MenuEntry[] {
     { label: 'Open a terminal here', enabled: Boolean(p.path), run: p.openTerminal },
     SEPARATOR,
     copyEntry('Copy folder path', p.path, () => p.copied?.('Folder path')),
+    SEPARATOR,
+    { label: 'Remove project…', run: p.remove },
   ];
 }
 

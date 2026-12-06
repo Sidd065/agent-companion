@@ -48,6 +48,7 @@ import {
   looksLikeRedactedClaudeToken,
 } from '../../utils/claudeSetupToken.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { useRemoveProject } from '../../state/threadActions.js';
 
 const TABS = [
   { id: 'general', label: 'General', icon: Sliders },
@@ -491,6 +492,7 @@ export const SettingsModal: React.FC = () => {
   );
   const archivedSessions = allSessions.filter((s) => s.archived);
   const hostProjects: Project[] = targetHost?.projects ?? [];
+  const removeProject = useRemoveProject();
   const selectedProj = hostProjects.find((p) => p.id === selectedProjId) ?? hostProjects[0] ?? null;
 
   const codexAgentProfile = (targetHost?.agents ?? []).find((a) => a.id === 'codex');
@@ -2195,17 +2197,33 @@ export const SettingsModal: React.FC = () => {
                   <div className="py-8 text-center text-[var(--text-muted)]">No projects registered on this host yet.</div>
                 ) : (
                   <>
-                    <select
-                      value={selectedProj?.id || ''}
-                      onChange={(e) => setSelectedProjId(e.target.value)}
-                      className="w-full rounded-lg border border-[var(--border)] bg-[var(--bg-base)] px-3 py-1.5"
-                    >
-                      {hostProjects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name} — {p.path}
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex items-center gap-2">
+                      <select
+                        data-testid="settings-project-select"
+                        value={selectedProj?.id || ''}
+                        onChange={(e) => setSelectedProjId(e.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--bg-base)] px-3 py-1.5"
+                      >
+                        {hostProjects.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} — {p.path}
+                          </option>
+                        ))}
+                      </select>
+                      {selectedProj && (
+                        <button
+                          type="button"
+                          data-testid="settings-project-remove"
+                          title="Take it off the list; the folder and its threads stay"
+                          onClick={() =>
+                            void removeProject({ hostId, id: selectedProj.id, name: selectedProj.name, path: selectedProj.path })
+                          }
+                          className="shrink-0 rounded-lg border border-[var(--border)] px-3 py-1.5 text-[var(--danger)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                        >
+                          Remove…
+                        </button>
+                      )}
+                    </div>
 
                     {selectedProj && (
                       <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3.5 space-y-3">

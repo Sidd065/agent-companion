@@ -184,8 +184,10 @@ describe('a thread', () => {
 
 describe('the sidebar', () => {
   it('a project', () => {
-    const base = { name: 'app', path: '/srv/app', newThread: noop, toggleFilter: noop, showInFiles: noop, openTerminal: noop };
-    expect(menuLabels(projectMenu({ ...base, filtered: false }))).toEqual([
+    const remove = vi.fn();
+    const base = { name: 'app', path: '/srv/app', newThread: noop, toggleFilter: noop, showInFiles: noop, openTerminal: noop, remove };
+    const menu = projectMenu({ ...base, filtered: false });
+    expect(menuLabels(menu)).toEqual([
       'New thread in app',
       'Show only its threads',
       '---',
@@ -193,8 +195,12 @@ describe('the sidebar', () => {
       'Open a terminal here',
       '---',
       'Copy folder path',
+      '---',
+      'Remove project…',
     ]);
     expect(menuLabels(projectMenu({ ...base, filtered: true }))[1]).toBe('Show all threads');
+    choose(menu, 'Remove project…');
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it('a computer that is connected', () => {
@@ -712,7 +718,7 @@ describe('every menu', () => {
   const t = thread();
   const all: Record<string, MenuEntry[]> = {
     thread: threadMenu({ thread: t, isOpen: false, actions: actions(), open: noop, rename: noop }),
-    project: projectMenu({ name: 'app', path: '/srv/app', filtered: false, newThread: noop, toggleFilter: noop, showInFiles: noop, openTerminal: noop }),
+    project: projectMenu({ name: 'app', path: '/srv/app', filtered: false, newThread: noop, toggleFilter: noop, showInFiles: noop, openTerminal: noop, remove: noop }),
     host: hostMenu({ name: 'dev-box', connected: true, filtered: false, several: true, url: 'https://x', newThread: noop, toggleFilter: noop, reconnect: noop, openHealth: noop, manage: noop }),
     file: fileEntryMenu({ name: 'a.ts', path: '/srv/app/a.ts', isDir: false, threadDir: '/srv/app', isProtected: false, copied: noop, open: noop, mention: noop, newThreadHere: noop, openTerminalHere: noop, rename: noop, remove: noop }),
     schedule: scheduleMenu({ name: 'n', prompt: 'p', cron: '0 9 * * *', enabled: true, copied: noop, runNow: noop, edit: noop, toggleEnabled: noop, remove: noop }),
@@ -729,6 +735,7 @@ describe('every menu', () => {
     expect(last('terminal')).toBe('End terminal…');
     expect(last('terminalTab')).toBe('End terminal…');
     expect(last('chip')).toBe('Remove');
+    expect(last('project')).toBe('Remove project…');
   });
 
   it('never says the same thing twice', () => {

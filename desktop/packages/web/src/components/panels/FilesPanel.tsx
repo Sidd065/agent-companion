@@ -32,6 +32,8 @@ import {
   resolveHostScopedCwd,
 } from '../../utils/multiHost.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
+import { onUploaded, startUploads } from '../../state/uploads.js';
+import { UploadStrip } from './UploadStrip.js';
 
 export interface ReadResult {
   path: string;
@@ -66,15 +68,6 @@ interface DeletePromptState {
 }
 
 const UPLOAD_CHUNK_BYTES = 256 * 1024;
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let bin = '';
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    bin += String.fromCharCode(...bytes.subarray(i, i + step));
-  }
-  return btoa(bin);
-}
 
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -165,7 +158,6 @@ export interface FilesPanelSeqRefs {
   dirReqSeq: { current: number };
   fileReqSeq: { current: number };
   saveReqSeq: { current: number };
-  uploadReqSeq: { current: number };
   deleteReqSeq: { current: number };
 }
 
@@ -179,7 +171,6 @@ export function resetFilesPanelScopeSeq(refs: FilesPanelSeqRefs): number {
   refs.dirReqSeq.current += 1;
   refs.fileReqSeq.current += 1;
   refs.saveReqSeq.current += 1;
-  refs.uploadReqSeq.current += 1;
   refs.deleteReqSeq.current += 1;
   return refs.scopeSeq.current;
 }
@@ -191,19 +182,6 @@ export function isFilesPanelSaveValid(opts: {
   currentFileSeq: number;
 }): boolean {
   return opts.guardScopeSeq === opts.currentScopeSeq && opts.guardFileSeq === opts.currentFileSeq;
-}
-
-export function isFilesPanelUploadTargetCurrent(opts: {
-  guardScopeSeq: number;
-  currentScopeSeq: number;
-  targetHostId: string;
-  currentHostId: string;
-}): boolean {
-  return (
-    Boolean(opts.targetHostId) &&
-    opts.guardScopeSeq === opts.currentScopeSeq &&
-    opts.targetHostId === opts.currentHostId
-  );
 }
 
 export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
@@ -265,7 +243,6 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
-  const [uploading, setUploading] = useState(false);
 
   const [inlinePrompt, setInlinePrompt] = useState<InlinePromptState | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
@@ -275,7 +252,6 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
   const dirReqSeqRef = useRef(0);
   const fileReqSeqRef = useRef(0);
   const saveReqSeqRef = useRef(0);
-  const uploadReqSeqRef = useRef(0);
   const deleteReqSeqRef = useRef(0);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -322,7 +298,6 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
       dirReqSeq: dirReqSeqRef,
       fileReqSeq: fileReqSeqRef,
       saveReqSeq: saveReqSeqRef,
-      uploadReqSeq: uploadReqSeqRef,
       deleteReqSeq: deleteReqSeqRef,
     });
     setOpenFile(null);
@@ -333,7 +308,6 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     setDirty(false);
     setSaving(false);
     setLoading(false);
-    setUploading(false);
     setSearchQuery('');
     setSearchResults(null);
     setEntries([]);
@@ -592,65 +566,29 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     }
   };
 
-  const handleUploadFiles = async (files: FileList | null) => {
+  // Uploads run in state/uploads.ts, so that they go on (and can be followed) when the thread or tab changes;
+  // the strip at the top shows where they have got to.
+  const handleUploadFiles = (files: FileList | null) => {
     const targetHostId = hostIdRef.current || hostId;
-    if (!files || files.length === 0 || !targetHostId || uploading) return;
-    const targetDir = (dirPathRef.current || dirPath).replace(/\/+$/, '') || '~';
-    const guardScopeSeq = scopeSeqRef.current;
-    const upSeq = ++uploadReqSeqRef.current;
-    setUploading(true);
-    try {
-      for (const file of Array.from(files)) {
-        const dest = targetDir === '/' ? `/${file.name}` : `${targetDir}/${file.name}`;
-        const buf = new Uint8Array(await file.arrayBuffer());
-        let uploadId = '';
-        try {
-          const started = await callHost<{ id: string }>(targetHostId, 'fs.uploadStart', {
-            path: dest,
-            overwrite: true,
-            mkdirs: true,
-          });
-          uploadId = started.id;
-          let offset = 0;
-          while (offset < buf.length) {
-            const slice = buf.subarray(offset, offset + UPLOAD_CHUNK_BYTES);
-            await callHost(targetHostId, 'fs.uploadChunk', {
-              id: uploadId,
-              offset,
-              data: bytesToBase64(slice),
-            });
-            offset += slice.length;
-          }
-          await callHost(targetHostId, 'fs.uploadFinish', { id: uploadId });
-        } catch (err) {
-          if (uploadId) {
-            void callHost(targetHostId, 'fs.uploadAbort', { id: uploadId }).catch(() => {});
-          }
-          throw err;
-        }
-      }
-      if (
-        !isFilesPanelUploadTargetCurrent({
-          guardScopeSeq,
-          currentScopeSeq: scopeSeqRef.current,
-          targetHostId,
-          currentHostId: hostIdRef.current,
-        })
-      ) {
-        return;
-      }
-      await loadDir(dirPathRef.current || targetDir, targetHostId);
-      if (guardScopeSeq !== scopeSeqRef.current) return;
-      pushToast({ text: `Uploaded ${files.length} file(s)`, level: 'success' });
-    } catch (e) {
-      if (guardScopeSeq !== scopeSeqRef.current) return;
-      pushToast({ text: `Upload failed: ${(e as Error).message}`, level: 'error' });
-    } finally {
-      if (guardScopeSeq === scopeSeqRef.current && upSeq === uploadReqSeqRef.current) {
-        setUploading(false);
-      }
-    }
+    if (!files || files.length === 0 || !targetHostId) return;
+    const targetDir = (dirPathRef.current || dirPath).replace(/\/+$/, '') || '/';
+    startUploads(
+      { call: callHost, notify: (text, level) => pushToast({ text, level }) },
+      targetHostId,
+      targetDir,
+      Array.from(files),
+    );
   };
+
+  // A file arrived in the folder on screen: show it.
+  useEffect(
+    () =>
+      onUploaded((uploadHostId, dir) => {
+        const here = (dirPathRef.current || '').replace(/\/+$/, '') || '/';
+        if (uploadHostId === hostIdRef.current && dir === here) void loadDir(dirPathRef.current, uploadHostId);
+      }),
+    [loadDir],
+  );
 
   const handleDownloadOpenFile = async () => {
     if (!openFile || !hostId) return;
@@ -886,7 +824,7 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
             <button
               type="button"
               data-testid="files-upload-btn"
-              disabled={uploading || !hostId}
+              disabled={!hostId}
               onClick={() => uploadInputRef.current?.click()}
               title="Upload file"
               className="rounded p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
@@ -899,7 +837,7 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
               multiple
               className="hidden"
               onChange={(e) => {
-                void handleUploadFiles(e.target.files);
+                handleUploadFiles(e.target.files);
                 e.target.value = '';
               }}
             />
@@ -1046,6 +984,8 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
             </button>
           </div>
         </div>
+
+        <UploadStrip hostId={hostId} />
 
         <div
           data-testid="file-tree"

@@ -24,7 +24,7 @@ import {
 import type { SearchHit, SessionSummary } from '@agentc/protocol';
 import { threadKey, useApp } from '../../state/appStore.js';
 import { draftStore, threadDraftKey, useDraftMarkers } from '../../state/draftStore.js';
-import { useOpenTerminalAt, useThreadActions } from '../../state/threadActions.js';
+import { useOpenTerminalAt, useRemoveProject, useThreadActions, type ProjectTarget } from '../../state/threadActions.js';
 import { hostMenu, projectMenu, sidebarMenu, threadMenu } from '../../menus/sidebarMenus.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { nextNoteSummary, plainInlineTitle } from '../../utils/sessionHelpers.js';
@@ -141,6 +141,11 @@ export const Sidebar: React.FC = () => {
   const [query, setQuery] = useState('');
   const [selectedHostFilter, setSelectedHostFilter] = useState<string>('all');
   const [selectedProjectFilter, setSelectedProjectFilter] = useState<string>('all');
+  const removeProject = useRemoveProject();
+  /** Removes a project after asking; when its threads were the ones shown, all are shown again. */
+  const removeProjectHere = async (p: ProjectTarget, filtered: boolean) => {
+    if ((await removeProject(p)) && filtered) setSelectedProjectFilter('all');
+  };
   const [workingShelfOpen, setWorkingShelfOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(false);
   const [collapsedProjectGroups, setCollapsedProjectGroups] = useState<Record<string, boolean>>({});
@@ -608,6 +613,7 @@ export const Sidebar: React.FC = () => {
                 key={h.creds.id}
                 type="button"
                 data-testid={`host-chip-${h.creds.id}`}
+                data-state={h.state}
                 onClick={() => {
                   setSelectedHostFilter(selectedHostFilter === h.creds.id ? 'all' : h.creds.id);
                   setSelectedProjectFilter('all');
@@ -710,6 +716,7 @@ export const Sidebar: React.FC = () => {
                       toggleFilter: () => setSelectedProjectFilter(active ? 'all' : filterKey),
                       showInFiles: () => openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: p.path, hostId: p.hostId }),
                       openTerminal: () => void openTerminalAt(p.hostId, p.path),
+                      remove: () => void removeProjectHere(p, active),
                       copied,
                     }),
                   )
@@ -737,6 +744,19 @@ export const Sidebar: React.FC = () => {
                   className="opacity-0 group-hover:opacity-100 p-0.5 rounded hover:bg-[var(--bg-elevated)] cursor-pointer shrink-0"
                 >
                   <Plus className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  data-testid={`project-remove-${p.name}`}
+                  title={`Remove ${p.name} from projects…`}
+                  aria-label={`Remove ${p.name} from projects`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void removeProjectHere(p, active);
+                  }}
+                  className="opacity-0 group-hover:opacity-100 focus:opacity-100 p-0.5 rounded hover:bg-[var(--bg-elevated)] hover:text-[var(--danger)] cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
                 </button>
               </div>
             );

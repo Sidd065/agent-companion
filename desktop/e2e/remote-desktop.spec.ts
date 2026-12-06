@@ -216,7 +216,7 @@ test.describe.serial('the desktop of a computer', () => {
     // Outside the desktop the keys are the app's again.
     await page.getByTestId('desktop-toolbar').click({ position: { x: 200, y: 8 } });
     mark = told();
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('ControlOrMeta+k'); // (the app's own shortcut: Cmd+K on a Mac)
     await expect(page.getByTestId('command-palette-input')).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('command-palette-input')).toBeHidden();
