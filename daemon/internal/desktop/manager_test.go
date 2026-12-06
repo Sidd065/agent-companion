@@ -74,13 +74,11 @@ func TestManager_ALockedScreen_IsUnlockedForAViewer_AndLockedAgainWhenItLeaves(t
 	}
 	_ = v.conn.Close()
 	<-done
-	waitFor(t, "the lock to be back", func() bool { return m.Info().Locked })
-	if got := locks(t, log); got != "unlock lock" {
-		t.Errorf("the lock: %s", got)
-	}
-	if changes.Load() != 2 {
-		t.Errorf("the apps were told %d times that it changed", changes.Load())
-	}
+	// The screen says it is locked a moment before the lock is written down and the apps are told (lockAgain):
+	// wait for all three.
+	waitFor(t, "the lock to be back", func() bool {
+		return m.Info().Locked && locks(t, log) == "unlock lock" && changes.Load() == 2
+	})
 }
 
 func TestManager_AScreenUnlockedForNobody_IsLockedAgain(t *testing.T) {
@@ -91,10 +89,7 @@ func TestManager_AScreenUnlockedForNobody_IsLockedAgain(t *testing.T) {
 	if m.Info().Locked {
 		t.Fatal("still locked")
 	}
-	waitFor(t, "the lock to be back", func() bool { return m.Info().Locked })
-	if got := locks(t, log); got != "unlock lock" {
-		t.Errorf("the lock: %s", got)
-	}
+	waitFor(t, "the lock to be back and written down", func() bool { return m.Info().Locked && locks(t, log) == "unlock lock" })
 }
 
 func TestManager_AScreenThatWasOpen_IsNotLockedByALook(t *testing.T) {
