@@ -8,12 +8,14 @@ import (
 
 // Client is one connected app instance (one WebSocket).
 type Client struct {
-	ID      string
-	Device  string // device name
-	Peer    string // paired device id
-	send    chan []byte
-	mu      sync.Mutex
-	subs    map[string]bool
+	ID     string
+	Device string // device name
+	Peer   string // paired device id
+	send   chan []byte
+	mu     sync.Mutex
+	subs   map[string]bool
+	// windows holds, for a session the client follows only the latest part of, how many items it asked for.
+	windows map[string]int
 	closed  bool
 	OnClose func()
 	// view is set for the holder of a share link, who is no app: every event
@@ -33,7 +35,7 @@ func (c *Client) Guest() *GuestView { return c.view }
 
 // NewClient creates a client with a bounded send queue.
 func NewClient(id string) *Client {
-	return &Client{ID: id, send: make(chan []byte, 2048), subs: map[string]bool{}}
+	return &Client{ID: id, send: make(chan []byte, 2048), subs: map[string]bool{}, windows: map[string]int{}}
 }
 
 // Outbox is the channel the transport drains.
@@ -92,7 +94,26 @@ func (c *Client) Subscribe(id string, on bool) {
 		c.subs[id] = true
 	} else {
 		delete(c.subs, id)
+		delete(c.windows, id)
 	}
+}
+
+// SetWindow says that the client follows only the latest n items of a session (n > 0), or all of it.
+func (c *Client) SetWindow(id string, n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if n > 0 {
+		c.windows[id] = n
+	} else {
+		delete(c.windows, id)
+	}
+}
+
+// Window is how many of a session's latest items the client follows, 0 for all of them.
+func (c *Client) Window(id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.windows[id]
 }
 
 // Subscribed reports whether the client follows a session.
@@ -208,9 +229,31 @@ func (h *Hub) Broadcast(name string, data any) {
 
 // ToSubscribers sends an event to clients following a session.
 func (h *Hub) ToSubscribers(sessionID, name string, data any) {
+	h.ToSubscribersWindowed(sessionID, name, data, nil)
+}
+
+// ToSubscribersWindowed is ToSubscribers for an event that clients following only the latest part of the
+// session get in another version: windowed makes it for a client's window (once per window size, when there
+// is such a client; nil when all get data).
+func (h *Hub) ToSubscribersWindowed(sessionID, name string, data any, windowed func(window int) any) {
 	var b []byte
+	var wb map[int][]byte
 	for _, c := range h.Clients() {
 		if !c.Subscribed(sessionID) {
+			continue
+		}
+		if n := c.Window(sessionID); windowed != nil && n > 0 {
+			if wb == nil {
+				wb = map[int][]byte{}
+			}
+			if wb[n] == nil {
+				m, err := json.Marshal(map[string]any{"event": name, "data": windowed(n)})
+				if err != nil {
+					continue
+				}
+				wb[n] = m
+			}
+			c.SendBytes(wb[n])
 			continue
 		}
 		if b == nil {

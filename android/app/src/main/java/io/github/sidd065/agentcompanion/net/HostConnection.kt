@@ -45,6 +45,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -528,7 +529,16 @@ data class StoreEvent(
     val ops: List<Op>? = null,
     val used: Long = -1,
     val size: Long = -1,
+    /** How many items of the thread come before [items] (a snapshot of its latest part). */
+    val older: Int = 0,
 )
+
+/**
+ * The daemon sends a phone only the latest part of a thread (and the parts before it on request), when it can
+ * (agentc 0.6.12). A thread of thousands of tool calls is tens of megabytes: sent whole, it took more memory to
+ * read than the app has, and the app was closed by the system.
+ */
+const val CAP_SESSION_WINDOW = "session.window"
 
 /** Live transcript of one session, mirrored from the daemon. */
 class SessionStore(val id: String, private val conn: HostConnection) {
@@ -536,6 +546,9 @@ class SessionStore(val id: String, private val conn: HostConnection) {
     private val index = HashMap<String, Int>()
     var seq: Long = 0
         private set
+    /** How many items of the thread come before the first one held here; fetched with [loadEarlier]. */
+    val older = MutableStateFlow(0)
+    val loadingEarlier = MutableStateFlow(false)
     val summary = MutableStateFlow<SessionSummary?>(conn.session(id))
     val extras = MutableStateFlow(SessionExtras())
     val loaded = MutableStateFlow(false)
@@ -560,6 +573,7 @@ class SessionStore(val id: String, private val conn: HostConnection) {
             runCatching {
                 conn.rpc.call("session.subscribe", params {
                     put("id", id); put("since", since)
+                    if (conn.hasCapability(CAP_SESSION_WINDOW)) put("tail", WINDOW)
                     summary.value?.agent?.takeIf { it.isNotBlank() }
                         ?.let { conn.flagsProvider(it) }
                         ?.takeIf { it.isNotEmpty() }
@@ -587,6 +601,7 @@ class SessionStore(val id: String, private val conn: HostConnection) {
                 items.clear()
                 items.addAll(ev.items.orEmpty())
                 reindex()
+                older.value = ev.older
                 seq = ev.seq
                 loaded.value = true
             }
@@ -605,10 +620,14 @@ class SessionStore(val id: String, private val conn: HostConnection) {
                         }
                         "set" -> op.item?.let { item ->
                             val i = index[item.id]
-                            if (i != null) items[i] = item else {
+                            if (i != null) {
+                                items[i] = item
+                            } else if (older.value == 0) {
                                 index[item.id] = items.size
                                 items.add(item)
                             }
+                            // (With earlier items not held, an unknown one is one of them: it changed where this
+                            // phone does not show it, and comes as it is now when those are fetched.)
                         }
                         "append" -> {
                             val i = op.id?.let { index[it] }
@@ -624,6 +643,7 @@ class SessionStore(val id: String, private val conn: HostConnection) {
                             items.clear()
                             items.addAll(op.items.orEmpty())
                             reindex()
+                            older.value = op.older
                         }
                     }
                 }
@@ -644,6 +664,37 @@ class SessionStore(val id: String, private val conn: HostConnection) {
     }
 
     fun itemIndex(itemId: String): Int = index[itemId] ?: -1
+
+    /**
+     * Fetches the part of the thread before the items held (up to [WINDOW] items, fewer when they are large).
+     * Returns false when there is nothing to fetch or a fetch is under way.
+     */
+    suspend fun loadEarlier(): Boolean {
+        if (older.value <= 0 || !loadingEarlier.compareAndSet(false, true)) return false
+        try {
+            val first = withContext(Dispatchers.Main) { items.firstOrNull()?.id } ?: return false
+            val res = try {
+                conn.rpc.call("session.items", params { put("id", id); put("before", first); put("limit", WINDOW) }).jsonObject
+            } catch (e: RpcException) {
+                // The daemon no longer has that item (the thread was replaced meanwhile): start again from its end.
+                if (e.remote) withContext(Dispatchers.Main) { loaded.value = false; seq = 0; subscribe() }
+                throw e
+            }
+            val page = res["items"]?.takeIf { it !is JsonNull }?.decode(itemsSer) ?: emptyList()
+            val left = res["older"]?.jsonPrimitive?.intOrNull ?: 0
+            withContext(Dispatchers.Main) {
+                // Unless the thread was replaced while this page was on its way.
+                if (items.firstOrNull()?.id == first) {
+                    items.addAll(0, page.filter { it.id !in index })
+                    reindex()
+                    older.value = left
+                }
+            }
+            return true
+        } finally {
+            loadingEarlier.value = false
+        }
+    }
 
     // ---- side questions (/btw) ----
 
@@ -734,13 +785,17 @@ class SessionStore(val id: String, private val conn: HostConnection) {
         private val itemsSer = ListSerializer(Item.serializer())
         private val opsSer = ListSerializer(Op.serializer())
 
+        /** How many items a phone asks for at a time (the daemon also keeps them to a few megabytes). */
+        const val WINDOW = 400
+
         fun parse(name: String, obj: JsonObject): StoreEvent {
             val sess = obj["session"]?.takeIf { it !is JsonNull }
             val summary = sess?.let { runCatching { it.decode(SessionSummary.serializer()) }.getOrNull() }
             val extras = sess?.let { runCatching { it.decode(SessionExtras.serializer()) }.getOrNull() }
             return when (name) {
                 "session.snapshot" -> StoreEvent(name, summary, extras, obj["seq"]?.jsonPrimitive?.longOrNull ?: 0,
-                    items = obj["items"]?.takeIf { it !is JsonNull }?.decode(itemsSer) ?: emptyList())
+                    items = obj["items"]?.takeIf { it !is JsonNull }?.decode(itemsSer) ?: emptyList(),
+                    older = obj["older"]?.jsonPrimitive?.intOrNull ?: 0)
                 "session.delta" -> StoreEvent(name, summary, extras, obj["seq"]?.jsonPrimitive?.longOrNull ?: 0,
                     ops = obj["ops"]?.takeIf { it !is JsonNull }?.decode(opsSer) ?: emptyList())
                 "session.ops" -> StoreEvent(name, ops = obj["ops"]?.takeIf { it !is JsonNull }?.decode(opsSer) ?: emptyList())

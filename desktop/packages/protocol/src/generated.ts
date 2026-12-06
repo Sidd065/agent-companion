@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 2 as const;
 
-export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags","desktop","drafts.sync","notes.sync"] as const;
+export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags","desktop","session.window","drafts.sync","notes.sync"] as const;
 export type ServerCapability = (typeof SERVER_CAPABILITIES)[number];
 
 export interface WireHello {
@@ -221,6 +221,7 @@ export interface TranscriptOp {
   item?: TranscriptItem | null;
   text?: string;
   items?: TranscriptItem[];
+  older?: number;
 }
 
 export interface SessionSummary {

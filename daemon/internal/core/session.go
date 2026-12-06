@@ -448,7 +448,18 @@ func (s *Session) flushLockedEmit() {
 	if len(ops) == 0 || removed || s.m == nil || s.m.isStopped() || s.m.hub == nil {
 		return
 	}
-	s.m.hub.ToSubscribers(id, "session.ops", map[string]any{"id": id, "ops": TransportOps(coalesce(ops))})
+	s.sendOps(id, ops)
+}
+
+// sendOps sends ops to the session's subscribers; one that follows only the latest part of the thread gets a
+// reset with the latest items only.
+func (s *Session) sendOps(id string, ops []Op) {
+	full := TransportOps(coalesce(ops))
+	var windowed func(int) any
+	if hasReset(full) {
+		windowed = func(n int) any { return map[string]any{"id": id, "ops": WindowOps(full, n)} }
+	}
+	s.m.hub.ToSubscribersWindowed(id, "session.ops", map[string]any{"id": id, "ops": full}, windowed)
 }
 
 func coalesce(ops []Op) []Op {
@@ -465,7 +476,12 @@ func coalesce(ops []Op) []Op {
 }
 
 // Subscribe attaches a client and sends it a snapshot or a delta since seq.
-func (s *Session) Subscribe(c *Client, since int64) {
+func (s *Session) Subscribe(c *Client, since int64) { s.SubscribeWindow(c, since, 0) }
+
+// SubscribeWindow is Subscribe for a client that follows only the latest tail items of the thread (tail > 0;
+// see WindowBytes): its snapshot holds those and says how many come before them ("older"), which it fetches
+// with ItemsBefore when it wants them.
+func (s *Session) SubscribeWindow(c *Client, since int64, tail int) {
 	s.mu.Lock()
 	claudeIdle := s.isClaude() && s.proc == nil && s.startWait == nil
 	s.mu.Unlock()
@@ -487,19 +503,42 @@ func (s *Session) Subscribe(c *Client, since int64) {
 	}
 	id := s.meta.ID
 	if len(pending) > 0 && !s.removed && s.m != nil && !s.m.isStopped() && s.m.hub != nil {
-		s.m.hub.ToSubscribers(id, "session.ops", map[string]any{"id": id, "ops": TransportOps(coalesce(pending))})
+		s.sendOps(id, pending)
 	}
 	c.Subscribe(id, true)
+	c.SetWindow(id, tail)
 	detail := s.detailLocked()
 	if since > 0 {
 		if ops, ok := s.tr.OpsSince(since); ok {
-			c.Event("session.delta", map[string]any{"id": id, "session": detail, "seq": s.tr.Seq, "ops": TransportOps(coalesce(ops))})
+			out := TransportOps(coalesce(ops))
+			if tail > 0 {
+				out = WindowOps(out, tail)
+			}
+			c.Event("session.delta", map[string]any{"id": id, "session": detail, "seq": s.tr.Seq, "ops": out})
 			s.mu.Unlock()
 			return
 		}
 	}
-	c.Event("session.snapshot", map[string]any{"id": id, "session": detail, "seq": s.tr.Seq, "items": s.tr.TransportItems()})
+	if tail > 0 {
+		items, older := TailWindow(s.tr.Items, tail)
+		c.Event("session.snapshot", map[string]any{"id": id, "session": detail, "seq": s.tr.Seq, "items": items, "older": older})
+	} else {
+		c.Event("session.snapshot", map[string]any{"id": id, "session": detail, "seq": s.tr.Seq, "items": s.tr.TransportItems()})
+	}
 	s.mu.Unlock()
+}
+
+// ItemsBefore returns, ready to send, up to limit items (and no more than fit in about WindowBytes) that come
+// just before the item with id before, and how many items come before those.
+func (s *Session) ItemsBefore(before string, limit int) ([]*Item, int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	end, ok := s.tr.index[before]
+	if !ok || end >= len(s.tr.Items) || s.tr.Items[end].ID != before {
+		return nil, 0, errors.New("that message is no longer in the thread: open the thread again")
+	}
+	items, older := windowBefore(s.tr.Items, end, limit)
+	return items, older, nil
 }
 
 // FullItem returns an untruncated item.

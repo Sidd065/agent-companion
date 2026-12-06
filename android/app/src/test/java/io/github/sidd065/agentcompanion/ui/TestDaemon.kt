@@ -54,8 +54,14 @@ internal class TestDaemon private constructor(
         /**
          * @param extraEnv more of the daemon's surroundings, on top of the usual ones (for instance a test
          *   screen that starts locked).
+         * @param seed writes what the daemon is to find when it starts, given its state folder (where `sessions/`
+         *   is) and the project folder.
          */
-        fun start(daemonBinary: File? = null, extraEnv: Map<String, String> = emptyMap()): TestDaemon {
+        fun start(
+            daemonBinary: File? = null,
+            extraEnv: Map<String, String> = emptyMap(),
+            seed: (state: File, work: File) -> Unit = { _, _ -> },
+        ): TestDaemon {
             val userHome = System.getProperty("user.home")!!
             // Not under /tmp: unix socket paths are limited to 108 bytes.
             val tmp = File(userHome, ".cache/agc-td-" + UUID.randomUUID().toString().take(6)).apply { mkdirs() }
@@ -109,6 +115,7 @@ internal class TestDaemon private constructor(
                 return p.waitFor() to out
             }
             val version = run("version").second.trim()
+            seed(File(tmp, "st/agentc").apply { mkdirs() }, work)
             val process = ProcessBuilder(agentc.absolutePath, "serve", "--listen", "127.0.0.1:$port")
                 .apply { environment().putAll(env) }
                 .redirectErrorStream(true).redirectOutput(File(tmp, "daemon.log")).start()

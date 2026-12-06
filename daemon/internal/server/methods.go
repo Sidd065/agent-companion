@@ -224,13 +224,35 @@ func (s *Server) registerMethods() {
 			ID    string      `json:"id"`
 			Since int64       `json:"since"`
 			Flags *core.Flags `json:"flags"`
+			// Tail > 0: the client follows only the latest Tail items (capability session.window).
+			Tail int `json:"tail"`
 		}](p)
 		ss, err := s.sessionWith(ctx, in.ID, in.Flags)
 		if err != nil {
 			return nil, err
 		}
-		ss.Subscribe(c, in.Since)
+		ss.SubscribeWindow(c, in.Since, in.Tail)
 		return map[string]any{"ok": true}, nil
+	}
+	// The items of a thread that come before one the client has (it follows only the latest part of it).
+	m["session.items"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, err := bind[struct {
+			ID     string `json:"id"`
+			Before string `json:"before"`
+			Limit  int    `json:"limit"`
+		}](p)
+		if err != nil {
+			return nil, err
+		}
+		ss := s.Mgr.Get(in.ID)
+		if ss == nil {
+			return nil, errors.New("no such thread")
+		}
+		items, older, err := ss.ItemsBefore(in.Before, in.Limit)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"items": items, "older": older}, nil
 	}
 	m["session.unsubscribe"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[idParam](p)

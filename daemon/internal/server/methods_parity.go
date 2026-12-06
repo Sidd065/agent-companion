@@ -57,6 +57,10 @@ var Capabilities = []string{
 	// The computer's graphical desktop can be asked about and looked at
 	// (desktop.go). Whether there is one to show is what desktop.info says.
 	"desktop",
+	// session.subscribe takes "tail": the client follows only the latest items
+	// of a thread and fetches earlier ones with session.items (a long thread is
+	// tens of megabytes, more than a phone can take in at once).
+	"session.window",
 	// The message being written in a thread and the notes on it are kept by
 	// the daemon for all of the user's devices, and every app is told when
 	// they change (core/synced.go).

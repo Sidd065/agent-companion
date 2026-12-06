@@ -151,6 +151,9 @@ fun ChatScreen(sessionId: String, prefill: String) {
     val extras by store.extras.collectAsState()
     val loaded by store.loaded.collectAsState()
     val items = store.items
+    val older by store.older.collectAsState()
+    val loadingEarlier by store.loadingEarlier.collectAsState()
+    var earlierFailed by remember(store) { mutableStateOf<String?>(null) }
     // The draft lives outside the screen, so it survives opening a diff, a file or side questions.
     val composer = remember(conn, sessionId) { Drafts.of(conn.config.id, sessionId) }
     // Leaving the thread: what was being written goes to its computer now, for the user's other devices.
@@ -625,13 +628,23 @@ fun ChatScreen(sessionId: String, prefill: String) {
                     LoadingBox(text = if (s?.state == "history" || s?.state == "starting") "Loading conversation…" else "Loading…")
                 } else {
                     // On a wide screen the conversation keeps a width that reads well, in the middle; the whole width scrolls it.
-                    LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = io.github.sidd065.agentcompanion.ui.readablePadding(maxWidth, top = 8.dp, bottom = 12.dp)) {
+                    LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag("chat-timeline"), contentPadding = io.github.sidd065.agentcompanion.ui.readablePadding(maxWidth, top = 8.dp, bottom = 12.dp)) {
                         item(key = "end") { Spacer(Modifier.height(4.dp)) }
                         if (s?.state == "running" || s?.state == "starting") {
                             item(key = "working") { WorkingIndicator(s.turnStart.takeIf { it > 0 } ?: items.lastOrNull { it.kind == "user" }?.ts ?: 0, s.status) }
                         }
                         items(rows.asReversed(), key = { it.key }) { row ->
                             TranscriptRow(row, actions, isLast = row === rows.lastOrNull(), activeId = activeId, wrap = settings.codeWrap, cwd = s?.cwd ?: "")
+                        }
+                        // (Last in a reversed list: at the top.) A long thread comes in parts, the latest first.
+                        if (older > 0) {
+                            item(key = "earlier") {
+                                EarlierInThread(older, loadingEarlier, earlierFailed) {
+                                    scope.launch {
+                                        earlierFailed = runCatching { store.loadEarlier() }.exceptionOrNull()?.let { it.message ?: "Failed" }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (!follow) {
@@ -1246,4 +1259,32 @@ fun planApprovalAcceptModeId(agent: String?, availableModeIds: List<String>): St
         if (availableModeIds.any { it == candidate }) return candidate
     }
     return if ((agent?.trim()?.ifEmpty { "agy" } ?: "agy") == "agy") "accept-edits" else "acceptEdits"
+}
+
+/**
+ * At the top of a thread that came in part: the part before it is fetched when this comes into view (scrolling
+ * up goes on by itself), or with the button when that failed.
+ */
+@Composable
+private fun EarlierInThread(count: Int, loading: Boolean, failed: String?, onLoad: () -> Unit) {
+    LaunchedEffect(count) { onLoad() }
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 12.dp).testTag("load-earlier"),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (loading) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Spacer(Modifier.width(10.dp))
+            Text("Loading earlier in this thread…", style = MaterialTheme.typography.bodySmall)
+        } else {
+            TextButton(onClick = onLoad) {
+                Text(
+                    if (failed != null) "Couldn't load the earlier part · Try again"
+                    else "Show earlier · ${String.format(java.util.Locale.US, "%,d", count)} more",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
 }

@@ -98,6 +98,9 @@ type Op struct {
 	Item  *Item   `json:"item,omitempty"`
 	Text  string  `json:"text,omitempty"`
 	Items []*Item `json:"items,omitempty"`
+	// Older is, in a reset sent to a client that follows only the latest part of a thread, how many items
+	// come before the ones it carries (the client fetches them with session.items when it wants them).
+	Older int `json:"older,omitempty"`
 }
 
 const opRing = 4000
@@ -605,6 +608,75 @@ func (t *Transcript) TransportItems() []*Item {
 		out[i] = ForTransport(it)
 	}
 	return out
+}
+
+// What a client that follows only the latest part of a thread (a phone) is sent of it at a time: at most
+// WindowMaxItems items (WindowItems when it did not say), and no more of them than fit in about WindowBytes.
+// A thread of ten thousand tool calls is some 45 MB, which a phone cannot take in at once: it needs several
+// times a message's size in memory to read it.
+const (
+	WindowItems    = 400
+	WindowMaxItems = 2000
+	WindowBytes    = 4 << 20
+)
+
+// TailWindow returns, ready to send, the latest items of a thread (up to max of them, see WindowBytes; at
+// least one when there is any) and how many items come before them.
+func TailWindow(items []*Item, max int) ([]*Item, int) {
+	return windowBefore(items, len(items), max)
+}
+
+// windowBefore is TailWindow for the items before index end. The items are copies: they may be sent after
+// the session's lock is let go.
+func windowBefore(items []*Item, end, max int) ([]*Item, int) {
+	if max <= 0 {
+		max = WindowItems
+	}
+	if max > WindowMaxItems {
+		max = WindowMaxItems
+	}
+	if end > len(items) {
+		end = len(items)
+	}
+	start, size := end, 0
+	var out []*Item
+	for start > 0 && end-start < max {
+		it := ForTransport(cloneItem(items[start-1]))
+		b, _ := json.Marshal(it)
+		if size+len(b) > WindowBytes && start < end {
+			break
+		}
+		size += len(b)
+		out = append(out, it)
+		start--
+	}
+	// (Collected newest first.)
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, start
+}
+
+// WindowOps is ops as a client that follows only the latest part of a thread gets them: a reset carries the
+// latest items only, and says how many come before them.
+func WindowOps(ops []Op, max int) []Op {
+	out := make([]Op, len(ops))
+	for i, op := range ops {
+		if op.Op == "reset" && len(op.Items) > 0 {
+			op.Items, op.Older = windowBefore(op.Items, len(op.Items), max)
+		}
+		out[i] = op
+	}
+	return out
+}
+
+func hasReset(ops []Op) bool {
+	for _, op := range ops {
+		if op.Op == "reset" && len(op.Items) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // TransportOps returns ops with truncated items.

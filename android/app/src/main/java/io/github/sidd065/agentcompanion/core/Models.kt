@@ -304,6 +304,8 @@ data class Op(
     val item: Item? = null,
     val text: String? = null,
     val items: List<Item>? = null,
+    /** In a reset sent to a phone that holds only the latest part of a thread: how many items come before. */
+    val older: Int = 0,
 )
 
 @Serializable
