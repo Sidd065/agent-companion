@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -26,10 +27,23 @@ const (
 	DefaultOpenRouterBaseURL = "https://openrouter.ai/api/v1"
 	DefaultMaxOutputTokens   = 65536
 	DefaultAffordCapTTL      = 5 * time.Minute
+	// DefaultMaxRequestBytes is the largest request the bridge sends on (CODEX_OPENROUTER_MAX_REQUEST_BYTES).
+	// A provider refuses a larger body with 413 whatever the model's context window: Google AI Studio takes
+	// at most 20,000,000 bytes. What makes a Codex request that big is images: every screenshot the agent
+	// viewed (view_image) is sent again with each turn, and Codex's compaction counts tokens, which images
+	// cost few of. Over the limit, the oldest images are left out (leaveOutOldImages).
+	DefaultMaxRequestBytes = 18_000_000
+	// maxReadRequestBytes is what the bridge reads of a request from Codex: more than any provider takes, so
+	// that an oversized one can still be made to fit.
+	maxReadRequestBytes = 256 << 20
+	// imageDropBlock: images are left out this many at a time, so that the start of the prompt (which
+	// providers cache) changes only every few turns rather than with each new screenshot.
+	imageDropBlock = 8
 )
 
 var (
 	canOnlyAffordRe     = regexp.MustCompile(`(?i)can only afford\s+(\d+)`)
+	byteLimitRe         = regexp.MustCompile(`(?i)(\d{4,})\s*byte limit`)
 	unifiedHunkHeaderRe = regexp.MustCompile(`^@@\s*-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s*@@(?:\s?(.*))?$`)
 )
 
@@ -45,6 +59,7 @@ type Bridge struct {
 	explicitMaxTokens bool
 	affordCap         int
 	affordCapExp      time.Time
+	maxRequestBytes   int
 
 	bridgeToken string
 	ln          net.Listener
@@ -60,6 +75,16 @@ func DefaultMaxTokensFromEnv() int {
 		}
 	}
 	return DefaultMaxOutputTokens
+}
+
+// MaxRequestBytesFromEnv reads CODEX_OPENROUTER_MAX_REQUEST_BYTES (default DefaultMaxRequestBytes).
+func MaxRequestBytesFromEnv() int {
+	if raw := strings.TrimSpace(os.Getenv("CODEX_OPENROUTER_MAX_REQUEST_BYTES")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return DefaultMaxRequestBytes
 }
 
 // NewBridge starts a loopback 127.0.0.1:0 OpenRouter proxy.
@@ -84,8 +109,9 @@ func NewBridge(apiKey, upstreamURL string, maxOutputTokens int) (*Bridge, error)
 		upstreamURL:       strings.TrimRight(strings.TrimSpace(upstreamURL), "/"),
 		maxTokens:         maxOutputTokens,
 		explicitMaxTokens: explicitMax,
+		maxRequestBytes:   MaxRequestBytesFromEnv(),
 		bridgeToken:       hex.EncodeToString(tokBytes),
-		ln:          ln,
+		ln:                ln,
 		client: &http.Client{
 			Transport: &http.Transport{
 				Proxy:                 http.ProxyFromEnvironment,
@@ -153,6 +179,16 @@ func (b *Bridge) SetUpstreamURL(u string) {
 
 // SetMaxOutputTokens overrides the max_output_tokens cap.
 // Pass n <= 0 to clear any explicit override and fall back to env/DefaultMaxOutputTokens.
+// SetMaxRequestBytes sets the largest request the bridge sends on (n <= 0: the default).
+func (b *Bridge) SetMaxRequestBytes(n int) {
+	if n <= 0 {
+		n = MaxRequestBytesFromEnv()
+	}
+	b.mu.Lock()
+	b.maxRequestBytes = n
+	b.mu.Unlock()
+}
+
 func (b *Bridge) SetMaxOutputTokens(n int) {
 	explicit := n > 0
 	if !explicit {
@@ -292,9 +328,13 @@ func (b *Bridge) proxyPassThrough(w http.ResponseWriter, r *http.Request, relPat
 
 func (b *Bridge) handleResponses(w http.ResponseWriter, r *http.Request, apiKey, upstream string, maxTokens int) {
 	defer r.Body.Close()
-	rawReq, err := io.ReadAll(io.LimitReader(r.Body, 64<<20))
+	rawReq, err := io.ReadAll(io.LimitReader(r.Body, maxReadRequestBytes+1))
 	if err != nil {
 		writeBridgeErr(w, http.StatusBadRequest, "read request body: "+err.Error())
+		return
+	}
+	if len(rawReq) > maxReadRequestBytes {
+		writeBridgeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the request from Codex is larger than %d MB", maxReadRequestBytes>>20))
 		return
 	}
 	var body map[string]any
@@ -331,11 +371,39 @@ func (b *Bridge) handleResponses(w http.ResponseWriter, r *http.Request, apiKey,
 		rewriteApplyPatchInRequest(body)
 	}
 
+	b.mu.RLock()
+	maxRequest := b.maxRequestBytes
+	b.mu.RUnlock()
+	fitRequest(body, maxRequest, "the bridge's limit")
+
 	isStream, _ := body["stream"].(bool)
 	resp, errBody, err := b.postResponses(r.Context(), upstream+"/responses", apiKey, body, isStream)
 	if err != nil {
 		writeBridgeErr(w, http.StatusBadGateway, err.Error())
 		return
+	}
+
+	// The provider takes less than that (its 413 says how much, as OpenRouter's does): leave out more of the
+	// oldest images and try once more.
+	if resp.StatusCode == http.StatusRequestEntityTooLarge {
+		limit := 0
+		if m := byteLimitRe.FindSubmatch(errBody); len(m) == 2 {
+			limit, _ = strconv.Atoi(string(m[1]))
+		}
+		if raw, merr := json.Marshal(body); merr == nil {
+			target := limit * 9 / 10
+			if target <= 0 || target >= len(raw) {
+				target = len(raw) * 3 / 4
+			}
+			if fitRequest(body, target, "the provider's limit") {
+				_ = resp.Body.Close()
+				resp, errBody, err = b.postResponses(r.Context(), upstream+"/responses", apiKey, body, isStream)
+				if err != nil {
+					writeBridgeErr(w, http.StatusBadGateway, err.Error())
+					return
+				}
+			}
+		}
 	}
 
 	// Fallback if an openai/* model on OpenRouter rejected custom tool type (400).
@@ -463,6 +531,103 @@ func (b *Bridge) postResponses(ctx context.Context, url, apiKey string, body map
 		return resp, errBody, nil
 	}
 	return resp, nil, nil
+}
+
+// fitRequest leaves out the oldest images of a request that is larger than limit bytes (see
+// leaveOutOldImages), and says so in the log. It reports whether it changed the request.
+func fitRequest(body map[string]any, limit int, why string) bool {
+	if limit <= 0 {
+		return false
+	}
+	raw, err := json.Marshal(body)
+	if err != nil || len(raw) <= limit {
+		return false
+	}
+	n, saved := leaveOutOldImages(body, len(raw), limit)
+	if n == 0 {
+		log.Printf("codex bridge: a %.1f MB request is over %s (%.1f MB) and has no images to leave out", mb(len(raw)), why, mb(limit))
+		return false
+	}
+	log.Printf("codex bridge: left out the %d oldest image(s) (%.1f MB) of a %.1f MB request, to keep it under %s (%.1f MB)",
+		n, mb(saved), mb(len(raw)), why, mb(limit))
+	return true
+}
+
+func mb(n int) float64 { return float64(n) / 1e6 }
+
+// leaveOutOldImages replaces the oldest images in a request's input (screenshots the agent viewed, images in
+// messages) with a short note until the request, size bytes now, would be no larger than limit: the newest
+// ones stay. They go imageDropBlock at a time. Images given as links cost nothing to send and stay. It returns
+// how many images it left out and how many bytes that saved.
+func leaveOutOldImages(body map[string]any, size, limit int) (n, saved int) {
+	input, ok := body["input"].([]any)
+	if !ok || size <= limit {
+		return 0, 0
+	}
+	type image struct {
+		parts []any
+		at    int
+		bytes int
+		path  string
+	}
+	viewed := map[string]string{} // call id -> the file a view_image call looked at
+	var images []image
+	for _, raw := range input {
+		it, _ := raw.(map[string]any)
+		if it == nil {
+			continue
+		}
+		if it["type"] == "function_call" && it["name"] == "view_image" {
+			var args struct {
+				Path string `json:"path"`
+			}
+			if json.Unmarshal([]byte(asString(it["arguments"])), &args) == nil {
+				viewed[asString(it["call_id"])] = args.Path
+			}
+		}
+		parts, _ := it["output"].([]any)        // function_call_output, custom_tool_call_output
+		if c, ok := it["content"].([]any); ok { // message
+			parts = c
+		}
+		for i, rp := range parts {
+			part, _ := rp.(map[string]any)
+			if part == nil || part["type"] != "input_image" {
+				continue
+			}
+			url := asString(part["image_url"])
+			if !strings.HasPrefix(url, "data:") {
+				continue
+			}
+			images = append(images, image{parts: parts, at: i, bytes: len(url), path: viewed[asString(it["call_id"])]})
+		}
+	}
+	note := func(path string) string {
+		s := "[An image that was here is left out of this request: with all of them it would be larger than the model's provider accepts."
+		if path != "" {
+			s += " It was " + path + "; view it again if it is still needed."
+		}
+		return s + "]"
+	}
+	// The fewest of the oldest that bring the request under the limit, rounded up to a whole block.
+	k, got := 0, 0
+	for k < len(images) && size-got > limit {
+		got += images[k].bytes - len(note(images[k].path))
+		k++
+	}
+	if k == 0 {
+		return 0, 0
+	}
+	k = (k + imageDropBlock - 1) / imageDropBlock * imageDropBlock
+	if k > len(images) {
+		k = len(images)
+	}
+	for _, im := range images[:k] {
+		text := note(im.path)
+		im.parts[im.at] = map[string]any{"type": "input_text", "text": text}
+		saved += im.bytes - len(text)
+		n++
+	}
+	return n, saved
 }
 
 func copyResponseHeaders(dst, src http.Header) {
