@@ -305,7 +305,12 @@ func TestClaudeAccountsAddRenameRemove(t *testing.T) {
 // A thread of the second account runs as it from start to end: its folder, no daemon credentials, its own
 // rate limits; a thread of the default account is as it always was.
 func TestClaudeAccountThreadRunsInItsFolder(t *testing.T) {
-	dir := t.TempDir()
+	// Its real path: on macOS the temporary folder is behind a symlink (/var → /private/var), and Claude names
+	// a conversation's project folder after the working directory it finds itself in, the real one.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	out := filepath.Join(dir, "env-out")
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		t.Fatal(err)
