@@ -196,8 +196,7 @@ class SecureSocket(
         }
 
         fun failureReason(t: Throwable, response: Response?): String = when (response?.code) {
-            404, 530, 502, 1033 -> "The host's address isn't reachable. Its tunnel URL changes when the computer restarts — " +
-                "it updates automatically through push, or re-scan the code from `agentc pair`."
+            404, 530, 502, 1033 -> unreachable(response.request.url.host)
             429 -> "Too many failed attempts; try again in a minute."
             null -> when {
                 t is java.net.UnknownHostException -> "Can't find the host's address (offline, or its tunnel URL changed)."
@@ -210,6 +209,20 @@ class SecureSocket(
             }
             else -> "HTTP ${response.code} ${response.message}"
         }
+
+        /**
+         * The address answers, but Cloudflare has no tunnel to the computer there. A quick tunnel's address
+         * (*.trycloudflare.com) is new each time its computer restarts; a fixed one stays, and then the tunnel
+         * itself is not connected.
+         */
+        internal fun unreachable(host: String): String =
+            if (host.endsWith(".trycloudflare.com")) {
+                "The host's address isn't reachable. Its tunnel URL changes when the computer restarts — " +
+                    "it updates automatically through push, or re-scan the code from `agentc pair`."
+            } else {
+                "The host's tunnel isn't connected to Cloudflare: the computer may be off or offline, or its network " +
+                    "is blocking the tunnel. agentc connects it again by itself."
+            }
 
         /**
          * The ways the network stack says that an open connection went away: the daemon restarted, the phone

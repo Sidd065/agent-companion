@@ -66,4 +66,15 @@ class ConnectionWordsTest {
         val refused = SecureSocket.failureReason(ConnectException("Failed to connect to /10.0.0.5:8765"), null)
         assertEquals("Reconnecting to dev-box… $refused", reconnectingText("dev-box", 9, refused))
     }
+
+    @Test
+    fun anAddressWithNoTunnel_isSaidRight_forAQuickTunnel_andForAFixedAddress() {
+        // A quick tunnel's address is new after a restart: that is what to say.
+        assertTrue(SecureSocket.unreachable("words-like-these.trycloudflare.com").contains("tunnel URL changes when the computer restarts"))
+        // A fixed address does not change (18 Dec 2026: its tunnel had lost its connection, and the phone said
+        // the address had changed).
+        val fixed = SecureSocket.unreachable("agentc-desktop.jdlf.cc")
+        assertFalse(fixed, fixed.contains("changes"))
+        assertTrue(fixed, fixed.startsWith("The host's tunnel isn't connected to Cloudflare"))
+    }
 }
