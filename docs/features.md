@@ -18,6 +18,7 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | --- | :-: | :-: | --- |
 | Start a thread: agent, folder, model, permission mode | ✓ | ✓ | |
 | A thread of thousands of items opens at once | ✓ | ✓ | Phone (with agentc 0.6.12): the latest 400 items (at most about 4 MB) come first, and the part before each time the conversation is scrolled up to it. Laptop: the whole thread. |
+| A Codex thread that looks at many screenshots keeps going | ✓ | ✓ | Through OpenRouter (agentc 0.6.13): a request that would pass 18 MB (Google AI Studio takes at most 20) leaves out the oldest images, with a note naming each file; the newest stay. |
 | Send a message while the agent works (queue it, or steer the turn) | ✓ | ✓ | |
 | Stop the turn | ✓ | ✓ | |
 | Keep what you typed, per thread, until you send it | ✓ | ✓ | On all your devices: begun on one, it is there on the others to go on with, as it is typed. The thread's computer keeps the text (a daemon after 0.6.9; with an older one it stays on the device it was typed on). Files you attached stay on the device you attached them on, and so does the message for a thread that is not started yet. |
@@ -188,6 +189,7 @@ computer's desktop takes the whole screen.
 | What you can do | Phone | Laptop | Notes |
 | --- | :-: | :-: | --- |
 | See that the connection is lost, and try again now | ✓ | ✓ | |
+| The computer's tunnel comes back where QUIC is blocked | — | — | The daemon (0.6.13): a VPN or a Tailscale exit node can stop cloudflared's QUIC; after a minute without a connection agentc starts it again over HTTP/2. `agentc status` says when the tunnel has no connection. |
 | Back in the app, a connection the device cut meanwhile is found and remade at once | ✓ | ✓ | Phone: on its return from another app; nothing is shown for a reconnect that takes under 4 s, and connections are kept for 5 minutes in the background. Laptop: when the window gets the focus or the network comes back. |
 | A message sent without a connection is held and sent when it is back | ✓ | ✓ | |
 | Notifications raised while the app was away are shown on return | ✓ | ✓ | |

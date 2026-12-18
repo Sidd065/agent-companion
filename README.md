@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.12_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.12-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.13_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.13-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install) · [macOS](#macos)
 
@@ -399,6 +399,11 @@ auth is not configured or temporarily unreachable, `agentc` automatically falls 
 
 To bring your own external reverse proxy or LAN address instead, set `"publicUrl"` and `"tunnel": "none"`, or
 pair over LAN with `agentc pair --url http://192.168.1.5:9473` (plain `http://` is still end-to-end encrypted).
+
+agentc watches the tunnel's connections to Cloudflare, not only that `cloudflared` runs: `agentc status` says
+"no connection to Cloudflare since …" when it has none. Where the computer's network lets TCP through but not
+cloudflared's QUIC (UDP) — a VPN, a Tailscale exit node, some firewalls — agentc starts `cloudflared` again over
+HTTP/2 after a minute without a connection, and keeps it on HTTP/2.
 
 ## Commands
 
