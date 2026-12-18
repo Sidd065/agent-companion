@@ -200,6 +200,8 @@ fun ClaudeManageBlocks(conn: HostConnection, reload: Int, onReload: () -> Unit) 
         }
     }
 
+    if (conn.hasCapability(CAP_CLAUDE_ACCOUNTS)) ClaudeAccountsBlock(conn)
+
     val live = i.ca("live")
     Block("Claude Code terminals on ${conn.config.label}") {
         if (live.isEmpty()) Text("None running. Sessions you start in a terminal on the computer show up here.", style = MaterialTheme.typography.bodySmall, color = ex.muted)

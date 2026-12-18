@@ -633,6 +633,9 @@ func serve(args []string) int {
 	}, hub)
 	terms := termManager(p, cfg, mgr.AgyProcessEnv)
 	terms.ClaudeEnv = mgr.ClaudeTermEnv
+	terms.ClaudeAccount = func(account string) (string, map[string]string) {
+		return mgr.ClaudeBinOf(account), mgr.ClaudeTermEnvOf(account)
+	}
 	terms.CodexPath = codexBin
 	terms.CodexLaunch = mgr.CodexTermLaunch
 	if err := terms.Init(); err != nil {

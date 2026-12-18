@@ -79,7 +79,10 @@ func formatResumeClock(atMs int64) string {
 }
 
 func (s *Session) onClaudeRateLimit(params json.RawMessage) {
-	s.m.setClaudeRateLimit(params)
+	s.mu.Lock()
+	agent := s.meta.Agent
+	s.mu.Unlock()
+	s.m.setClaudeRateLimit(agent, params)
 
 	var info ClaudeRateLimitInfo
 	if json.Unmarshal(params, &info) != nil {

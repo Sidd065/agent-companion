@@ -191,6 +191,11 @@ type Summary struct {
 	Shares        int `json:"shares,omitempty"`
 	Viewers       int `json:"viewers,omitempty"`
 	ProposalCount int `json:"proposalCount,omitempty"`
+	// Driver is the kind of agent the thread runs: "claude" for each Claude account (claude_accounts.go),
+	// "agy", "codex", or "acp".
+	Driver string `json:"driver,omitempty"`
+	// Account is, for a thread of another Claude account than the default one, that account's name.
+	Account string `json:"account,omitempty"`
 }
 
 // Detail is the full view sent when a client opens a session.
@@ -330,6 +335,10 @@ func (s *Session) summaryLocked() Summary {
 		RateLimitType: m.RateLimitType, LowPriorityOffer: m.LowPriorityOffer,
 		Interrupted: m.AgentNote != "",
 	}
+	sum.Driver = s.m.driverOf(sum.Agent)
+	if sum.Driver == "claude" && sum.Agent != "claude" {
+		sum.Account = s.m.claudeAccount(sum.Agent).Name
+	}
 	if len(m.Checkpoints) > 0 {
 		cp := m.Checkpoints[len(m.Checkpoints)-1]
 		sum.LastCheckpoint = &cp
@@ -366,7 +375,7 @@ func (s *Session) summaryLocked() Summary {
 	}
 	if s.proc != nil {
 		sum.Pid = s.proc.Pid()
-	} else if m.Agent == "claude" {
+	} else if s.m.isClaudeAgent(m.Agent) {
 		if ls, ok := s.m.claudeLiveCached()[m.ID]; ok {
 			sum.LiveElse = firstNonEmpty(ls.Status, "running")
 		}
@@ -938,7 +947,8 @@ func updateMeta(raw json.RawMessage) (string, int64) {
 	return u.Meta.Agentc.UUID, u.Meta.Agentc.Ts
 }
 
-func (s *Session) isClaude() bool { return s.meta.Agent == "claude" }
+// isClaude: the thread runs Claude Code, with the default account or another one (claude_accounts.go).
+func (s *Session) isClaude() bool { return s.m.isClaudeAgent(s.meta.Agent) }
 
 func (s *Session) agentLabelLocked() string {
 	switch s.meta.Agent {
@@ -949,6 +959,9 @@ func (s *Session) agentLabelLocked() string {
 	case "codex":
 		return "Codex"
 	default:
+		if s.m.isClaudeAgent(s.meta.Agent) { // another Claude account
+			return "Claude (" + s.m.claudeAccount(s.meta.Agent).Name + ")"
+		}
 		if pc, ok := s.m.providerConfig(s.meta.Agent); ok && pc.Name != "" {
 			return pc.Name
 		}
@@ -1193,14 +1206,9 @@ func (s *Session) start(ctx context.Context, mode string) error {
 		s.mu.Lock()
 		s.follow = nil
 		s.mu.Unlock()
-		bin := s.m.claudeBin()
-		env := s.m.claudeEnv()
-		if ov, ok := s.m.providerConfig("claude"); ok {
-			if ov.Command != "" {
-				bin = ov.Command
-			}
-			env = providers.MergeEnv(env, ov.Env)
-		}
+		// The thread's account: its executable, its folder and its own login (claude_accounts.go).
+		bin := s.m.claudeBinOf(agentID)
+		env := s.m.claudeEnvOf(agentID)
 		p = claude.Start(claude.Options{Bin: bin, Env: env, HomeDir: s.m.cfg.HomeDir,
 			LogDir: filepath.Join(s.m.cfg.StateDir, "logs"), SkipPermissions: skip, AddDirs: addDirs,
 			Model: wantModel, Effort: wantThought, Mode: wantMode, AgentName: agentName, ExtraArgs: extra,

@@ -3,7 +3,7 @@
 
 export const PROTOCOL_VERSION = 2 as const;
 
-export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags","desktop","session.window","drafts.sync","notes.sync"] as const;
+export const SERVER_CAPABILITIES = ["projects","gitops","worktrees","checkpoints","github_pr","github_issues","scripts","providers_acp","codex","handoff","inline_exec","search","usage","schedules","host_health","settle_snooze","remain_on_exit","providers.codex","providers.openrouter","providers.agy.gemini","providers.claude.setupToken","search.fulltext","share.links","customModels","tunnel.cloudflare","notifications.filter","devices.revokeOthers","term.captureScreen","handoff.flags","desktop","session.window","drafts.sync","notes.sync","claude.accounts"] as const;
 export type ServerCapability = (typeof SERVER_CAPABILITIES)[number];
 
 export interface WireHello {
@@ -132,6 +132,7 @@ export interface AgentProfile {
   builtin?: boolean;
   reason?: string;
   features: string[];
+  account?: string;
 }
 
 export interface Notification {
@@ -284,6 +285,8 @@ export interface SessionSummary {
   shares?: number;
   viewers?: number;
   proposalCount?: number;
+  driver?: string;
+  account?: string;
 }
 
 export interface SessionDetail {
@@ -346,6 +349,8 @@ export interface SessionDetail {
   shares?: number;
   viewers?: number;
   proposalCount?: number;
+  driver?: string;
+  account?: string;
   addDirs?: string[];
   sandbox?: boolean;
   agentName?: string;
@@ -770,6 +775,7 @@ export interface ProviderConfig {
   icon?: string;
   builtin?: boolean;
   features?: string[];
+  configDir?: string;
 }
 
 export interface ProviderHealth {
@@ -901,6 +907,7 @@ export interface TerminalInfo {
   scriptId?: string;
   remainOnExit?: boolean;
   deadStatus?: number;
+  account?: string;
 }
 
 export interface TerminalCreateOpts {
@@ -917,6 +924,7 @@ export interface TerminalCreateOpts {
   scriptId?: string;
   remainOnExit?: boolean;
   skipPermissions?: boolean | null;
+  account?: string;
 }
 
 export interface FsEntry {

@@ -251,7 +251,7 @@ func (m *Manager) loadSessions() {
 			}
 		}
 		ss.Meta.LastError = ""
-		if ss.Meta.Agent == "claude" {
+		if m.isClaudeAgent(ss.Meta.Agent) {
 			claude.RelabelDefaultModel(ss.Meta.Models)
 		}
 		for i := range ss.Meta.Asides {
@@ -624,7 +624,7 @@ func (m *Manager) AgySettings() map[string]any {
 }
 
 func (m *Manager) defaultDelivery(agent string) string {
-	if agent == "claude" || agent == "codex" {
+	if d := m.driverOf(agent); d == "claude" || d == "codex" {
 		return "steer" // Claude and Codex support live mid-turn steering
 	}
 	if v, _ := m.AgySettings()["queuedMessages"].(string); strings.Contains(strings.ToLower(v), "immediate") {
@@ -933,8 +933,8 @@ func (m *Manager) List(ctx context.Context, force bool) []Summary {
 		histByID[h.ID] = h
 	}
 	var liveClaude map[string]claude.LiveSession
-	if _, err := os.Stat(m.claudeDir()); err == nil {
-		liveClaude = claude.LiveSessions(m.claudeDir())
+	if all := m.claudeLiveAll(); len(all) > 0 {
+		liveClaude = all
 		own := m.ownPids()
 		for id, ls := range liveClaude {
 			if own[ls.Pid] {
@@ -1261,7 +1261,7 @@ func (m *Manager) Create(ctx context.Context, p CreateParams) (*Session, error) 
 	title := firstNonEmpty(p.Title, "New session")
 	meta := SessionMeta{Agent: agent, Cwd: cwd, ProjectID: projID, WorktreePath: wtPath, Branch: branch,
 		GroupedUnder: p.GroupedUnder, SkipPerms: m.cfg.DefaultSkip, AutoAllowReads: m.AgyAutoAllowReads(),
-		AutoResumeEnabled: agent == "claude" && m.ClaudeAutoResume(), WantModel: m.defaultModel(agent),
+		AutoResumeEnabled: m.isClaudeAgent(agent) && m.ClaudeAutoResume(), WantModel: m.defaultModel(agent),
 		CreatedAt: ts, UpdatedAt: ts, Origin: "app", Title: title, TitleLocked: strings.TrimSpace(p.Title) != ""}
 	m.applyFlags(&meta, p.FlagsNested)
 	m.applyFlags(&meta, &p.Flags)
@@ -1326,7 +1326,7 @@ func (m *Manager) OpenWith(ctx context.Context, id string, flags *Flags) (*Sessi
 	if h == nil {
 		if p, err := m.claudeTranscript(id, ""); err == nil {
 			if si, ok := claude.ReadSessionInfo(p); ok {
-				h = &HistEntry{ID: id, Agent: "claude", Title: si.Title, Cwd: si.Cwd, UpdatedAt: si.Updated, Archived: si.Archived}
+				h = &HistEntry{ID: id, Agent: m.claudeAccountOfPath(p), Title: si.Title, Cwd: si.Cwd, UpdatedAt: si.Updated, Archived: si.Archived}
 			}
 		}
 	}
@@ -1339,7 +1339,7 @@ func (m *Manager) OpenWith(ctx context.Context, id string, flags *Flags) (*Sessi
 		}
 		h = &HistEntry{ID: id}
 	}
-	if h.Agent == "claude" {
+	if m.isClaudeAgent(h.Agent) {
 		return m.openClaude(h, flags)
 	}
 	if h.Agent == "codex" {

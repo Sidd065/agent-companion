@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"agentc/internal/checkpoints"
-	"agentc/internal/claude"
 	"agentc/internal/codex"
 )
 
@@ -510,9 +509,9 @@ func (m *Manager) agentRecordPath(agent, id, codexThreadID, cwd string) string {
 	if id == "" {
 		return ""
 	}
-	switch firstNonEmpty(agent, "agy") {
+	switch m.driverOf(firstNonEmpty(agent, "agy")) {
 	case "claude":
-		if p, err := claude.FindSession(m.claudeDir(), id, cwd); err == nil {
+		if p, err := m.claudeTranscript(id, cwd); err == nil { // in whichever account's folder it is
 			return p
 		}
 	case "codex":

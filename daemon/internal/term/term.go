@@ -40,6 +40,10 @@ type Manager struct {
 	// ClaudeEnv returns optional extra environment variables (such as CLAUDE_CODE_OAUTH_TOKEN)
 	// injected into managed interactive Claude Code terminals.
 	ClaudeEnv func() map[string]string
+	// ClaudeAccount gives, for a Claude account (CreateOpts.Account; "" is the default one), its claude
+	// executable and the variables its terminals get: its config folder, its own login. When set, it is
+	// used instead of ClaudePath and ClaudeEnv.
+	ClaudeAccount func(account string) (bin string, env map[string]string)
 	// CodexPath is the codex executable for Codex terminals.
 	CodexPath string
 	// CodexLaunch builds the command and extra tmux env vars for `codex` terminals
@@ -73,6 +77,8 @@ type Term struct {
 	ScriptID     string `json:"scriptId,omitempty"`
 	RemainOnExit bool   `json:"remainOnExit,omitempty"`
 	DeadStatus   int    `json:"deadStatus,omitempty"`
+	// Account is the Claude account a Claude terminal runs as (CreateOpts.Account).
+	Account string `json:"account,omitempty"`
 }
 
 const tmuxConf = `# agy companion private tmux server (generated)
@@ -171,7 +177,7 @@ func noServer(err error) bool {
 	return strings.Contains(s, "no server running") || strings.Contains(s, "error connecting") || strings.Contains(s, "No such file")
 }
 
-const listFmt = "#{session_name}\t#{session_created}\t#{session_attached}\t#{window_width}\t#{window_height}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_dead}\t#{@agentc_name}\t#{@agentc_kind}\t#{@agentc_state}\t#{@agentc_msg}\t#{@agentc_origin}\t#{@agentc_conv}\t#{@agentc_cmd}\t#{@agentc_sess}\t#{@agentc_script}\t#{pane_dead_status}"
+const listFmt = "#{session_name}\t#{session_created}\t#{session_attached}\t#{window_width}\t#{window_height}\t#{pane_current_path}\t#{pane_current_command}\t#{pane_dead}\t#{@agentc_name}\t#{@agentc_kind}\t#{@agentc_state}\t#{@agentc_msg}\t#{@agentc_origin}\t#{@agentc_conv}\t#{@agentc_cmd}\t#{@agentc_sess}\t#{@agentc_script}\t#{pane_dead_status}\t#{@agentc_account}"
 
 // List returns all terminals.
 func (m *Manager) List(ctx context.Context) ([]Term, error) {
@@ -196,8 +202,12 @@ func (m *Manager) List(ctx context.Context) ([]Term, error) {
 		if len(f) >= 18 {
 			deadStatus, _ = strconv.Atoi(f[17])
 		}
+		account := ""
+		if len(f) >= 19 {
+			account = f[18]
+		}
 		t := Term{ID: f[0], Created: created * 1000, Attached: att, Width: w, Height: h, Cwd: f[5], Current: f[6], Dead: f[7] == "1",
-			Name: f[8], Kind: f[9], State: f[10], Msg: f[11], Origin: f[12], ConvID: f[13], Command: f[14], DeadStatus: deadStatus}
+			Name: f[8], Kind: f[9], State: f[10], Msg: f[11], Origin: f[12], ConvID: f[13], Command: f[14], DeadStatus: deadStatus, Account: account}
 		if len(f) >= 17 {
 			t.SessionID = f[15]
 			t.ScriptID = f[16]
@@ -244,6 +254,8 @@ type CreateOpts struct {
 	ScriptID     string   `json:"scriptId,omitempty"`
 	RemainOnExit bool     `json:"remainOnExit,omitempty"`
 	Skip         *bool    `json:"skipPermissions"`
+	// Account is, for kinds "claude" and "claude-login", the Claude account the terminal runs as.
+	Account string `json:"account,omitempty"`
 }
 
 var idRe = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -283,15 +295,31 @@ func (m *Manager) Create(ctx context.Context, o CreateOpts) (*Term, error) {
 	id := newID()
 	var command string
 	var extraEnv map[string]string
-	switch o.Kind {
-	case "claude":
-		bin := m.ClaudePath
-		if bin == "" {
-			bin = "claude"
+	claudeOf := func() string {
+		if m.ClaudeAccount != nil {
+			bin, env := m.ClaudeAccount(o.Account)
+			extraEnv = env
+			return firstNonEmptyStr(bin, "claude")
 		}
 		if m.ClaudeEnv != nil {
 			extraEnv = m.ClaudeEnv()
 		}
+		return firstNonEmptyStr(m.ClaudePath, "claude")
+	}
+	switch o.Kind {
+	case "claude-login":
+		// Signing in to a Claude account: Claude Code's own login, in the account's folder. It prints a link
+		// to open on any device and asks for the code that page shows.
+		command = shq(claudeOf()) + " auth login"
+		for _, a := range o.Args { // --console, --sso, --email
+			command += " " + shq(a)
+		}
+		o.RemainOnExit = true
+		if o.Name == "" {
+			o.Name = "Sign in to Claude"
+		}
+	case "claude":
+		bin := claudeOf()
 		parts := []string{shq(bin)}
 		skip := m.DefaultSkip
 		if o.Skip != nil {
@@ -444,6 +472,9 @@ func (m *Manager) Create(ctx context.Context, o CreateOpts) (*Term, error) {
 	}
 	if o.ScriptID != "" {
 		set = append(set, ";", "set-option", "-t", id, "@agentc_script", o.ScriptID)
+	}
+	if o.Account != "" && (o.Kind == "claude" || o.Kind == "claude-login") {
+		set = append(set, ";", "set-option", "-t", id, "@agentc_account", o.Account)
 	}
 	if o.RemainOnExit {
 		set = append(set, ";", "set-option", "-t", id, "remain-on-exit", "on")
@@ -776,4 +807,13 @@ func publish(sock, conf, id, report string, st OSCState) {
 	if err == nil {
 		resp.Body.Close()
 	}
+}
+
+func firstNonEmptyStr(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }

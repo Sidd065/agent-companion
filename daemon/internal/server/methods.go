@@ -617,17 +617,18 @@ func (s *Server) registerMethods() {
 			skip = *in.SkipPermissions
 		}
 		var t *term.Term
-		switch sum.Agent {
-		case "claude":
+		switch {
+		case s.Mgr.IsClaudeAgent(sum.Agent):
 			if s.Mgr.ClaudeOpenElsewhere(sum.ID) {
 				return nil, errors.New("this conversation is already open in another Claude Code process")
 			}
-			t, err = s.Terms.Create(ctx, term.CreateOpts{Kind: "claude", Cwd: sum.Cwd, ConvID: sum.ID, Name: "claude · " + sum.Title,
+			// With the thread's own account: its folder holds the conversation.
+			t, err = s.Terms.Create(ctx, term.CreateOpts{Kind: "claude", Account: sum.Agent, Cwd: sum.Cwd, ConvID: sum.ID, Name: "claude · " + sum.Title,
 				Cols: in.Cols, Rows: in.Rows, Skip: &skip, Args: in.Args})
-		case "codex":
+		case sum.Agent == "codex":
 			t, err = s.Terms.Create(ctx, term.CreateOpts{Kind: "codex", Cwd: sum.Cwd, ConvID: sum.ID, Name: "codex · " + sum.Title,
 				Cols: in.Cols, Rows: in.Rows, Skip: &skip, Args: in.Args})
-		case "", "agy":
+		case sum.Agent == "" || sum.Agent == "agy":
 			t, err = s.Terms.Create(ctx, term.CreateOpts{Kind: "agy", Cwd: sum.Cwd, ConvID: sum.ID, Name: "agy · " + sum.Title,
 				Cols: in.Cols, Rows: in.Rows, Skip: &skip, Args: in.Args})
 		default:
@@ -876,6 +877,9 @@ func (s *Server) registerMethods() {
 			return nil, err
 		}
 		in.Cwd = s.fs().Resolve(in.Cwd)
+		if in.Account != "" && !s.Mgr.IsClaudeAgent(in.Account) {
+			return nil, fmt.Errorf("%q is not a Claude account", in.Account)
+		}
 		t, err := s.Terms.Create(ctx, in)
 		if err == nil {
 			terms, _ := s.Terms.List(ctx)
@@ -923,19 +927,36 @@ func (s *Server) registerMethods() {
 	}
 
 	// ---- Claude Code management ----
+	// claude.info, claude.usage and claude.query take {account}: a Claude account (claude.accounts);
+	// without one, the default account.
+	claudeAccountParam := func(p json.RawMessage) (string, error) {
+		in, _ := bind[struct {
+			Account string `json:"account"`
+		}](p)
+		account := firstNonEmpty(strings.TrimSpace(in.Account), "claude")
+		if !s.Mgr.IsClaudeAgent(account) {
+			return "", fmt.Errorf("%q is not a Claude account", account)
+		}
+		return account, nil
+	}
 	m["claude.info"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
-		auth := s.Mgr.ClaudeAuthStatus(ctx)
+		account, err := claudeAccountParam(p)
+		if err != nil {
+			return nil, err
+		}
+		auth := s.Mgr.ClaudeAuthStatusOf(ctx, account)
 		out := map[string]any{
-			"path":                 s.Mgr.ClaudeBin(),
+			"account":              account,
+			"path":                 s.Mgr.ClaudeBinOf(account),
 			"settingsPath":         s.Mgr.ClaudeSettingsPath(),
 			"live":                 s.Mgr.ClaudeLiveSessions(),
 			"oauthTokenConfigured": auth.OAuthTokenConfigured,
 			"auth":                 auth,
 		}
-		if a := s.Mgr.Agent("claude"); a != nil {
+		if a := s.Mgr.Agent(account); a != nil {
 			out["available"], out["version"], out["reason"] = a.Available, a.Version, a.Reason
 		}
-		if rl, at := s.Mgr.ClaudeRateLimit(); rl != nil {
+		if rl, at := s.Mgr.ClaudeRateLimitOf(account); rl != nil {
 			out["rateLimit"], out["rateLimitAt"] = rl, at
 		}
 		return out, nil
@@ -948,8 +969,12 @@ func (s *Server) registerMethods() {
 		return s.handleClaudeSetupToken(ctx, in)
 	}
 	m["claude.usage"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
-		raw, err := s.Mgr.ClaudeQuery(ctx, "get_usage", nil)
-		out := map[string]any{}
+		account, err := claudeAccountParam(p)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := s.Mgr.ClaudeQueryAs(ctx, account, "get_usage", nil)
+		out := map[string]any{"account": account}
 		if err != nil {
 			out["error"] = err.Error()
 		} else {
@@ -958,7 +983,7 @@ func (s *Server) registerMethods() {
 			delete(v, "session") // the probe process's own (empty) session
 			out["usage"] = v
 		}
-		if rl, at := s.Mgr.ClaudeRateLimit(); rl != nil {
+		if rl, at := s.Mgr.ClaudeRateLimitOf(account); rl != nil {
 			out["rateLimit"], out["rateLimitAt"] = rl, at
 		}
 		return out, nil
@@ -968,7 +993,11 @@ func (s *Server) registerMethods() {
 			Subtype string         `json:"subtype"`
 			Params  map[string]any `json:"params"`
 		}](p)
-		raw, err := s.Mgr.ClaudeQuery(ctx, in.Subtype, in.Params)
+		account, err := claudeAccountParam(p)
+		if err != nil {
+			return nil, err
+		}
+		raw, err := s.Mgr.ClaudeQueryAs(ctx, account, in.Subtype, in.Params)
 		if err != nil {
 			return nil, err
 		}
@@ -978,7 +1007,11 @@ func (s *Server) registerMethods() {
 		in, _ := bind[struct {
 			Force bool `json:"force"`
 		}](p)
-		return s.Mgr.ClaudeCatalog(ctx, in.Force)
+		account, err := claudeAccountParam(p)
+		if err != nil {
+			return nil, err
+		}
+		return s.Mgr.ClaudeCatalogOf(ctx, account, in.Force)
 	}
 	m["claude.live"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		return s.Mgr.ClaudeLiveSessions(), nil
@@ -1039,7 +1072,13 @@ func (s *Server) registerMethods() {
 	m["claude.cli"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
 			Args []string `json:"args"`
+			// Account is the Claude account to run it as (a provider id; "" or "claude" is the default one).
+			Account string `json:"account"`
 		}](p)
+		account := firstNonEmpty(strings.TrimSpace(in.Account), "claude")
+		if !s.Mgr.IsClaudeAgent(account) {
+			return nil, fmt.Errorf("%q is not a Claude account", account)
+		}
 		allowed := map[string]time.Duration{"mcp list": time.Minute, "mcp get": time.Minute, "plugin list": time.Minute,
 			"plugin marketplace list": time.Minute, "update": 3 * time.Minute, "auth status": 30 * time.Second, "agents": 30 * time.Second}
 		key := strings.Join(in.Args, " ")
@@ -1054,8 +1093,8 @@ func (s *Server) registerMethods() {
 		}
 		cctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		cmd := exec.CommandContext(cctx, s.Mgr.ClaudeBin(), in.Args...)
-		cmd.Env = s.Mgr.ClaudeEnv()
+		cmd := exec.CommandContext(cctx, s.Mgr.ClaudeBinOf(account), in.Args...)
+		cmd.Env = s.Mgr.ClaudeEnvOf(account)
 		cmd.Dir = s.Mgr.Cfg().HomeDir
 		var stdout, stderr strings.Builder
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -1219,6 +1258,7 @@ func (s *Server) registerMethods() {
 		return s.CLI.Run(ctx, t, in.Args...)
 	}
 	s.registerParityMethods()
+	s.registerClaudeAccountMethods()
 	s.registerShareMethods()
 	s.registerDesktopMethods()
 }

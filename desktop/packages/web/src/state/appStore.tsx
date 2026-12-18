@@ -1151,6 +1151,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           break;
         }
+        case 'claude.accounts': {
+          // Claude accounts were added, renamed, removed or signed in (from any device): Settings shows them
+          // afresh. (The agents to start a thread with come with providers.changed.)
+          window.dispatchEvent(new CustomEvent('agentc:claude-accounts', { detail: { hostId } }));
+          break;
+        }
       }
     },
     [pushToast, noteNotifSeq, presentNotification, sync],
@@ -1246,7 +1252,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ? `Desktop (${window.agentcDesktop.hostname})`
             : 'Agent Companion Web',
           platform: clientPlatform(),
-          appVersion: window.agentcDesktop?.version ?? '0.6.13',
+          appVersion: window.agentcDesktop?.version ?? '0.6.14',
         },
       );
       supervisorsRef.current.set(creds.id, sup);
@@ -1404,7 +1410,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `Desktop (${window.agentcDesktop.hostname})`
           : 'Agent Companion Web',
         platform: clientPlatform(),
-        appVersion: window.agentcDesktop?.version ?? '0.6.13',
+        appVersion: window.agentcDesktop?.version ?? '0.6.14',
         isLocal,
       });
       mountSupervisor(credentials);

@@ -160,20 +160,32 @@ func (m *Manager) ClaudeOAuthTokenConfigured() bool {
 	return m.ClaudeOAuthToken() != ""
 }
 
-// ClaudeTermEnv builds extra environment variables passed to managed interactive Claude terminals.
-func (m *Manager) ClaudeTermEnv() map[string]string {
+// ClaudeTermEnv builds extra environment variables passed to managed interactive Claude terminals of the
+// default account (ClaudeTermEnvOf).
+func (m *Manager) ClaudeTermEnv() map[string]string { return m.ClaudeTermEnvOf("claude") }
+
+// ClaudeTermEnvOf is what a Claude terminal of an account gets on top of the terminals' own environment:
+// the account's variables and, for another account than the default one, its folder, with the credentials
+// it does not set itself cleared (a terminal inherits the daemon's).
+func (m *Manager) ClaudeTermEnvOf(account string) map[string]string {
+	a := m.claudeAccount(account)
 	out := map[string]string{}
-	if m.Providers != nil {
-		if pc, ok := m.Providers.Get("claude"); ok && len(pc.Env) > 0 {
-			for k, v := range pc.Env {
-				if strings.TrimSpace(k) != "" && v != "" && v != providers.RedactedSecret {
-					out[k] = v
-				}
-			}
+	for k, v := range a.Env {
+		if strings.TrimSpace(k) != "" && v != "" && v != providers.RedactedSecret {
+			out[k] = v
 		}
 	}
-	if tok := m.ClaudeOAuthToken(); tok != "" {
-		out["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+	if a.Default {
+		if tok := m.ClaudeOAuthToken(); tok != "" {
+			out["CLAUDE_CODE_OAUTH_TOKEN"] = tok
+		}
+	} else {
+		out["CLAUDE_CONFIG_DIR"] = a.Dir
+		for _, k := range credentialVars {
+			if _, set := out[k]; !set {
+				out[k] = ""
+			}
+		}
 	}
 	if len(out) == 0 {
 		return nil
@@ -221,15 +233,23 @@ func (m *Manager) SaveClaudeOAuthToken(raw string) (bool, error) {
 // ClaudeAuthStatus queries `claude auth status` with the daemon's Claude environment
 // and returns parsed authentication metadata without exposing any raw token.
 func (m *Manager) ClaudeAuthStatus(ctx context.Context) ClaudeAuthInfo {
-	tok, src := m.ClaudeOAuthTokenWithSource()
-	out := ClaudeAuthInfo{
-		OAuthTokenConfigured: tok != "",
-		OAuthTokenSource:     src,
+	return m.ClaudeAuthStatusOf(ctx, "claude")
+}
+
+// ClaudeAuthStatusOf is who an account is signed in as (`claude auth status` in its folder).
+func (m *Manager) ClaudeAuthStatusOf(ctx context.Context, account string) ClaudeAuthInfo {
+	a := m.claudeAccount(account)
+	var out ClaudeAuthInfo
+	if a.Default {
+		tok, src := m.ClaudeOAuthTokenWithSource()
+		out.OAuthTokenConfigured, out.OAuthTokenSource = tok != "", src
+	} else if strings.TrimSpace(a.Env["CLAUDE_CODE_OAUTH_TOKEN"]) != "" {
+		out.OAuthTokenConfigured, out.OAuthTokenSource = true, "providers"
 	}
 	cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(cctx, m.claudeBin(), "auth", "status")
-	cmd.Env = m.claudeEnv()
+	cmd := exec.CommandContext(cctx, m.claudeBinOf(a.ID), "auth", "status")
+	cmd.Env = m.claudeEnvOf(a.ID)
 	raw, err := cmd.CombinedOutput()
 	var parsed struct {
 		LoggedIn         bool   `json:"loggedIn"`

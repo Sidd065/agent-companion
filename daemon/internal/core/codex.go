@@ -308,8 +308,8 @@ func (m *Manager) ProviderHealthEnv(id string) []string {
 	if id == "agy" {
 		return m.AgyProcessEnv()
 	}
-	if id == "claude" {
-		return m.claudeEnv()
+	if m.isClaudeAgent(id) {
+		return m.claudeEnvOf(id) // that account's folder and login
 	}
 	env := m.agyEnv()
 	if m.Providers != nil {
@@ -361,7 +361,14 @@ func (m *Manager) ProviderModels(ctx context.Context, provider string, refresh b
 	case "agy":
 		return m.agyProviderModels(ctx, refresh), nil
 	case "claude":
-		return m.claudeProviderModels(), nil
+		return m.claudeProviderModels("claude"), nil
+	}
+	if m.isClaudeAgent(prov) { // another Claude account: Claude's models, its own default and custom ones
+		res := m.claudeProviderModels(prov)
+		res.Provider = prov
+		return res, nil
+	}
+	switch prov {
 	case "codex":
 	default:
 		return m.genericACPProviderModels(prov), nil

@@ -848,7 +848,7 @@ fun SessionActionsSheet(
                         val st = ctx.graph.prefs.value
                         val t = conn.rpc.call("session.openInTerminal", params {
                             put("id", s.id); put("skipPermissions", s.skipPermissions)
-                            put("args", kotlinx.serialization.json.JsonArray(st.tuiResumeArgs(s.agent).map { kotlinx.serialization.json.JsonPrimitive(it) }))
+                            put("args", kotlinx.serialization.json.JsonArray(st.tuiResumeArgs(s.flagsAgent).map { kotlinx.serialization.json.JsonPrimitive(it) }))
                         }).decode(Term.serializer())
                         nav.openFromList(Routes.term(t.id, host = conn.config.id))
                     }

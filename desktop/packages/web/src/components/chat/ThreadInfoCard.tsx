@@ -35,6 +35,7 @@ import { CAP_DESKTOP } from '../../utils/remoteDesktop.js';
 import { useOpenTerminalAt } from '../../state/threadActions.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
+import { agentShortName, isClaudeAgent } from '../../utils/agents.js';
 
 interface Props {
   hostId: string;
@@ -321,7 +322,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
         openRightTab({
           id: `term-${term.id}`,
           kind: 'terminal',
-          title: term.name || `CLI: ${session.agent}`,
+          title: term.name || `CLI: ${agentShortName(host?.agents, session.agent)}`,
           termId: term.id,
           hostId,
         });
@@ -329,7 +330,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
         void refreshHostTerminals(hostId);
         setTerminalDrawerOpen(true);
       }
-      pushToast({ text: `Opened ${session.agent} session in terminal`, level: 'info' });
+      pushToast({ text: `Opened ${agentShortName(host?.agents, session.agent)} session in terminal`, level: 'info' });
     } catch (e) {
       pushToast({ text: `Open in terminal failed: ${(e as Error).message}`, level: 'error' });
     }
@@ -531,7 +532,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           )}
 
           {/* Claude 5h Auto-Resume Toggle & /low-priority Handoff */}
-          {session.agent === 'claude' && (
+          {isClaudeAgent(host?.agents, session.agent) && (
             <>
               <button
                 type="button"

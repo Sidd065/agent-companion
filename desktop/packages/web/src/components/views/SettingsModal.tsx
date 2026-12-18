@@ -37,6 +37,7 @@ import type {
 } from '@agentc/protocol';
 import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/appStore.js';
 import { SharedLinksSection } from '../shell/ShareDialog.js';
+import { CAP_CLAUDE_ACCOUNTS, ClaudeAccountsCard } from './ClaudeAccountsCard.js';
 import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
 import { AboutUpdates } from '../shell/UpdateControl.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
@@ -134,6 +135,7 @@ export const SettingsModal: React.FC = () => {
     refreshHostTerminals,
     openRightTab,
     pushToast,
+    hostCan,
   } = useApp();
 
   const [tab, setTab] = useState(() => normalizeSettingsTab(settingsInitialTab));
@@ -1970,10 +1972,13 @@ export const SettingsModal: React.FC = () => {
                   </div>
                 </div>
 
+                {/* More Claude accounts on the computer, each with its own login (ClaudeAccountsCard). */}
+                {hostId && hostCan(hostId, CAP_CLAUDE_ACCOUNTS) && <ClaudeAccountsCard hostId={hostId} />}
+
                 {/* Other Built-in & Registered Providers */}
                 <div className="space-y-2">
                   {(targetHost?.agents ?? [])
-                    .filter((ag) => ag.id !== 'codex' && ag.id !== 'agy' && ag.id !== 'claude')
+                    .filter((ag) => ag.id !== 'codex' && ag.id !== 'agy' && ag.id !== 'claude' && ag.driver !== 'claude')
                     .map((ag) => {
                       const hl = providerHealth[ag.id];
                       const cfg = providerConfigs.find((c) => c.id === ag.id);
@@ -2452,7 +2457,7 @@ export const SettingsModal: React.FC = () => {
                 </p>
                 <AboutUpdates autoCheck={settings.autoUpdateCheck !== false} onAutoCheck={(v) => updateSettings({ autoUpdateCheck: v })} />
                 <div className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 font-mono text-[11px] space-y-1">
-                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.13'}</div>
+                  <div>Desktop Version: {window.agentcDesktop?.version || '0.6.14'}</div>
                   <div>Protocol Version: v{targetHost?.info?.protocolVersion ?? 2}</div>
                   <div>Active Daemon: {targetHost?.info?.version ?? 'not connected'}</div>
                   <div>OpenRouter Configured: {targetHost?.info?.openRouterConfigured ? 'yes' : 'no'}</div>

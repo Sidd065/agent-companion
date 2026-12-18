@@ -132,7 +132,7 @@ export class DesktopStream {
           purpose: 'desktop',
           name: this.options.deviceName ?? 'Agent Companion Desktop',
           platform: this.options.platform ?? 'linux-desktop',
-          app: '0.6.13',
+          app: '0.6.14',
         },
       },
       {

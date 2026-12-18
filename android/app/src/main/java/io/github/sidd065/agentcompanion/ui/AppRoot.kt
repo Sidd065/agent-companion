@@ -265,7 +265,8 @@ fun AppRoot() {
                         val sid = CurrentSession.id
                         val isArtifactPath = sid != null && (
                             target.path.contains("/.gemini/antigravity-cli/brain/$sid/") ||
-                                target.path.contains("/.claude/plans/")
+                                // Claude's plans, in the folder of any of its accounts (~/.claude, ~/.claude-work).
+                                Regex("/\\.claude[^/]*/plans/").containsMatchIn(target.path)
                             ) && target.line == 0
                         if (isArtifactPath) {
                             nav.navigate(Routes.artifact(sid, target.path, host = CurrentHost.id))

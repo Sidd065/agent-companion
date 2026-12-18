@@ -58,6 +58,7 @@ import {
 import { extractToolInlineDiffs } from '../../utils/diffParser.js';
 import { parseAutoResumeSlashArgs } from './ClaudeLimitBanner.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
+import { agentDriver, isClaudeAgent } from '../../utils/agents.js';
 
 /** A brief drop should not turn an answer to the agent, or Stop, into an error: wait this long for the connection. */
 const RIDE_OUT_DROP = { waitForConnectionMs: 15_000 } as const;
@@ -483,7 +484,7 @@ export const Composer: React.FC<ComposerProps> = ({
   const slashMatches = useMemo(() => {
     if (acKind !== 'slash') return [];
     const claudeBuiltins: Array<{ name: string; description: string; builtin?: boolean }> =
-      session?.agent === 'claude'
+      session && isClaudeAgent(host?.agents, session.agent)
         ? [
             { name: 'auto-resume', description: 'Toggle or schedule 5h limit auto-resume (on|off|cancel|now|<prompt>)', builtin: true },
             { name: 'low-priority', description: 'Hand off to Claude terminal & send /low-priority (uses weekly limit)', builtin: true },
@@ -499,7 +500,7 @@ export const Composer: React.FC<ComposerProps> = ({
     return merged.filter(
       (c) => !acQuery || c.name.toLowerCase().includes(acQuery) || c.description.toLowerCase().includes(acQuery),
     );
-  }, [acKind, acQuery, detail?.commands, session?.agent, settings.advancedWorkbench]);
+  }, [acKind, acQuery, detail?.commands, session, host?.agents, settings.advancedWorkbench]);
 
   const skillMatches = useMemo(() => {
     if (acKind !== 'skill') return [];
@@ -758,7 +759,7 @@ export const Composer: React.FC<ComposerProps> = ({
         void callHost(hostId, 'session.settle', { id: session.id, settled: !session.settled });
         return;
       }
-      if (cmd === 'auto-resume' && session.agent === 'claude') {
+      if (cmd === 'auto-resume' && isClaudeAgent(host?.agents, session.agent)) {
         setText('');
         const { payload, toast } = parseAutoResumeSlashArgs(arg, Boolean(session.autoResumeEnabled));
         try {
@@ -769,7 +770,7 @@ export const Composer: React.FC<ComposerProps> = ({
         }
         return;
       }
-      if (cmd === 'low-priority' && session.agent === 'claude') {
+      if (cmd === 'low-priority' && isClaudeAgent(host?.agents, session.agent)) {
         setText('');
         try {
           const res = await callHost<{ term?: TerminalInfo; message?: string }>(hostId, 'session.claudeLowPriority', {
@@ -1054,6 +1055,7 @@ export const Composer: React.FC<ComposerProps> = ({
       mergeAvailableModels({
         mode,
         agentId: activePickerAgent,
+        driver: agentDriver(host?.agents, activePickerAgent),
         sessionAgentId: currentAgentId,
         detailModels: detail?.models?.availableModels,
         catalog: activeCatalog,
@@ -1136,23 +1138,25 @@ export const Composer: React.FC<ComposerProps> = ({
     () =>
       resolveAvailableModes({
         agentId: activePickerAgent,
+        driver: agentDriver(host?.agents, activePickerAgent),
         detailModes:
           mode === 'thread' && activePickerAgent === currentAgentId
             ? detail?.modes?.availableModes
             : undefined,
         catalogModes: activeCatalog?.availableModes,
       }),
-    [activePickerAgent, mode, currentAgentId, detail?.modes?.availableModes, activeCatalog?.availableModes],
+    [activePickerAgent, mode, currentAgentId, detail?.modes?.availableModes, activeCatalog?.availableModes, host?.agents],
   );
 
   const currentToolbarModes = useMemo(
     () =>
       resolveAvailableModes({
         agentId: currentAgentId,
+        driver: agentDriver(host?.agents, currentAgentId),
         detailModes: mode === 'thread' ? detail?.modes?.availableModes : undefined,
         catalogModes: currentCatalog?.availableModes,
       }),
-    [currentAgentId, mode, detail?.modes?.availableModes, currentCatalog?.availableModes],
+    [currentAgentId, mode, detail?.modes?.availableModes, currentCatalog?.availableModes, host?.agents],
   );
 
   const currentSkipPerms = mode === 'thread' ? Boolean(session?.skipPermissions) : Boolean(draftConfig?.skipPermissions);
@@ -1173,12 +1177,13 @@ export const Composer: React.FC<ComposerProps> = ({
 
   const selectModel = async (agentId: string, modelId: string, persistAsCustom = false) => {
     const exactSlug = modelId.trim();
-    if (persistAsCustom && exactSlug && agentSupportsCustomModels(agentId)) {
+    if (persistAsCustom && exactSlug && agentSupportsCustomModels(agentId, agentDriver(host?.agents, agentId))) {
       void saveCustomModelSlug(hostId, agentId, { slug: exactSlug, name: exactSlug });
     }
     if (mode === 'draft') {
       const nextModes = resolveAvailableModes({
         agentId,
+        driver: agentDriver(host?.agents, agentId),
         catalogModes: providerCatalogs[providerCatalogKey(hostId, agentId)]?.availableModes,
       });
       const coerced = coerceSupportedMode(draftConfig?.mode, draftConfig?.skipPermissions, nextModes);
@@ -1850,6 +1855,7 @@ export const Composer: React.FC<ComposerProps> = ({
                             if (mode === 'draft') {
                               const nextModes = resolveAvailableModes({
                                 agentId: ag.id,
+                                driver: agentDriver(host?.agents, ag.id),
                                 catalogModes: providerCatalogs[providerCatalogKey(hostId, ag.id)]?.availableModes,
                               });
                               const coerced = coerceSupportedMode(
@@ -1871,7 +1877,9 @@ export const Composer: React.FC<ComposerProps> = ({
                               : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
-                          <span className="truncate">{ag.name}</span>
+                          <span className="truncate" title={ag.name}>
+                            {ag.driver === 'claude' && ag.account ? `Claude · ${ag.account}` : ag.name}
+                          </span>
                           <span
                             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                               ag.available ? 'bg-[var(--success)]' : 'bg-[var(--text-muted)]'
@@ -1912,7 +1920,7 @@ export const Composer: React.FC<ComposerProps> = ({
                             }
                           }}
                           placeholder={
-                            agentSupportsCustomModels(activePickerAgent)
+                            agentSupportsCustomModels(activePickerAgent, agentDriver(host?.agents, activePickerAgent))
                               ? 'Search or enter OpenRouter slug (e.g. google/gemini-3-flash-preview)...'
                               : `Search ${activePickerAgent || 'provider'} models...`
                           }
@@ -1945,7 +1953,7 @@ export const Composer: React.FC<ComposerProps> = ({
                               Use custom model &ldquo;{filteredResult.customCandidateSlug}&rdquo;
                             </span>
                           </button>
-                          {agentSupportsCustomModels(activePickerAgent) && (
+                          {agentSupportsCustomModels(activePickerAgent, agentDriver(host?.agents, activePickerAgent)) && (
                             <button
                               type="button"
                               data-testid="save-custom-model-btn"

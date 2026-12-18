@@ -29,7 +29,7 @@ func (s *Server) handleClaudeLowPriority(ctx context.Context, in claudeLowPriori
 		return nil, err
 	}
 	sum := ss.Summary()
-	if sum.Agent != "claude" {
+	if !s.Mgr.IsClaudeAgent(sum.Agent) {
 		return nil, errors.New("/low-priority is only supported for Claude Code sessions")
 	}
 	if sum.State == "running" || sum.State == "waiting" {
@@ -78,14 +78,15 @@ func (s *Server) handleClaudeLowPriority(ctx context.Context, in claudeLowPriori
 		title = "session"
 	}
 	t, err := s.Terms.Create(ctx, term.CreateOpts{
-		Kind:   "claude",
-		Cwd:    sum.Cwd,
-		ConvID: sum.ID,
-		Name:   "claude (low-priority) · " + title,
-		Cols:   in.Cols,
-		Rows:   in.Rows,
-		Skip:   &skip,
-		Args:   in.Args,
+		Kind:    "claude",
+		Account: sum.Agent,
+		Cwd:     sum.Cwd,
+		ConvID:  sum.ID,
+		Name:    "claude (low-priority) · " + title,
+		Cols:    in.Cols,
+		Rows:    in.Rows,
+		Skip:    &skip,
+		Args:    in.Args,
 	})
 	if err != nil {
 		return nil, err

@@ -216,6 +216,7 @@ computer's desktop takes the whole screen.
 | Providers: Codex and OpenRouter key, models, custom models, other ACP agents | ✓ | ✓ | |
 | Claude Code: sign in with a set-up token, auto-resume after the usage limit | ✓ | ✓ | |
 | Claude Code: plan usage (5-hour and weekly limits) | ✓ | ✓ | Laptop: in the Usage view. |
+| Claude Code: more than one account on a computer, each with its own login and conversations | ✓ | ✓ | Laptop: Settings → Providers → Claude accounts. Phone: Manage → Claude Code. Add, sign in (open the page, paste the code), rename, remove (not while threads run as it; its folder stays). Start a thread with an account by picking it as the agent; its forks and terminals run as it too. Plan usage on the Host screen is the default account's. |
 | Claude Code: `settings.json`, version and update | ✓ | — | To do on the laptop. |
 | agy: MCP servers, skills, plugins, configuration files | ✓ | — | To do on the laptop. |
 | The daemon's scheduled tasks | ✓ | ✓ | |

@@ -96,6 +96,9 @@ class HostConnection(
     val notifications: SharedFlow<AgentNotification> = _notifications
     private val _claudeSetupTokenNotices = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val claudeSetupTokenNotices: SharedFlow<String> = _claudeSetupTokenNotices
+    /** Goes up when the computer's Claude accounts changed (added, renamed, removed, signed in). */
+    private val _claudeAccountsVersion = MutableStateFlow(0)
+    val claudeAccountsVersion: StateFlow<Int> = _claudeAccountsVersion
 
     private val stores = ConcurrentHashMap<String, SessionStore>()
 
@@ -218,6 +221,7 @@ class HostConnection(
                     scope.launch { runCatching { fetchProviderModels("codex", refresh = false) } }
                 }
             }
+            "claude.accounts" -> _claudeAccountsVersion.value++
             "claude.setupToken" -> {
                 val obj = runCatching { ev.data.jsonObject }.getOrNull()
                 val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -712,7 +716,7 @@ class SessionStore(val id: String, private val conn: HostConnection) {
             val prof = conn.agents.value.firstOrNull { it.id == agent }
             return if (prof != null) "asides" in prof.features else agent == "codex"
         }
-    private val isClaude: Boolean get() = summary.value?.agent == "claude"
+    private val isClaude: Boolean get() = summary.value?.isClaude == true
     private val isCodex: Boolean get() = summary.value?.agent == "codex"
     val sideQuestions: Boolean get() = keepsAsides || isClaude || isCodex
 

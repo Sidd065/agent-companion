@@ -87,7 +87,7 @@ fun HandoffSheet(
                     put("targetAgent", to)
                     if (first.isNotBlank()) put("prompt", first.trim())
                     // The launch settings this phone uses for new threads of that agent (0.6.7 daemons and later).
-                    put("flags", settings.flagsJson(to))
+                    put("flags", settings.flagsJson(io.github.sidd065.agentcompanion.core.flagsAgentOf(to, conn.agents.value)))
                 }, timeoutMs = 180_000).jsonObject
                 val id = res["session"]?.jsonObject?.get("id")?.jsonPrimitive?.content ?: error("The computer did not start a new thread")
                 id to res["warning"]?.jsonPrimitive?.contentOrNull

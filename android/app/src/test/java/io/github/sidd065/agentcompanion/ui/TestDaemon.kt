@@ -61,6 +61,8 @@ internal class TestDaemon private constructor(
             daemonBinary: File? = null,
             extraEnv: Map<String, String> = emptyMap(),
             seed: (state: File, work: File) -> Unit = { _, _ -> },
+            /** A stand-in Claude Code for this daemon; none by default. */
+            claude: File? = null,
         ): TestDaemon {
             val userHome = System.getProperty("user.home")!!
             // Not under /tmp: unix socket paths are limited to 108 bytes.
@@ -87,7 +89,7 @@ internal class TestDaemon private constructor(
             // tests: with a real agy, Claude Code or Codex on the PATH the app would offer and prefer those.
             File(cfg, "config.json").writeText(
                 "{\"tunnel\":\"none\",\"listen\":\"127.0.0.1:$port\",\"publicUrl\":\"$url\"," +
-                    "\"agyPath\":\"/nonexistent/agy\",\"claudePath\":\"/nonexistent/claude\",\"codexPath\":\"/nonexistent/codex\"}",
+                    "\"agyPath\":\"/nonexistent/agy\",\"claudePath\":\"${claude?.absolutePath ?: "/nonexistent/claude"}\",\"codexPath\":\"/nonexistent/codex\"}",
             )
             val env = mapOf(
                 "HOME" to home.absolutePath,

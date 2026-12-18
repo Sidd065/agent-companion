@@ -44,6 +44,10 @@ type ProviderConfig struct {
 	Icon         string            `json:"icon,omitempty"`
 	Builtin      bool              `json:"builtin,omitempty"`
 	Features     []string          `json:"features,omitempty"`
+	// ConfigDir is, for a Claude account (driver "claude"), the folder Claude Code keeps its login and its
+	// conversations in (CLAUDE_CONFIG_DIR). Empty: Claude's default, ~/.claude. Two Claude accounts are two
+	// providers with driver "claude", each with its own folder.
+	ConfigDir string `json:"configDir,omitempty"`
 }
 
 // ProviderModelsParams is the request payload for `providers.models`.
@@ -266,8 +270,22 @@ func (s *Store) Upsert(p ProviderConfig) (ProviderConfig, error) {
 	}
 	p.DefaultModel = strings.TrimSpace(p.DefaultModel)
 	p.CustomModels = normalizeCustomModels(p.CustomModels)
+	p.ConfigDir = strings.TrimSpace(p.ConfigDir)
+	if p.ConfigDir != "" && (p.Driver != "claude" || strings.ContainsAny(p.ConfigDir, "\n\r\x00")) {
+		return ProviderConfig{}, errors.New("a config folder is for Claude accounts only, as one line")
+	}
 
 	s.mu.Lock()
+	if prev, exists := s.providers[p.ID]; exists && prev.ConfigDir != "" && p.Driver == "claude" {
+		// A Claude account's folder holds its login and its threads' conversations: it stays the one the
+		// account was added with (an update that leaves it out keeps it).
+		if p.ConfigDir == "" {
+			p.ConfigDir = prev.ConfigDir
+		} else if p.ConfigDir != prev.ConfigDir {
+			s.mu.Unlock()
+			return ProviderConfig{}, errors.New("a Claude account keeps the folder it was added with; add another account for another folder")
+		}
+	}
 	if prev, exists := s.providers[p.ID]; exists {
 		if p.Env == nil && len(prev.Env) > 0 {
 			p.Env = make(map[string]string, len(prev.Env))

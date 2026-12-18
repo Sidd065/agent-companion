@@ -988,6 +988,7 @@ type searchCandidate struct {
 	sessionID string
 	projectID string
 	agent     string
+	kind      string // the agent's driver: how its transcript is read
 	title     string
 	branch    string
 	cwd       string
@@ -1030,8 +1031,11 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 
 	// Build native disk path indexes once (cheap stat/readdir).
 	claudePaths := map[string]string{}
-	if _, err := os.Stat(m.claudeDir()); err == nil {
-		for _, cs := range claude.ListSessions(m.claudeDir()) {
+	for _, a := range m.claudeAccountDirs() { // every Claude account's conversations
+		if _, err := os.Stat(a.Dir); err != nil {
+			continue
+		}
+		for _, cs := range claude.ListSessions(a.Dir) {
 			if cs.ID != "" && cs.Path != "" {
 				claudePaths[cs.ID] = cs.Path
 			}
@@ -1077,8 +1081,9 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 			}
 		}
 		agent := firstNonEmpty(meta.Agent, "agy")
+		kind := m.driverOf(agent)
 		diskPath := ""
-		switch agent {
+		switch kind {
 		case "claude":
 			diskPath = claudePaths[meta.ID]
 		case "codex":
@@ -1090,6 +1095,7 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 			sessionID: meta.ID,
 			projectID: meta.ProjectID,
 			agent:     agent,
+			kind:      kind,
 			title:     meta.Title,
 			branch:    meta.Branch,
 			cwd:       meta.Cwd,
@@ -1112,8 +1118,9 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 			continue
 		}
 		agent := firstNonEmpty(h.Agent, "agy")
+		kind := m.driverOf(agent)
 		diskPath := ""
-		switch agent {
+		switch kind {
 		case "claude":
 			diskPath = claudePaths[h.ID]
 		case "codex":
@@ -1124,6 +1131,7 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 		candidates = append(candidates, searchCandidate{
 			sessionID: h.ID,
 			agent:     agent,
+			kind:      kind,
 			title:     firstNonEmpty(h.Title, "Untitled conversation"),
 			cwd:       h.Cwd,
 			updatedAt: h.UpdatedAt,
@@ -1202,7 +1210,7 @@ func (m *Manager) GlobalSearch(ctx context.Context, query, projectID string, lim
 				// taken up part of the way. Not read when nothing in it could count
 				// for more than what was found.
 				if c.diskPath != "" && !accum.settled() {
-					searchDiskTranscript(ctx, c.diskPath, c.agent, terms, asciiTerms, hasIOrNonASCII, accum)
+					searchDiskTranscript(ctx, c.diskPath, c.kind, terms, asciiTerms, hasIOrNonASCII, accum)
 				}
 
 				hit := func(kind, matchKind, snippet string, at int64, tier, weak int) SearchHit {

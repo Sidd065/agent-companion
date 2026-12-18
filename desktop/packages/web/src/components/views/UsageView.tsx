@@ -3,6 +3,7 @@ import { Activity, Coins, Cpu, RefreshCw } from 'lucide-react';
 import type { UsageBucket, UsageSummary } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
 import { formatHostDisplayName } from '../../utils/multiHost.js';
+import { claudeAccountAgents } from '../../utils/agents.js';
 
 interface UsageRangeSpec {
   id: string;
@@ -28,13 +29,16 @@ function fmtTokens(n: number): string {
 }
 
 export const UsageView: React.FC = () => {
-  const { activeHost, setActiveHostId, hostList, callHost, pushToast } = useApp();
+  const { activeHost, setActiveHostId, hostList, hosts, callHost, pushToast } = useApp();
+  const hostsRef = useRef(hosts);
+  hostsRef.current = hosts;
   const [hostId, setHostId] = useState<string>('all');
   const [rangeId, setRangeId] = useState('30d');
   const activeRange = RANGES.find((r) => r.id === rangeId) ?? RANGES[4];
   const [metric, setMetric] = useState<'cost' | 'tokens'>('tokens');
   const [summary, setSummary] = useState<UsageSummary | null>(null);
-  const [claudeLimits, setClaudeLimits] = useState<Record<string, unknown> | null>(null);
+  // Each Claude account has limits of its own (its plan): one entry per account of the computer.
+  const [claudeLimits, setClaudeLimits] = useState<Array<{ id: string; name: string; data: Record<string, unknown> }> | null>(null);
   const [agyQuota, setAgyQuota] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const reqSeqRef = useRef(0);
@@ -59,13 +63,23 @@ export const UsageView: React.FC = () => {
         return;
       }
       const primaryHost = targetHosts[0]!;
-      const [summaries, cl, aq] = await Promise.all([
+      // Read through a ref: the hosts change with every thread update, and the limits are fetched only when asked.
+      const accounts = claudeAccountAgents(hostsRef.current[primaryHost]?.agents).filter((a) => a.available);
+      const claudeOf = accounts.length > 0 ? accounts : [{ id: 'claude', name: 'Claude Code', account: undefined }];
+      const [summaries, cls, aq] = await Promise.all([
         Promise.all(
           targetHosts.map((hid) => callHost<UsageSummary>(hid, 'usage.summary', activeRange.params).catch(() => null)),
         ),
-        callHost<Record<string, unknown>>(primaryHost, 'claude.usage', {}).catch(() => null),
+        Promise.all(
+          claudeOf.map((a) =>
+            callHost<Record<string, unknown>>(primaryHost, 'claude.usage', a.id === 'claude' ? {} : { account: a.id })
+              .then((data) => (data ? { id: a.id, name: a.account || a.name, data } : null))
+              .catch(() => null),
+          ),
+        ),
         callHost<Record<string, unknown>>(primaryHost, 'agy.quota', {}).catch(() => null),
       ]);
+      const cl = cls.filter((x): x is { id: string; name: string; data: Record<string, unknown> } => Boolean(x));
       const mergeBuckets = (lists: UsageBucket[][]): UsageBucket[] => {
         const map = new Map<string, UsageBucket>();
         for (const arr of lists) {
@@ -102,7 +116,7 @@ export const UsageView: React.FC = () => {
           };
       if (seq !== reqSeqRef.current) return;
       setSummary(u);
-      setClaudeLimits(cl);
+      setClaudeLimits(cl.length > 0 ? cl : null);
       setAgyQuota(aq);
     } catch (e) {
       if (seq !== reqSeqRef.current) return;
@@ -305,16 +319,20 @@ export const UsageView: React.FC = () => {
         {/* Provider Live Limits / Quota Cards */}
         {(claudeLimits || agyQuota) && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {claudeLimits && (
-              <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 space-y-2">
+            {(claudeLimits ?? []).map((cl) => (
+              <div
+                key={cl.id}
+                data-testid={`usage-claude-limits-${cl.id}`}
+                className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 space-y-2"
+              >
                 <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Claude Code Plan Limits
+                  Claude Code Plan Limits{(claudeLimits?.length ?? 0) > 1 ? ` · ${cl.name}` : ''}
                 </div>
                 <pre className="max-h-40 overflow-auto rounded-lg bg-[var(--bg-base)] p-2.5 font-mono text-[11px] text-[var(--text-secondary)]">
-                  {JSON.stringify(claudeLimits, null, 2)}
+                  {JSON.stringify(cl.data, null, 2)}
                 </pre>
               </div>
-            )}
+            ))}
             {agyQuota && (
               <div className="rounded-2xl border border-[var(--border)] bg-[var(--bg-surface)] p-4 space-y-2">
                 <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">

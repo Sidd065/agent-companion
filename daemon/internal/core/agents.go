@@ -23,6 +23,9 @@ type AgentProfile struct {
 	Builtin   bool     `json:"builtin,omitempty"`
 	Reason    string   `json:"reason,omitempty"`
 	Features  []string `json:"features"`
+	// Account is, for Claude Code, which of its accounts (claude_accounts.go) this is, as the user named it;
+	// Name then says it too. Empty for the default account while it has no name of its own.
+	Account string `json:"account,omitempty"`
 }
 
 func versionOf(cmd string, args ...string) string {
@@ -36,6 +39,10 @@ func versionOf(cmd string, args ...string) string {
 	}
 	return s
 }
+
+// claudeFeatures are what the apps offer for a Claude Code thread, with any of its accounts.
+var claudeFeatures = []string{"history", "fork", "rewind", "rename", "archive", "pin", "delete", "export", "changes", "artifacts", "terminal",
+	"usage", "context", "sideQuestion", "asides", "mcp", "tasks", "subagents", "plans", "questions", "effort", "modes", "steer", "checkpoints"}
 
 // Agents lists the coding agents this host can run (cached briefly per Manager).
 func (m *Manager) Agents() []AgentProfile {
@@ -74,11 +81,11 @@ func (m *Manager) Agents() []AgentProfile {
 
 	claude := AgentProfile{
 		ID: "claude", Name: "Claude Code", Driver: "claude", Command: claudeBin, Builtin: true,
-		Features: []string{"history", "fork", "rewind", "rename", "archive", "pin", "delete", "export", "changes", "artifacts", "terminal",
-			"usage", "context", "sideQuestion", "asides", "mcp", "tasks", "subagents", "plans", "questions", "effort", "modes", "steer", "checkpoints"},
+		Features: append([]string(nil), claudeFeatures...),
 	}
-	if v := versionOf(claudeBin, "--version"); v != "" {
-		claude.Available, claude.Version = true, strings.TrimSuffix(v, " (Claude Code)")
+	claudeVersion := versionOf(claudeBin, "--version")
+	if claudeVersion != "" {
+		claude.Available, claude.Version = true, strings.TrimSuffix(claudeVersion, " (Claude Code)")
 	} else {
 		claude.Reason = "claude not found (install Claude Code: https://claude.com/claude-code)"
 	}
@@ -111,6 +118,9 @@ func (m *Manager) Agents() []AgentProfile {
 		if ov, ok := m.Providers.Get("claude"); ok && !ov.Enabled {
 			claude.Available, claude.Reason = false, "disabled in provider settings"
 		}
+		if a := m.claudeAccount("claude"); a.Name != "Claude Code" {
+			claude.Account, claude.Name = a.Name, "Claude Code · "+a.Name
+		}
 		if ov, ok := m.Providers.Get("codex"); ok && !ov.Enabled {
 			codexProf.Available, codexProf.Reason = false, "disabled in provider settings"
 		}
@@ -126,6 +136,27 @@ func (m *Manager) Agents() []AgentProfile {
 				continue
 			}
 			seen[pc.ID] = true
+			if pc.Driver == "claude" {
+				// Another Claude account (claude_accounts.go): Claude Code with a folder of its own.
+				bin := m.claudeBinOf(pc.ID)
+				name := firstNonEmpty(strings.TrimSpace(pc.Name), pc.ID)
+				prof := AgentProfile{ID: pc.ID, Name: "Claude Code · " + name, Account: name, Driver: "claude", Command: bin,
+					Features: append([]string(nil), claudeFeatures...)}
+				v := claudeVersion
+				if bin != claudeBin {
+					v = versionOf(bin, "--version")
+				}
+				switch {
+				case !pc.Enabled:
+					prof.Reason = "disabled in provider settings"
+				case v == "":
+					prof.Reason = "claude not found at " + bin
+				default:
+					prof.Available, prof.Version = true, strings.TrimSuffix(v, " (Claude Code)")
+				}
+				list = append(list, prof)
+				continue
+			}
 			cmdPath := expandHome(pc.Command, m.cfg.HomeDir)
 			prof := AgentProfile{
 				ID: pc.ID, Name: pc.Name, Driver: "acp", Command: cmdPath, Features: pc.Features,

@@ -124,6 +124,10 @@ data class SessionSummary(
     val rateLimitedUntil: Long = 0,
     val rateLimitType: String? = null,
     val lowPriorityOffer: Boolean = false,
+    /** The kind of agent: "claude" for every Claude account (0.6.14 daemons and later), "agy", "codex", "acp". */
+    val driver: String? = null,
+    /** For a thread of another Claude account than the default one: that account's name. */
+    val account: String? = null,
 ) {
     val busy: Boolean get() = state == "running" || state == "starting" || state == "waiting"
     val needsInput: Boolean get() = !attention.isNullOrEmpty() || state == "waiting"
@@ -132,11 +136,18 @@ data class SessionSummary(
     /** What marks the thread as waiting for the user, for its status dot: the agent's request, or "interrupted". */
     val attentionMark: String? get() = attention?.takeIf { it.isNotEmpty() } ?: if (interrupted && !busy) "interrupted" else null
     val displayTitle: String get() = plainInlineTitle(title).ifBlank { "Untitled conversation" }
-    val isClaude: Boolean get() = agent == "claude"
+    /** Claude Code, with any of its accounts. */
+    val isClaude: Boolean get() = agent == "claude" || driver == "claude"
     val isCodex: Boolean get() = agent == "codex"
-    /** How the agent is named in messages ("agy", "Claude", "Codex"). */
-    val agentLabel: String get() = agentLabel(agent)
+    /** How the agent is named in messages ("agy", "Claude", "Codex", "Claude (Work)" for another Claude account). */
+    val agentLabel: String get() = if (isClaude && agent != "claude" && !account.isNullOrBlank()) "Claude ($account)" else if (isClaude) "Claude" else agentLabel(agent)
+    /** The agent whose saved launch flags apply: Claude's for every Claude account. */
+    val flagsAgent: String get() = if (isClaude) "claude" else agent
 }
+
+/** The agent whose saved launch flags apply to threads of this one: Claude's for every Claude account. */
+fun flagsAgentOf(agent: String?, agents: List<AgentProfile>): String? =
+    if (agent != null && agent != "claude" && agents.firstOrNull { it.id == agent }?.driver == "claude") "claude" else agent
 
 private val inlineCodeTitleRe = Regex("`+([^`]+)`+")
 private val inlineLinkTitleRe = Regex("\\[([^\\]]+)\\]\\([^)]*\\)")
@@ -390,7 +401,12 @@ data class AgentProfile(
     val builtin: Boolean = false,
     val reason: String? = null,
     val features: List<String> = emptyList(),
-)
+    /** For Claude Code: which of its accounts this is, as the user named it (0.6.14 daemons and later). */
+    val account: String? = null,
+) {
+    /** A short name: "Claude · Work" for another Claude account, else the name. */
+    val shortName: String get() = if (driver == "claude" && !account.isNullOrBlank()) "Claude · $account" else name.ifBlank { id }
+}
 
 @Serializable
 data class CompleteHit(val path: String, val dir: Boolean = false, val abs: String = "")

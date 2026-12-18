@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Clock, Edit3, Play, TerminalSquare, X } from 'lucide-react';
 import type { SessionSummary, TerminalInfo } from '@agentc/protocol';
 import { useApp } from '../../state/appStore.js';
+import { isClaudeAgent } from '../../utils/agents.js';
 
 export function formatCountdown(ms: number): string {
   const clamped = Math.max(0, Math.floor(ms / 1000));
@@ -64,7 +65,7 @@ interface Props {
 }
 
 export const ClaudeLimitBanner: React.FC<Props> = ({ hostId, session }) => {
-  const { callHost, pushToast, upsertHostTerminal, refreshHostTerminals, openRightTab, setTerminalDrawerOpen } = useApp();
+  const { hosts, callHost, pushToast, upsertHostTerminal, refreshHostTerminals, openRightTab, setTerminalDrawerOpen } = useApp();
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState<'resume' | 'lowpri' | null>(null);
   const [editingPrompt, setEditingPrompt] = useState(false);
@@ -74,7 +75,7 @@ export const ClaudeLimitBanner: React.FC<Props> = ({ hostId, session }) => {
   const autoResumeAt = session.autoResumeAt ?? 0;
   const isRateLimited = rateLimitedUntil > nowMs;
   const isScheduled = autoResumeAt > nowMs;
-  const visible = session.agent === 'claude' && (isRateLimited || isScheduled);
+  const visible = isClaudeAgent(hosts[hostId]?.agents, session.agent) && (isRateLimited || isScheduled);
 
   useEffect(() => {
     setPromptDraft(session.autoResumePrompt ?? '');

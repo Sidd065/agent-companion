@@ -23,6 +23,8 @@ export interface MergedModelOption {
 export interface MergeModelsOptions {
   mode: 'draft' | 'thread';
   agentId: string;
+  /** The kind of agent behind agentId (utils/agents.ts agentDriver), when it is not agentId itself. */
+  driver?: string;
   sessionAgentId?: string;
   detailModels?: ModelInfo[];
   catalog?: ProviderModelsResult | null;
@@ -107,9 +109,11 @@ const CLAUDE_FALLBACK_MODELS: MergedModelOption[] = [
  * Returns true when `agentId` supports persisted custom/OpenRouter model slugs (`codex` & custom ACP providers),
  * preventing OpenRouter `vendor/model` slugs from polluting `claude` or `agy` pickers.
  */
-export function agentSupportsCustomModels(agentId: string): boolean {
+export function agentSupportsCustomModels(agentId: string, driver?: string): boolean {
   const id = (agentId ?? '').trim();
-  return Boolean(id) && id !== 'claude' && id !== 'agy';
+  // driver: the kind of agent (utils/agents.ts agentDriver): another Claude account is Claude too.
+  const kind = (driver ?? '').trim() || id;
+  return Boolean(id) && kind !== 'claude' && kind !== 'agy';
 }
 
 /**
@@ -130,7 +134,8 @@ export function mergeAvailableModels(opts: MergeModelsOptions): MergedModelOptio
 
   const matchingCatalog =
     catalog && (!catalog.provider || catalog.provider === agentId) ? catalog : null;
-  const supportsCustom = agentSupportsCustomModels(agentId);
+  const supportsCustom = agentSupportsCustomModels(agentId, opts.driver);
+  const kind = (opts.driver ?? '').trim() || agentId;
 
   const out: MergedModelOption[] = [];
   const seen = new Set<string>();
@@ -223,9 +228,9 @@ export function mergeAvailableModels(opts: MergeModelsOptions): MergedModelOptio
   // Fallback defaults if catalog hasn't loaded or returned 0 models
   if (addedProviderModels === 0) {
     const fallbacks =
-      agentId === 'codex'
+      kind === 'codex'
         ? CODEX_FALLBACK_MODELS
-        : agentId === 'claude'
+        : kind === 'claude'
           ? CLAUDE_FALLBACK_MODELS
           : [];
     for (const fb of fallbacks) {
@@ -335,15 +340,18 @@ function describeMode(id: string): string {
 
 export function resolveAvailableModes(opts: {
   agentId: string;
+  /** The kind of agent behind agentId (utils/agents.ts agentDriver), when it is not agentId itself. */
+  driver?: string;
   detailModes?: ModeInfo[];
   catalogModes?: ProviderModeInfo[];
 }): ResolvedModeOption[] {
+  const kind = (opts.driver ?? '').trim() || opts.agentId;
   const rawList: Array<{ id: string; name: string; description?: string }> =
     opts.detailModes && opts.detailModes.length > 0
       ? opts.detailModes
       : opts.catalogModes && opts.catalogModes.length > 0
         ? opts.catalogModes
-        : opts.agentId === 'codex'
+        : kind === 'codex'
           ? [
               { id: 'default', name: 'Build (Supervised)' },
               { id: 'plan', name: 'Plan' },
@@ -351,7 +359,7 @@ export function resolveAvailableModes(opts: {
               { id: 'auto', name: 'Auto (Workspace write)' },
               { id: 'full-access', name: 'Full access' },
             ]
-          : opts.agentId === 'claude'
+          : kind === 'claude'
             ? [
                 { id: 'default', name: 'Supervised' },
                 { id: 'plan', name: 'Plan' },
@@ -359,7 +367,7 @@ export function resolveAvailableModes(opts: {
                 { id: 'auto', name: 'Auto' },
                 { id: 'bypassPermissions', name: 'Full access' },
               ]
-            : opts.agentId === 'agy'
+            : kind === 'agy'
               ? [
                   { id: 'default', name: 'Supervised' },
                   { id: 'plan', name: 'Plan' },
@@ -560,6 +568,8 @@ export function buildProviderUpsertPayload(
     ...(customModels !== undefined ? { customModels } : {}),
     ...(icon ? { icon } : {}),
     ...(features && features.length > 0 ? { features } : {}),
+    // A Claude account's folder (its login and conversations) goes with it unchanged.
+    ...(existing?.configDir ? { configDir: existing.configDir } : {}),
   };
 }
 

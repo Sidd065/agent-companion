@@ -359,11 +359,12 @@ func (m *Manager) agyProviderModels(ctx context.Context, refresh bool) providers
 	}
 }
 
-func (m *Manager) claudeProviderModels() providers.ProviderModelsResult {
+// claudeProviderModels lists Claude's models for an account (its own default and custom models).
+func (m *Manager) claudeProviderModels(account string) providers.ProviderModelsResult {
 	customModels := []providers.CustomModel{}
 	cfgDefault := ""
 	if m.Providers != nil {
-		if pc, ok := m.Providers.Get("claude"); ok {
+		if pc, ok := m.Providers.Get(account); ok {
 			cfgDefault = strings.TrimSpace(pc.DefaultModel)
 			if len(pc.CustomModels) > 0 {
 				customModels = append([]providers.CustomModel(nil), pc.CustomModels...)

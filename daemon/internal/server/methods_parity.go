@@ -66,6 +66,10 @@ var Capabilities = []string{
 	// they change (core/synced.go).
 	"drafts.sync",
 	"notes.sync",
+	// More than one Claude account on the computer (core/claude_accounts.go):
+	// claude.accounts and claude.addAccount; threads run as one of them, and
+	// term.create kind "claude-login" signs one in.
+	"claude.accounts",
 }
 
 func (s *Server) registerParityMethods() {
@@ -613,6 +617,13 @@ func (s *Server) registerParityMethods() {
 	}
 	m["providers.remove"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[idParam](p)
+		if in.ID != "claude" && s.Mgr.IsClaudeAgent(in.ID) { // a Claude account: not while threads run as it
+			if err := s.Mgr.RemoveClaudeAccount(in.ID); err != nil {
+				return nil, err
+			}
+			s.claudeAccountsChanged()
+			return map[string]any{"ok": true}, nil
+		}
 		if err := s.Mgr.Providers.Remove(in.ID); err != nil {
 			return nil, err
 		}

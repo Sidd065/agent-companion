@@ -442,9 +442,13 @@ func (m *Manager) Handoff(ctx context.Context, sourceID, targetAgent, targetMode
 		cwd = srcCwd
 	}
 	workDir := firstNonEmpty(srcWt, srcCwd)
+	fromAgent := firstNonEmpty(srcAgent, "agy")
+	if m.isClaudeAgent(fromAgent) {
+		fromAgent = "claude" // whichever account: the next agent is told it was Claude Code
+	}
 	handoffText := BuildHandoff(HandoffSource{
 		Title:      srcTitle,
-		Agent:      firstNonEmpty(srcAgent, "agy"),
+		Agent:      fromAgent,
 		SessionID:  sourceID,
 		Cwd:        workDir,
 		Branch:     srcBranch,

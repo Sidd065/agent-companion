@@ -21,7 +21,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import type { SearchHit, SessionSummary } from '@agentc/protocol';
+import type { AgentProfile, SearchHit, SessionSummary } from '@agentc/protocol';
+import { agentDriver, agentShortName } from '../../utils/agents.js';
 import { threadKey, useApp } from '../../state/appStore.js';
 import { draftStore, threadDraftKey, useDraftMarkers } from '../../state/draftStore.js';
 import { useOpenTerminalAt, useRemoveProject, useThreadActions, type ProjectTarget } from '../../state/threadActions.js';
@@ -70,10 +71,13 @@ function statusBadge(s: SessionSummary): { label: string; tone: string } | null 
   return null;
 }
 
-function agentShort(agent: string): string {
-  switch (agent) {
-    case 'claude':
-      return 'CL';
+function agentShort(agent: string, agents?: readonly AgentProfile[]): string {
+  switch (agentDriver(agents, agent)) {
+    case 'claude': {
+      // Another Claude account than the default one: its initial too ("CL·W" for Work).
+      const account = agents?.find((a) => a.id === agent)?.account?.trim();
+      return account ? `CL·${account[0].toUpperCase()}` : 'CL';
+    }
     case 'agy':
       return 'AG';
     case 'codex':
@@ -106,6 +110,7 @@ export const Sidebar: React.FC = () => {
     updateSettings,
     hostCan,
     openDesktop,
+    hosts,
   } = useApp();
   const threadActions = useThreadActions();
   const openTerminalAt = useOpenTerminalAt();
@@ -347,8 +352,11 @@ export const Sidebar: React.FC = () => {
       >
         <div className="flex items-center justify-between gap-1.5 mb-0.5">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="shrink-0 text-[10px] font-mono font-semibold px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)]">
-              {agentShort(s.agent)}
+            <span
+              title={agentShortName(hosts[s.hostId]?.agents, s.agent)}
+              className="shrink-0 text-[10px] font-mono font-semibold px-1 py-0.2 rounded bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)]"
+            >
+              {agentShort(s.agent, hosts[s.hostId]?.agents)}
             </span>
             <span className="text-[11px] text-[var(--text-muted)] truncate">
               {proj?.name || s.cwd.split('/').filter(Boolean).pop() || s.hostName}

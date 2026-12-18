@@ -702,7 +702,9 @@ func (m *Manager) ReadArtifact(id, path string) (map[string]any, error) {
 	var dir string
 	var err error
 	if s := m.Get(id); s != nil && s.isClaudeSafe() {
-		dir = filepath.Join(m.claudeDir(), "plans") // Claude's plan files
+		s.mu.Lock()
+		dir = filepath.Join(m.claudeAccount(s.meta.Agent).Dir, "plans") // Claude's plan files, in its account's folder
+		s.mu.Unlock()
 	} else if dir, err = m.brainDir(id); err != nil {
 		return nil, err
 	}

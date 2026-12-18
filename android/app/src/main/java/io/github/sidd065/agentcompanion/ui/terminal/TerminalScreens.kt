@@ -277,6 +277,8 @@ fun NewTerminalSheet(onDismiss: () -> Unit, hostPicker: @Composable () -> Unit =
     LaunchedEffect(conn.config.id, home) {
         if (cwd == "~" && !home.isNullOrBlank()) cwd = home
     }
+    // Another Claude account than the default one, for a Claude terminal (0.6.14 daemons and later).
+    var claudeAccount by remember(conn.config.id) { mutableStateOf<String?>(null) }
     var command by remember(conn.config.id) { mutableStateOf("") }
     var args by remember(conn.config.id) { mutableStateOf("") }
     var picking by remember(conn.config.id) { mutableStateOf(false) }
@@ -290,14 +292,15 @@ fun NewTerminalSheet(onDismiss: () -> Unit, hostPicker: @Composable () -> Unit =
             Text("New terminal", style = MaterialTheme.typography.titleMedium)
             hostPicker()
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val kinds = buildList {
-                    add("agy" to "agy")
-                    if (agentsAvail.any { it.id == "claude" && it.available }) add("claude" to "Claude Code")
-                    if (agentsAvail.any { it.id == "codex" && it.available }) add("codex" to "Codex")
-                    add("shell" to "Shell"); add("cmd" to "Command")
+                val kinds: List<Triple<String, String, String?>> = buildList {
+                    add(Triple("agy", "agy", null))
+                    if (agentsAvail.any { it.id == "claude" && it.available }) add(Triple("claude", "Claude Code", null))
+                    agentsAvail.filter { it.driver == "claude" && it.id != "claude" && it.available }.forEach { add(Triple("claude", it.shortName, it.id)) }
+                    if (agentsAvail.any { it.id == "codex" && it.available }) add(Triple("codex", "Codex", null))
+                    add(Triple("shell", "Shell", null)); add(Triple("cmd", "Command", null))
                 }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    kinds.forEach { (k, l) -> FilterChip(kind == k, { kind = k }, label = { Text(l) }) }
+                    kinds.forEach { (k, l, acc) -> FilterChip(kind == k && claudeAccount == acc, { kind = k; claudeAccount = acc }, label = { Text(l) }) }
                 }
             }
             // A row, not a text field: it can't be typed in, and a long path stays on one line.
@@ -348,6 +351,7 @@ fun NewTerminalSheet(onDismiss: () -> Unit, hostPicker: @Composable () -> Unit =
                                 if (all.isNotEmpty()) put("args", JsonArray(all.map { JsonPrimitive(it) }))
                             }
                             if (kind == "claude") {
+                                claudeAccount?.let { put("account", it) }
                                 put("skipPermissions", cflags.skipPermissions)
                                 val all = cflags.tuiArgs() + io.github.sidd065.agentcompanion.core.splitArgs(args)
                                 if (all.isNotEmpty()) put("args", JsonArray(all.map { JsonPrimitive(it) }))

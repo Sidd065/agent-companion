@@ -7,8 +7,8 @@ Client Protocol) agent**. Manage projects, isolated Git worktrees, per-turn chec
 PRs & Issues, scripts, scheduled tasks, usage/cost telemetry, and real interactive terminals — across any
 number of local or remote hosts, all end-to-end encrypted.
 
-**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.13_amd64.deb)**
-· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.13-x86_64.AppImage)**
+**[Download Linux Desktop (.deb)](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion_0.6.14_amd64.deb)**
+· **[Linux AppImage](https://github.com/Sidd065/agent-companion/releases/latest/download/Agent-Companion-0.6.14-x86_64.AppImage)**
 · **[Android APK](https://github.com/Sidd065/agent-companion/releases/latest/download/agent-companion.apk)**
 · [Releases](https://github.com/Sidd065/agent-companion/releases) · [Install](#install) · [macOS](#macos)
 
@@ -169,6 +169,15 @@ and terminals of all your computers together.
   phone show up in `claude --resume`.
 - **MCP servers** (status, enable/disable, reconnect) and, on the Host screen, the Claude Code version,
   plan usage limits (5-hour and weekly), settings.json and `claude update`.
+- **More than one Claude account on a computer** (for instance a personal and a work subscription): add one
+  in Settings → Providers → Claude accounts on the laptop, or Manage → Claude Code on the phone. Each account
+  keeps its own login and its own conversations in a folder of its own (`~/.claude-work`, given to Claude
+  Code as `CLAUDE_CONFIG_DIR`), never the other's: the daemon's own Claude token and API keys stay with the
+  default account. Claude Code keeps its user settings, MCP servers and plugins in that folder too, so a new
+  account starts without the default one's (a project's own `.claude/` settings apply to both). Signing in runs Claude Code's own login on the computer; the app shows the page to open
+  and takes the code that page gives. A thread runs as the account you start it with (pick
+  *Claude Code · Work* as the agent), with that account's limits; its forks and terminals do too. To move
+  work to the other account, hand it off. Removing an account leaves its folder on the computer.
 
 ## Install
 

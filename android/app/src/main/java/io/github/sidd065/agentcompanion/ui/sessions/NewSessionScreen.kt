@@ -278,9 +278,11 @@ private fun NewSessionContent(
         creating = true
         scope.launch {
             try {
-                val flagDirs = settings.addDirs(agent)
+                // Every Claude account starts with Claude's saved flags.
+                val flagsAgent = io.github.sidd065.agentcompanion.core.flagsAgentOf(agent, agents)
+                val flagDirs = settings.addDirs(flagsAgent)
                 val res = conn.rpc.call("session.create", params {
-                    settings.flagsJson(agent).forEach { (k, v) -> put(k, v) }
+                    settings.flagsJson(flagsAgent).forEach { (k, v) -> put(k, v) }
                     put("agent", agent)
                     put("cwd", cwd)
                     projectId?.takeIf { it.isNotBlank() }?.let { put("projectId", it) }

@@ -397,7 +397,8 @@ fun ChatScreen(sessionId: String, prefill: String) {
                 val t = live?.tasks?.firstOrNull { it.description.trim() == cmd.trim() } ?: live?.tasks?.singleOrNull()
                 if (t != null) { focusTask = t.id; activityTab = "tasks" } else scope.launch { snack.showSnackbar("Live output appears once the command runs in the background") }
             },
-            agent = s?.agent ?: "agy",
+            // Wording and answer formats are Claude's for each of its accounts.
+            agent = if (s?.isClaude == true) "claude" else s?.agent ?: "agy",
             onApprovePlan = { switch ->
                 rpc("Approve") {
                     if (switch) {
@@ -558,7 +559,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                                     snack = { m -> scope.launch { snack.showSnackbar(m) } },
                                 )
                             }
-                            if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.agent, s?.skipPermissions ?: settings.skipPermissions(s?.agent), nav = { nav.navigate(it) }, rpc = ::rpc) }
+                            if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.flagsAgent, s?.skipPermissions ?: settings.skipPermissions(s?.flagsAgent), nav = { nav.navigate(it) }, rpc = ::rpc) }
                             if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null) }
                             if (canHandoff) MenuRow(Icons.Outlined.SwapHoriz, "Hand off to another agent…") { menu = false; sheet = "handoff" }
                             // A link that shows the session in a browser to someone who is not paired. Not for a
@@ -967,7 +968,7 @@ private fun runLocal(
         "handoff" -> if (conn.hasCapability("handoff")) setSheet("handoff") else snack("Handing off needs a newer agentc on this computer")
         "diff" -> nav(Routes.diff(sessionId, host = conn.config.id))
         "files" -> summary?.cwd?.let { nav(Routes.files(it, host = conn.config.id)) }
-        "terminal" -> if (conn.agentHasFeature(summary?.agent, "terminal")) openInTerminal(conn, settings, sessionId, summary?.agent, summary?.skipPermissions ?: settings.skipPermissions(summary?.agent), nav, rpc) else snack("Terminal resume isn't supported by $agentName")
+        "terminal" -> if (conn.agentHasFeature(summary?.agent, "terminal")) openInTerminal(conn, settings, sessionId, summary?.flagsAgent, summary?.skipPermissions ?: settings.skipPermissions(summary?.flagsAgent), nav, rpc) else snack("Terminal resume isn't supported by $agentName")
         "export" -> export(ctx, conn, sessionId, summary?.displayTitle ?: "conversation", rpc)
         "copy" -> {
             val last = items.lastOrNull { it.kind == "agent" && !it.text.isNullOrBlank() }

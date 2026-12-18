@@ -3,7 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { Terminal as XTerm } from '@xterm/xterm';
 import { TerminalStream } from '@agentc/client-core';
-import type { TerminalInfo } from '@agentc/protocol';
+import type { AgentProfile, TerminalInfo } from '@agentc/protocol';
 import {
   ChevronDown,
   MessageSquarePlus,
@@ -41,6 +41,7 @@ function kindBadgeLabel(kind?: string): string {
     case 'codex':
       return 'CX';
     case 'claude':
+    case 'claude-login':
       return 'CL';
     case 'agy':
       return 'AG';
@@ -175,16 +176,19 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
   activeTermRef.current = activeTerm;
 
   const createTerminal = useCallback(
-    async (kind: TerminalKind = 'shell') => {
+    async (kind: TerminalKind = 'shell', agent?: AgentProfile) => {
       if (!hostId || creating) return;
       setCreating(true);
       try {
         const dirBase = cwd.split('/').filter(Boolean).pop() || 'home';
         const sessionForTerm = activeSessionHostId === hostId ? activeSession?.id || '' : '';
+        // Another Claude account than the default one: Claude Code runs as it (its folder, its login).
+        const account = kind === 'claude' && agent && agent.id !== 'claude' ? agent.id : undefined;
         const created = await callHost<TerminalInfo>(hostId, 'term.create', {
           kind,
+          ...(account ? { account } : {}),
           cwd,
-          name: `${kind} · ${dirBase}`,
+          name: `${account && agent?.account ? `claude (${agent.account})` : kind} · ${dirBase}`,
           cols: 100,
           rows: 26,
           sessionId: sessionForTerm,
@@ -534,10 +538,12 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
     pushToast({ text: 'Terminal selection added to composer', level: 'info' });
   };
 
-  const tuiAgents = (targetHost?.agents ?? []).filter(
-    (a): a is typeof a & { id: 'codex' | 'claude' | 'agy' } =>
-      a.available && (a.id === 'codex' || a.id === 'claude' || a.id === 'agy'),
-  );
+  // The agents with a TUI of their own: Codex, agy and Claude Code with each of its accounts.
+  const tuiAgents = (targetHost?.agents ?? [])
+    .filter((a) => a.available && (a.id === 'codex' || a.id === 'agy' || a.id === 'claude' || a.driver === 'claude'))
+    .map((a) => ({ ...a, kind: (a.id === 'codex' || a.id === 'agy' ? a.id : 'claude') as TerminalKind }));
+  const tuiLabel = (a: AgentProfile & { kind: TerminalKind }) =>
+    a.kind === 'codex' ? 'Codex' : a.kind === 'agy' ? 'Agy' : a.account ? `Claude · ${a.account}` : 'Claude';
 
   return (
     <div data-testid="terminal-panel" className="flex-1 flex flex-col min-h-0 bg-[#0c0d10] text-xs">
@@ -634,12 +640,12 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
               type="button"
               data-testid={`terminal-new-${ag.id}-btn`}
               disabled={creating || !hostId}
-              onClick={() => void createTerminal(ag.id)}
+              onClick={() => void createTerminal(ag.kind, ag)}
               title={`Launch ${ag.name} TUI in ${cwd}`}
               className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--accent)] hover:bg-[var(--accent-soft)] cursor-pointer shrink-0"
             >
               <Plus className="w-3 h-3" />
-              {ag.id === 'codex' ? 'Codex' : ag.id === 'claude' ? 'Claude' : 'Agy'}
+              {tuiLabel(ag)}
             </button>
           ))}
         </div>
@@ -695,11 +701,11 @@ export const TerminalPanel: React.FC<Props> = ({ tab, initialTermId, onCloseDraw
                 type="button"
                 data-testid={`terminal-empty-${ag.id}-btn`}
                 disabled={creating || !hostId}
-                onClick={() => void createTerminal(ag.id)}
+                onClick={() => void createTerminal(ag.kind, ag)}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                {ag.id === 'codex' ? 'Start Codex TUI' : ag.id === 'claude' ? 'Start Claude TUI' : 'Start Agy TUI'}
+                {`Start ${tuiLabel(ag)} TUI`}
               </button>
             ))}
           </div>

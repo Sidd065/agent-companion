@@ -17,7 +17,6 @@ import (
 
 	"agentc/internal/acp"
 	"agentc/internal/claude"
-	"agentc/internal/providers"
 )
 
 // ---- environment ----
@@ -46,37 +45,37 @@ func (m *Manager) ClaudeBin() string { return m.claudeBin() }
 
 func (m *Manager) claudeDir() string { return claude.ConfigDir(m.cfg.HomeDir) }
 
-// claudeEnv is the environment for Claude Code processes. Variables leaking
-// from a Claude Code session that started the daemon are dropped; sessions
-// are tagged so Claude lists them with the user's own (not as SDK runs).
-func (m *Manager) claudeEnv() []string {
-	env := m.agyEnv()
-	if v := os.Getenv("CLAUDE_CONFIG_DIR"); v != "" {
-		env = append(env, "CLAUDE_CONFIG_DIR="+v)
-	}
-	if m.Providers != nil {
-		if pc, ok := m.Providers.Get("claude"); ok && len(pc.Env) > 0 {
-			env = providers.MergeEnv(env, pc.Env)
-		}
-	}
-	extra := map[string]string{
-		"CLAUDE_CODE_ENTRYPOINT":                    "agentc",
-		"CLAUDE_CODE_ENABLE_SDK_FILE_CHECKPOINTING": "1",
-	}
-	if strings.TrimSpace(m.cfg.HomeDir) != "" {
-		extra["HOME"] = m.cfg.HomeDir
-	}
-	if tok := m.ClaudeOAuthToken(); tok != "" {
-		extra["CLAUDE_CODE_OAUTH_TOKEN"] = tok
-	}
-	return providers.MergeEnv(env, extra)
-}
+// claudeEnv is the environment for Claude Code processes of the default account (claudeEnvOf).
+func (m *Manager) claudeEnv() []string { return m.claudeEnvOf("claude") }
 
 // ClaudeEnv exposes the environment for other subsystems (terminals).
 func (m *Manager) ClaudeEnv() []string { return m.claudeEnv() }
 
+// claudeTranscript finds a conversation's transcript in the folder of whichever Claude account has it
+// (conversation ids are unique; each account keeps its own in its own folder).
 func (m *Manager) claudeTranscript(id, cwd string) (string, error) {
-	return claude.FindSession(m.claudeDir(), id, cwd)
+	var first error
+	for _, a := range m.claudeAccountDirs() {
+		p, err := claude.FindSession(a.Dir, id, cwd)
+		if err == nil {
+			return p, nil
+		}
+		if first == nil {
+			first = err
+		}
+	}
+	return "", first
+}
+
+// claudeLiveAll are the Claude Code processes registered in every account's folder.
+func (m *Manager) claudeLiveAll() map[string]claude.LiveSession {
+	all := map[string]claude.LiveSession{}
+	for _, a := range m.claudeAccountDirs() {
+		for id, ls := range claude.LiveSessions(a.Dir) {
+			all[id] = ls
+		}
+	}
+	return all
 }
 
 func (m *Manager) claudeTranscriptExists(id, cwd string) bool {
@@ -93,7 +92,7 @@ func (m *Manager) ownPids() map[int]bool {
 // claudeLiveElsewhere reports a Claude Code process outside agentc that has
 // the conversation open (a terminal on the computer).
 func (m *Manager) claudeLiveElsewhere(id string) *claude.LiveSession {
-	ls, ok := claude.LiveSessions(m.claudeDir())[id]
+	ls, ok := m.claudeLiveAll()[id]
 	if !ok {
 		return nil
 	}
@@ -105,30 +104,41 @@ func (m *Manager) claudeLiveElsewhere(id string) *claude.LiveSession {
 
 // ---- rate limits ----
 
+// Each account has limits of its own (a login's plan).
 var (
 	rlMu sync.Mutex
-	rl   json.RawMessage
-	rlAt time.Time
+	rls  = map[string]claudeRateLimitEntry{}
 )
 
-func (m *Manager) setClaudeRateLimit(info json.RawMessage) {
+type claudeRateLimitEntry struct {
+	info json.RawMessage
+	at   time.Time
+}
+
+func (m *Manager) setClaudeRateLimit(account string, info json.RawMessage) {
+	account = m.claudeAccount(account).ID
 	rlMu.Lock()
-	changed := string(rl) != string(info)
-	rl, rlAt = append(json.RawMessage(nil), info...), time.Now()
+	changed := string(rls[account].info) != string(info)
+	rls[account] = claudeRateLimitEntry{info: append(json.RawMessage(nil), info...), at: time.Now()}
 	rlMu.Unlock()
 	if changed {
-		m.hub.Broadcast("claude.rateLimit", map[string]any{"rateLimit": json.RawMessage(info), "at": time.Now().UnixMilli()})
+		m.hub.Broadcast("claude.rateLimit", map[string]any{"rateLimit": json.RawMessage(info), "at": time.Now().UnixMilli(), "agent": account})
 	}
 }
 
-// ClaudeRateLimit returns the last rate-limit info Claude reported.
-func (m *Manager) ClaudeRateLimit() (json.RawMessage, int64) {
+// ClaudeRateLimit returns the last rate-limit info Claude reported for the default account.
+func (m *Manager) ClaudeRateLimit() (json.RawMessage, int64) { return m.ClaudeRateLimitOf("claude") }
+
+// ClaudeRateLimitOf returns the last rate-limit info Claude reported for an account.
+func (m *Manager) ClaudeRateLimitOf(account string) (json.RawMessage, int64) {
+	account = m.claudeAccount(account).ID
 	rlMu.Lock()
 	defer rlMu.Unlock()
-	if rl == nil {
+	e, ok := rls[account]
+	if !ok || e.info == nil {
 		return nil, 0
 	}
-	return rl, rlAt.UnixMilli()
+	return e.info, e.at.UnixMilli()
 }
 
 // ---- extension notifications from the Claude adapter ----
@@ -483,14 +493,16 @@ func (m *Manager) setClaudePinned(id string, on bool) error {
 }
 
 func (m *Manager) claudeHistory() []HistEntry {
-	if _, err := os.Stat(filepath.Join(m.claudeDir(), "projects")); err != nil {
-		return nil
-	}
 	ann := m.claudeAnnotations()
 	var out []HistEntry
-	for _, si := range claude.ListSessions(m.claudeDir()) {
-		out = append(out, HistEntry{ID: si.ID, Agent: "claude", Title: si.Title, Cwd: si.Cwd, UpdatedAt: si.Updated,
-			Archived: si.Archived, Pinned: ann[si.ID].Pinned})
+	for _, a := range m.claudeAccountDirs() {
+		if _, err := os.Stat(filepath.Join(a.Dir, "projects")); err != nil {
+			continue
+		}
+		for _, si := range claude.ListSessions(a.Dir) {
+			out = append(out, HistEntry{ID: si.ID, Agent: a.ID, Title: si.Title, Cwd: si.Cwd, UpdatedAt: si.Updated,
+				Archived: si.Archived, Pinned: ann[si.ID].Pinned})
+		}
 	}
 	return out
 }
@@ -841,7 +853,8 @@ func (m *Manager) forkClaude(ctx context.Context, src *Session, itemID string) (
 	src.mu.Unlock()
 	title := "Fork: " + firstNonEmpty(base.Title, "conversation")
 	ts := now()
-	meta := SessionMeta{ID: claude.NewUUID(), Agent: "claude", Cwd: base.Cwd, AddDirs: base.AddDirs, SkipPerms: base.SkipPerms,
+	// The fork runs as the same account: the conversation it continues is in that account's folder.
+	meta := SessionMeta{ID: claude.NewUUID(), Agent: firstNonEmpty(base.Agent, "claude"), Cwd: base.Cwd, AddDirs: base.AddDirs, SkipPerms: base.SkipPerms,
 		AgentName: base.AgentName, ExtraArgs: base.ExtraArgs, Title: title, TitleLocked: true, CreatedAt: ts, UpdatedAt: ts,
 		Origin: "fork", ForkedFrom: base.ID, ForkOf: parent, ResumeAt: resumeAt, WantModel: base.WantModel, WantMode: base.WantMode,
 		WantThought: base.WantThought, Models: base.Models, Modes: base.Modes, ConfigOptions: base.ConfigOptions, Commands: base.Commands,
@@ -1080,7 +1093,12 @@ func (m *Manager) openClaude(h *HistEntry, flags *Flags) (*Session, error) {
 	if st, err := os.Stat(cwd); cwd == "" || err != nil || !st.IsDir() {
 		cwd = m.cfg.HomeDir
 	}
-	meta := SessionMeta{ID: h.ID, Agent: "claude", Cwd: cwd, SkipPerms: m.cfg.DefaultSkip, AutoResumeEnabled: m.ClaudeAutoResume(), Title: firstNonEmpty(h.Title, "Conversation"),
+	// The account whose folder holds the conversation (claudeHistory).
+	agent := "claude"
+	if m.isClaudeAgent(h.Agent) {
+		agent = h.Agent
+	}
+	meta := SessionMeta{ID: h.ID, Agent: agent, Cwd: cwd, SkipPerms: m.cfg.DefaultSkip, AutoResumeEnabled: m.ClaudeAutoResume(), Title: firstNonEmpty(h.Title, "Conversation"),
 		CreatedAt: h.UpdatedAt, UpdatedAt: h.UpdatedAt, Origin: "history", Archived: h.Archived, Pinned: h.Pinned}
 	if flags != nil {
 		// An existing conversation keeps Claude's own defaults for model,
@@ -1147,6 +1165,12 @@ func (m *Manager) deleteClaude(id string) error {
 		s.mu.Unlock()
 	}
 	path, pathErr := m.claudeTranscript(id, cwd)
+	dir := m.claudeDefaultDir()
+	if s := m.Get(id); s != nil {
+		s.mu.Lock()
+		dir = m.claudeAccount(s.meta.Agent).Dir
+		s.mu.Unlock()
+	}
 	if s := m.Get(id); s != nil {
 		s.Hibernate()
 		s.stopTimers()
@@ -1162,7 +1186,7 @@ func (m *Manager) deleteClaude(id string) error {
 	if pathErr != nil && cwd != "" {
 		// No live transcript (rewound to the first message, or never saved):
 		// still clear what it left in its project folder.
-		path, pathErr = filepath.Join(m.claudeDir(), "projects", claude.SanitizePath(cwd), id+".jsonl"), nil
+		path, pathErr = filepath.Join(dir, "projects", claude.SanitizePath(cwd), id+".jsonl"), nil
 	}
 	if pathErr == nil {
 		if err := claude.DeleteSession(path); err != nil {
@@ -1212,6 +1236,13 @@ func (s *Session) Comment(cs []Comment, text, delivery string) (map[string]any, 
 // ClaudeQuery runs a read-only control request against any running Claude
 // session, or a short-lived claude process when none is running.
 func (m *Manager) ClaudeQuery(ctx context.Context, subtype string, params map[string]any) (json.RawMessage, error) {
+	return m.ClaudeQueryAs(ctx, "claude", subtype, params)
+}
+
+// ClaudeQueryAs asks Claude Code of an account (usage, models, settings): a running thread of that account
+// answers, or a short-lived process in its folder.
+func (m *Manager) ClaudeQueryAs(ctx context.Context, account, subtype string, params map[string]any) (json.RawMessage, error) {
+	account = m.claudeAccount(account).ID
 	switch subtype {
 	case "get_usage", "mcp_status", "list_models", "get_settings", "get_hooks_listing", "list_permission_rules", "get_binary_version":
 	default:
@@ -1220,8 +1251,9 @@ func (m *Manager) ClaudeQuery(ctx context.Context, subtype string, params map[st
 	for _, s := range m.all() {
 		s.mu.Lock()
 		a, _ := s.proc.(*claude.Agent)
+		mine := m.claudeAccount(s.meta.Agent).ID == account
 		s.mu.Unlock()
-		if a != nil && a.Alive() && a.SessionID() != "" {
+		if a != nil && mine && a.Alive() && a.SessionID() != "" {
 			cctx, cancel := context.WithTimeout(ctx, time.Minute)
 			raw, err := a.Control(cctx, subtype, params)
 			cancel()
@@ -1232,7 +1264,7 @@ func (m *Manager) ClaudeQuery(ctx context.Context, subtype string, params map[st
 	}
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBin(), Cwd: m.cfg.HomeDir, Env: m.claudeEnv(),
+	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBinOf(account), Cwd: m.cfg.HomeDir, Env: m.claudeEnvOf(account),
 		Args: []string{"--no-session-persistence"}, LogFile: filepath.Join(m.cfg.StateDir, "logs", "claude-query.log")})
 	if err != nil {
 		return nil, err
@@ -1248,7 +1280,7 @@ func (m *Manager) ClaudeQuery(ctx context.Context, subtype string, params map[st
 func (m *Manager) ClaudeLiveSessions() []claude.LiveSession {
 	own := m.ownPids()
 	var out []claude.LiveSession
-	for _, ls := range claude.LiveSessions(m.claudeDir()) {
+	for _, ls := range m.claudeLiveAll() {
 		if !own[ls.Pid] {
 			out = append(out, ls)
 		}
@@ -1264,25 +1296,35 @@ func (m *Manager) ClaudeSettingsPath() string { return filepath.Join(m.claudeDir
 // agentc) has the conversation open.
 func (m *Manager) ClaudeOpenElsewhere(id string) bool { return m.claudeLiveElsewhere(id) != nil }
 
+// The catalog of each account (its folder has its own agents and commands).
 var (
 	catMu sync.Mutex
-	cat   map[string]json.RawMessage
-	catAt time.Time
+	cats  = map[string]claudeCatalogEntry{}
 )
+
+type claudeCatalogEntry struct {
+	cat map[string]json.RawMessage
+	at  time.Time
+}
 
 // ClaudeCatalog returns what Claude Code offers on this computer: models,
 // custom agents, slash commands and output styles (cached for 10 minutes).
 func (m *Manager) ClaudeCatalog(ctx context.Context, force bool) (map[string]json.RawMessage, error) {
+	return m.ClaudeCatalogOf(ctx, "claude", force)
+}
+
+// ClaudeCatalogOf is ClaudeCatalog for an account.
+func (m *Manager) ClaudeCatalogOf(ctx context.Context, account string, force bool) (map[string]json.RawMessage, error) {
+	account = m.claudeAccount(account).ID
 	catMu.Lock()
-	if !force && cat != nil && time.Since(catAt) < 10*time.Minute {
-		c := cat
+	if e, ok := cats[account]; ok && !force && e.cat != nil && time.Since(e.at) < 10*time.Minute {
 		catMu.Unlock()
-		return c, nil
+		return e.cat, nil
 	}
 	catMu.Unlock()
 	cctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBin(), Cwd: m.cfg.HomeDir, Env: m.claudeEnv(),
+	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBinOf(account), Cwd: m.cfg.HomeDir, Env: m.claudeEnvOf(account),
 		Args: []string{"--no-session-persistence"}, LogFile: filepath.Join(m.cfg.StateDir, "logs", "claude-query.log")})
 	if err != nil {
 		return nil, err
@@ -1310,7 +1352,7 @@ func (m *Manager) ClaudeCatalog(ctx context.Context, force bool) (map[string]jso
 		}
 	}
 	catMu.Lock()
-	cat, catAt = out, time.Now()
+	cats[account] = claudeCatalogEntry{cat: out, at: time.Now()}
 	catMu.Unlock()
 	return out, nil
 }
@@ -1323,16 +1365,16 @@ func (m *Manager) claudeFileDiffs(s *Session) (json.RawMessage, error) {
 		return json.Marshal([]any{})
 	}
 	s.mu.Lock()
-	cwd := s.meta.Cwd
+	cwd, dir := s.meta.Cwd, m.claudeAccount(s.meta.Agent).Dir
 	s.mu.Unlock()
-	changes, err := claude.FileChanges(path, m.claudeDir(), cwd)
+	changes, err := claude.FileChanges(path, dir, cwd)
 	if err != nil {
 		return nil, err
 	}
 	const limit = 200 * 1024
 	out := []map[string]any{}
 	for _, c := range changes {
-		if strings.HasPrefix(c.Path, filepath.Join(m.claudeDir(), "plans")+"/") {
+		if strings.HasPrefix(c.Path, filepath.Join(dir, "plans")+"/") {
 			continue // plan files are shown as artifacts
 		}
 		d := map[string]any{"uri": "file://" + c.Path, "hasModelEdited": true}
@@ -1471,7 +1513,7 @@ func (m *Manager) claudeLiveCached() map[string]claude.LiveSession {
 	if liveCache != nil && time.Since(liveCacheAt) < 2*time.Second {
 		return liveCache
 	}
-	all := claude.LiveSessions(m.claudeDir())
+	all := m.claudeLiveAll()
 	own := claude.OwnPids()
 	for id, ls := range all {
 		if own[ls.Pid] {
@@ -1694,13 +1736,13 @@ func (m *Manager) answerAside(ctx context.Context, s *Session, id, prompt string
 // process is never disturbed.
 func (m *Manager) asideElsewhere(ctx context.Context, s *Session, question string) (json.RawMessage, error) {
 	s.mu.Lock()
-	id, cwd, model := s.meta.ID, s.meta.Cwd, s.meta.WantModel
+	id, cwd, model, agent := s.meta.ID, s.meta.Cwd, s.meta.WantModel, s.meta.Agent
 	s.mu.Unlock()
 	args := []string{"--resume", id, "--fork-session", "--no-session-persistence"}
 	if model != "" {
 		args = append(args, "--model", model)
 	}
-	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBin(), Cwd: cwd, Env: m.claudeEnv(), Args: args,
+	p, err := claude.StartProc(claude.ProcOptions{Bin: m.claudeBinOf(agent), Cwd: cwd, Env: m.claudeEnvOf(agent), Args: args,
 		LogFile: filepath.Join(m.cfg.StateDir, "logs", "claude-aside.log")})
 	if err != nil {
 		return nil, err

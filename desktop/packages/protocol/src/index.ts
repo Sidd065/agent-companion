@@ -77,6 +77,21 @@ export interface ClaudeAuthInfo {
   error?: string;
 }
 
+/**
+ * One Claude Code login on a computer (`claude.accounts`). The default account keeps its login in Claude's
+ * own folder; each other one in a folder of its own, and threads run as one of them (the thread's agent is
+ * the account's id). Signed in from a terminal: `term.create {kind: "claude-login", account: id}`.
+ */
+export interface ClaudeAccount {
+  id: string;
+  name: string;
+  dir: string;
+  default: boolean;
+  enabled: boolean;
+  threads: number;
+  auth?: ClaudeAuthInfo;
+}
+
 export interface ClaudeSetupTokenEvent {
   status: 'saved' | 'error' | 'exited' | 'running';
   termId?: string;
@@ -115,7 +130,9 @@ export interface ServerEventMap {
   'devices.changed': Device[];
   'host.url': { url: string };
   'notify': Notification;
-  'claude.rateLimit': { rateLimit: unknown; at: number };
+  /** agent: the account it is for (a daemon before 0.6.14 leaves it out: the default one). */
+  'claude.rateLimit': { rateLimit: unknown; at: number; agent?: string };
+  'claude.accounts': { accounts: ClaudeAccount[] };
   'claude.setupToken': ClaudeSetupTokenEvent;
 }
 

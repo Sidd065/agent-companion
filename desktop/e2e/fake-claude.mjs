@@ -9,6 +9,10 @@
 //   [subagent]                  reports a subagent at work
 //   [schedule:<prompt>]         schedules itself a prompt every ten minutes (CronCreate)
 //   [unschedule]                removes its schedules again (CronDelete)
+//   [folder]                    says which folder it keeps its login in (a Claude account's, CLAUDE_CONFIG_DIR)
+//
+// `claude auth status` and `claude auth login` work on the folder too: login shows a page to open, asks for the
+// code, and keeps the code as who signed in ("who" in the folder); status says who that is.
 //
 // Started by a wrapper the test harness writes (see daemon-harness.ts, option `fakeClaude`).
 import fs from 'node:fs';
@@ -18,6 +22,34 @@ import readline from 'node:readline';
 if (process.argv.includes('--version')) {
   console.log('2.1.334 (Claude Code)');
   process.exit(0);
+}
+
+const folder = process.env.CLAUDE_CONFIG_DIR || path.join(process.env.HOME || '', '.claude');
+const whoFile = path.join(folder, 'who');
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  const who = fs.existsSync(whoFile) ? fs.readFileSync(whoFile, 'utf8').trim() : '';
+  console.log(JSON.stringify(who ? { loggedIn: true, authMethod: 'claude.ai', email: who, subscriptionType: 'max' } : { loggedIn: false, authMethod: 'none' }));
+  process.exit(who ? 0 : 1);
+}
+if (process.argv[2] === 'auth' && process.argv[3] === 'login') {
+  console.log('Opening browser to sign in…');
+  console.log("If the browser didn't open, visit:");
+  console.log(`https://claude.ai/oauth/authorize?fake-${process.pid}`);
+  process.stdout.write('Paste code here if prompted > ');
+  // Nothing below runs for a login: it ends here.
+  await new Promise(() => {
+    readline.createInterface({ input: process.stdin }).once('line', (line) => {
+      const code = line.trim();
+      if (code.startsWith('bad')) {
+        console.log('OAuth error: Invalid code');
+        process.exit(1);
+      }
+      fs.mkdirSync(folder, { recursive: true });
+      fs.writeFileSync(whoFile, code);
+      console.log('Login successful.');
+      process.exit(0);
+    });
+  });
 }
 
 const arg = (name) => {
@@ -132,6 +164,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (text.includes('[subagent]')) {
     subagents.add(`sub${turn}`);
     emit({ type: 'system', subtype: 'task_started', session_id: sid, task_id: `sub${turn}`, description: 'Audit the tests', task_type: 'local_agent', subagent_type: 'general-purpose' });
+  }
+  if (text.includes('[folder]')) {
+    say(`Signed in from ${process.env.CLAUDE_CONFIG_DIR || 'the default folder'}`);
+    return;
   }
   say(background.length > 0 ? `Started ${background.length} in the background.` : `Done: ${text}`);
 });

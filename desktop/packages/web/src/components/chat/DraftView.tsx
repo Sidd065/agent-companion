@@ -12,6 +12,7 @@ import {
 import type { GitBranch as GitBranchInfo, SessionSummary } from '@agentc/protocol';
 import { providerCatalogKey, useApp } from '../../state/appStore.js';
 import { coerceSupportedMode, isFullAccessMode, resolveAvailableModes } from '../../utils/codexModels.js';
+import { agentDriver } from '../../utils/agents.js';
 import { Composer, type PendingAttachment } from './Composer.js';
 
 const STARTER_PROMPTS = [
@@ -98,6 +99,7 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
     if (effectiveAgent) {
       const modes = resolveAvailableModes({
         agentId: effectiveAgent,
+        driver: agentDriver(targetHost?.agents, effectiveAgent),
         catalogModes: activeCatalog?.availableModes,
       });
       const coerced = coerceSupportedMode(draft.mode, draft.skipPermissions, modes);
@@ -156,6 +158,7 @@ export const DraftView: React.FC<{ openModelPickerSignal?: number }> = ({ openMo
     const agentToUse = effectiveAgent || 'claude';
     const modes = resolveAvailableModes({
       agentId: agentToUse,
+      driver: agentDriver(targetHost?.agents, agentToUse),
       catalogModes: activeCatalog?.availableModes,
     });
     const resolvedMode = coerceSupportedMode(draft.mode, draft.skipPermissions, modes);
