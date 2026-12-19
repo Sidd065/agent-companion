@@ -617,6 +617,64 @@ func ReadChain(path string, maxEntries int, maxBytes int64) ([]*Entry, bool, err
 	}
 }
 
+// ResumableAt reports whether Claude Code can resume a conversation at this message (--resume-session-at). It
+// can only go back as far as it loads when it resumes: from the latest message back to the last time it
+// compacted the conversation. What came before a compaction is only in its summary, and asking for it ends
+// Claude with "No message found with message.uuid of …" on every start. (ReadChain goes further back on
+// purpose, through the compactions, to show the whole conversation.)
+func ResumableAt(path, uuid string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return false, err
+	}
+	r := &backwardLines{f: f, pos: st.Size()}
+	byID := map[string]*Entry{}
+	leaf, cur := "", ""
+	for {
+		for cur != "" {
+			e := byID[cur]
+			if e == nil {
+				break
+			}
+			if e.UUID == uuid {
+				return true, nil
+			}
+			if e.Type == "system" && e.Subtype == "compact_boundary" {
+				return false, nil // everything older was compacted away
+			}
+			delete(byID, cur)
+			if e.ParentUUID == nil {
+				cur = ""
+			} else {
+				cur = *e.ParentUUID
+			}
+		}
+		if leaf != "" && cur == "" {
+			return false, nil // the start of the conversation, without the message
+		}
+		line, ok := r.next()
+		if !ok {
+			return false, nil
+		}
+		if !bytes.Contains(line, []byte(`"parentUuid"`)) {
+			continue
+		}
+		var e Entry
+		if json.Unmarshal(line, &e) != nil || !chainTypes[e.Type] || e.IsSidechain || e.UUID == "" {
+			continue
+		}
+		byID[e.UUID] = &e
+		if leaf == "" {
+			leaf, cur = e.UUID, e.UUID
+		}
+	}
+}
+
 func reverse(c []*Entry) []*Entry {
 	for i, j := 0, len(c)-1; i < j; i, j = i+1, j-1 {
 		c[i], c[j] = c[j], c[i]

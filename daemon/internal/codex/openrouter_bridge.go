@@ -488,7 +488,13 @@ func (b *Bridge) handleResponses(w http.ResponseWriter, r *http.Request, apiKey,
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
 		w.WriteHeader(http.StatusOK)
-		streamResponsesSSE(w, resp.Body)
+		began := time.Now()
+		if finished, err := streamResponsesSSE(w, resp.Body); !finished {
+			// Codex only says "stream disconnected before completion"; the reason is here, and OpenRouter keeps a
+			// record of the generation (GET /api/v1/generation?id=…).
+			log.Printf("codex bridge: %s's answer stopped %s after it began, unfinished (OpenRouter generation %s): %v",
+				model, time.Since(began).Round(time.Second), firstNonEmpty(resp.Header.Get("X-Generation-Id"), "?"), firstNonEmptyErr(err, "the stream ended"))
+		}
 		return
 	}
 
@@ -1364,7 +1370,9 @@ type patchCallState struct {
 	emittedInput bool
 }
 
-func streamResponsesSSE(w http.ResponseWriter, body io.Reader) {
+// streamResponsesSSE relays an OpenRouter Responses stream to Codex. finished: the stream came to its end (a
+// final response event or [DONE]); err: why reading it stopped otherwise.
+func streamResponsesSSE(w http.ResponseWriter, body io.Reader) (finished bool, err error) {
 	flusher, _ := w.(http.Flusher)
 	flush := func() {
 		if flusher != nil {
@@ -1399,6 +1407,7 @@ func streamResponsesSSE(w http.ResponseWriter, body io.Reader) {
 		}
 		dataPayload := strings.Join(dataLines, "\n")
 		if strings.TrimSpace(dataPayload) == "[DONE]" {
+			finished = true
 			for _, l := range rawBlock {
 				_, _ = io.WriteString(w, l)
 			}
@@ -1418,6 +1427,10 @@ func streamResponsesSSE(w http.ResponseWriter, body io.Reader) {
 		}
 
 		evType := firstNonEmpty(asString(ev["type"]), eventName)
+		switch evType {
+		case "response.completed", "response.failed", "response.incomplete", "error":
+			finished = true
+		}
 		outIdx, hasOutIdx := asJSONInt(ev["output_index"])
 		itemID := asString(ev["item_id"])
 
@@ -1622,9 +1635,19 @@ func streamResponsesSSE(w http.ResponseWriter, body io.Reader) {
 		}
 		if err != nil {
 			processFrame()
-			break
+			if err != io.EOF {
+				return finished, err
+			}
+			return finished, nil
 		}
 	}
+}
+
+func firstNonEmptyErr(err error, otherwise string) string {
+	if err != nil {
+		return err.Error()
+	}
+	return otherwise
 }
 
 func rewriteCompletedOutputItems(respObj map[string]any) bool {

@@ -1057,3 +1057,38 @@ func TestBridgeInjectedMaxOutputTokens400FallbackAnd402Chain(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// A stream that stops before its final event is reported as unfinished (the bridge logs it; Codex only says
+// "stream disconnected before completion"), with the read error when there is one.
+func TestStreamResponsesSSEReportsAnUnfinishedStream(t *testing.T) {
+	head := "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n" +
+		": OPENROUTER PROCESSING\n\n" +
+		"event: response.reasoning_summary_text.delta\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"Building the profile screen\"}\n\n"
+	rec := httptest.NewRecorder()
+	finished, err := streamResponsesSSE(rec, strings.NewReader(head))
+	if finished || err != nil {
+		t.Fatalf("cut stream: finished=%v err=%v", finished, err)
+	}
+	if !strings.Contains(rec.Body.String(), "Building the profile screen") || !strings.Contains(rec.Body.String(), "OPENROUTER PROCESSING") {
+		t.Fatalf("relayed %q", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	finished, err = streamResponsesSSE(rec, io.MultiReader(strings.NewReader(head), errReader{io.ErrUnexpectedEOF}))
+	if finished || err != io.ErrUnexpectedEOF {
+		t.Fatalf("broken stream: finished=%v err=%v", finished, err)
+	}
+	for _, end := range []string{
+		"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\"}}\n\n",
+		"event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"r1\"}}\n\n",
+		"data: [DONE]\n\n",
+	} {
+		finished, err = streamResponsesSSE(httptest.NewRecorder(), strings.NewReader(head+end))
+		if !finished || err != nil {
+			t.Fatalf("ending %q: finished=%v err=%v", end[:30], finished, err)
+		}
+	}
+}
+
+type errReader struct{ err error }
+
+func (r errReader) Read([]byte) (int, error) { return 0, r.err }

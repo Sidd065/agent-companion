@@ -200,3 +200,37 @@ func TestNoteFromAgentcIsNotShownAsTheUsersMessage(t *testing.T) {
 		t.Fatalf("an unfinished note: %q", got)
 	}
 }
+
+// Claude resumes from the latest message back to the last compaction; a rewind before it can't be resumed
+// (Claude ends with "No message found with message.uuid of …" on every start).
+func TestResumableAt(t *testing.T) {
+	p := writeTranscript(t, t.TempDir(), sampleTranscript())
+	for uuid, want := range map[string]bool{
+		"a3": true, "q1": true, "l1": true, "u2": true, "sum": true, "c1": true, // since the compaction
+		"a2": false, "r1": false, "a1": false, "u1": false, // before it: only in the summary
+		"side":    false, // a sidechain
+		"missing": false,
+	} {
+		got, err := ResumableAt(p, uuid)
+		if err != nil || got != want {
+			t.Errorf("ResumableAt(%s) = %v, %v; want %v", uuid, got, err, want)
+		}
+	}
+	// A rewind leaves the older branch in the file: only the latest one is resumed.
+	branchy := []map[string]any{
+		{"parentUuid": nil, "isSidechain": false, "type": "user", "uuid": "u1", "message": msg("user", "one")},
+		{"parentUuid": "u1", "isSidechain": false, "type": "assistant", "uuid": "a1", "message": msg("assistant", "first")},
+		{"parentUuid": "a1", "isSidechain": false, "type": "user", "uuid": "old", "message": msg("user", "abandoned")},
+		{"parentUuid": "old", "isSidechain": false, "type": "assistant", "uuid": "oldA", "message": msg("assistant", "abandoned too")},
+		{"parentUuid": "a1", "isSidechain": false, "type": "user", "uuid": "new", "message": msg("user", "after the rewind")},
+	}
+	p = writeTranscript(t, t.TempDir(), branchy)
+	for uuid, want := range map[string]bool{"new": true, "a1": true, "u1": true, "old": false, "oldA": false} {
+		if got, err := ResumableAt(p, uuid); err != nil || got != want {
+			t.Errorf("branches: ResumableAt(%s) = %v, %v; want %v", uuid, got, err, want)
+		}
+	}
+	if _, err := ResumableAt(filepath.Join(t.TempDir(), "none.jsonl"), "a3"); err == nil {
+		t.Error("no error for a missing transcript")
+	}
+}

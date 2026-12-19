@@ -791,20 +791,34 @@ func (m *Manager) claudeCut(s *Session, itemID string) (resumeAt, prefill string
 	if err != nil {
 		return "", text, target, errors.New("this message isn't in Claude's transcript (yet)")
 	}
-	if e.Type == "user" {
-		if p := userParent(e); p != "" {
-			return p, text, target, nil
-		}
+	// A user message, or one sent mid-turn (stored as an attachment): cut before it.
+	p := userParent(e)
+	if p == "" {
 		return "", text, target, errFirstMessage
 	}
-	// A message sent mid-turn is stored as an attachment; cut before it.
-	if p := userParent(e); p != "" {
-		return p, text, target, nil
+	// Claude can only go back to what it still has: not past the last time it compacted the conversation.
+	if ok, err := claude.ResumableAt(path, p); err == nil && !ok {
+		return "", text, target, errors.New("Claude compacted this conversation (summarized its earlier part) after that message, so it can no longer go back to it. Pick a message after the compaction")
 	}
-	return "", text, target, errFirstMessage
+	return p, text, target, nil
 }
 
 var errFirstMessage = errors.New("this is the first message")
+
+// claudeResumePointGone: a thread rewound to a message that Claude can no longer resume at (it compacted the
+// conversation after it). Only a definite answer counts: a transcript that can't be read says nothing.
+func (m *Manager) claudeResumePointGone(id, forkOf, cwd, resumeAt string) bool {
+	src := id
+	if forkOf != "" {
+		src = forkOf
+	}
+	path, err := m.claudeTranscript(src, cwd)
+	if err != nil {
+		return false
+	}
+	ok, err := claude.ResumableAt(path, resumeAt)
+	return err == nil && !ok
+}
 
 func userParent(e *claude.Entry) string {
 	if e.ParentUUID != nil {

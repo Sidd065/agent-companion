@@ -1203,6 +1203,16 @@ func (s *Session) start(ctx context.Context, mode string) error {
 		if live := s.m.claudeLiveElsewhere(id); live != nil {
 			return fmt.Errorf("this conversation is open in another Claude Code process (pid %d, %s); close it there or fork it to continue here", live.Pid, firstNonEmpty(live.Status, "running"))
 		}
+		if resumeAt != "" && s.m.claudeResumePointGone(id, forkOf, cwd, resumeAt) {
+			// Rewound to a message Claude has since compacted away: it would end at once on every start
+			// ("No message found with message.uuid"). It continues from its latest message instead.
+			resumeAt = ""
+			s.mu.Lock()
+			s.meta.ResumeAt = ""
+			s.queueOpsLocked(s.tr.AddNotice("info", "Claude had compacted this conversation after the message it was rewound to, so it can't go back there; it continues from its latest message."))
+			s.scheduleSaveLocked()
+			s.mu.Unlock()
+		}
 		s.mu.Lock()
 		s.follow = nil
 		s.mu.Unlock()
