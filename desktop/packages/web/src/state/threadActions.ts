@@ -3,7 +3,8 @@ import type { SessionSummary, TerminalInfo } from '@agentc/protocol';
 import { confirmAction } from '../components/shell/ConfirmDialog.js';
 import { plainInlineTitle } from '../utils/sessionHelpers.js';
 import { CAP_SHARE } from '../utils/shareLinks.js';
-import { useApp } from './appStore.js';
+import { CAP_TRASH, deleteQuestion } from '../utils/trash.js';
+import { threadKey, useApp } from './appStore.js';
 
 /** A thread and the computer it lives on: what every thread action needs. */
 export type ThreadTarget = SessionSummary & { hostId: string };
@@ -25,6 +26,9 @@ export function useThreadActions() {
     setInfoCardOpen,
     setShareFor,
     hostCan,
+    hostList,
+    sessionNotes,
+    settleThreadText,
   } = useApp();
 
   return useMemo(() => {
@@ -55,16 +59,37 @@ export function useThreadActions() {
       archive: (s: ThreadTarget, next: boolean) =>
         toggle(s, 'session.archive', 'archived', next, next ? `Archived "${name(s)}"` : `Restored "${name(s)}"`),
 
+      /**
+       * Asks first, saying what goes with the thread: the links to it, and its notes. Where the thread's computer
+       * keeps deleted threads, the toast can take it back.
+       */
       remove: async (s: ThreadTarget) => {
-        const ok = await confirmAction({
-          title: 'Delete Thread',
-          message: `Permanently delete thread "${name(s)}"?`,
-          confirmLabel: 'Delete',
-        });
+        const trash = hostCan(s.hostId, CAP_TRASH);
+        // The notes as this app shows them: kept by the computer, or by this app for an older daemon.
+        const note = sessionNotes[threadKey(s.hostId, s.id)]?.text ?? s.note ?? '';
+        const host = hostList.length > 1 ? hostList.find((h) => h.creds.id === s.hostId)?.creds.name : undefined;
+        const q = deleteQuestion({ title: name(s), note, shares: s.shares, viewers: s.viewers }, { trash, host });
+        const ok = await confirmAction({ title: 'Delete Thread', message: q.message, warnings: q.warnings, confirmLabel: 'Delete' });
         if (!ok) return;
         try {
+          // What was just typed in it goes with it to the trash. (Not for long, if the computer doesn't answer.)
+          if (trash) await Promise.race([settleThreadText(s.hostId, s.id), new Promise((r) => setTimeout(r, 3000))]);
           await callHost(s.hostId, 'session.delete', { id: s.id });
-          pushToast({ text: 'Thread deleted', level: 'info' });
+          if (!trash) {
+            pushToast({ text: 'Thread deleted', level: 'info' });
+            return;
+          }
+          pushToast({
+            text: `Deleted "${name(s)}"`,
+            level: 'info',
+            undoLabel: 'Undo',
+            onUndo: () => {
+              callHost(s.hostId, 'trash.restore', { id: s.id }).then(
+                () => pushToast({ text: `Restored "${name(s)}"`, level: 'success' }),
+                fail('Could not restore the thread'),
+              );
+            },
+          });
         } catch (err) {
           pushToast({ text: (err as Error).message, level: 'error' });
         }
@@ -136,7 +161,7 @@ export function useThreadActions() {
         openRightTab({ id: 'files', kind: 'files', title: 'Files', filePath: s.cwd, hostId: s.hostId });
       },
     };
-  }, [callHost, pushToast, selectSession, openDraft, exportSession, openRightTab, upsertHostTerminal, refreshHostTerminals, setInfoCardOpen, setShareFor, hostCan]);
+  }, [callHost, pushToast, selectSession, openDraft, exportSession, openRightTab, upsertHostTerminal, refreshHostTerminals, setInfoCardOpen, setShareFor, hostCan, hostList, sessionNotes, settleThreadText]);
 }
 
 export type ThreadActions = ReturnType<typeof useThreadActions>;

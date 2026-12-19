@@ -95,6 +95,20 @@ export class TextSync {
     }
   }
 
+  /**
+   * Sends what waits for a thread now, and resolves when the computer has it (or could not take it): before
+   * something that needs the computer to have it, like deleting the thread, which keeps it in the trash.
+   */
+  async settle(hostId: string, sessionId: string): Promise<void> {
+    const p = this.pending.get(this.key(hostId, sessionId));
+    if (!p) return;
+    for (let i = 0; p.sending && i < 200; i++) await new Promise((r) => setTimeout(r, 25));
+    if (!p.timer) return;
+    clearTimeout(p.timer);
+    p.timer = null;
+    await this.send(hostId, sessionId);
+  }
+
   private async send(hostId: string, sessionId: string): Promise<void> {
     const p = this.state(hostId, sessionId);
     if (p.sending) {

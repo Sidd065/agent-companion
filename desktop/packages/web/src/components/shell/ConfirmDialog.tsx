@@ -5,6 +5,8 @@ import { useEscapeToClose } from '../../utils/escapeStack.js';
 export interface ConfirmDialogOptions {
   title: string;
   message: string;
+  /** What to know before answering (what else goes with it), each with what it is about as written. */
+  warnings?: { text: string; quote?: string }[];
   confirmLabel?: string;
   cancelLabel?: string;
   danger?: boolean;
@@ -167,6 +169,27 @@ export const ConfirmDialog: React.FC = () => {
             )}
           </div>
         </div>
+        {pending.warnings && pending.warnings.length > 0 && (
+          <div className="space-y-2">
+            {pending.warnings.map((w, i) => (
+              <div
+                key={i}
+                data-testid="confirm-dialog-warning"
+                className="rounded-lg border border-[var(--warning)]/40 bg-[var(--warning)]/10 px-3 py-2 space-y-1.5"
+              >
+                <p className="text-xs leading-relaxed text-[var(--text-primary)] break-words">{w.text}</p>
+                {w.quote && (
+                  <p
+                    data-testid="confirm-dialog-quote"
+                    className="max-h-28 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-[var(--border-strong)] pl-2 text-[11.5px] leading-relaxed text-[var(--text-secondary)]"
+                  >
+                    {w.quote}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
         {pending.prompt && (
           <input
             ref={promptRef}

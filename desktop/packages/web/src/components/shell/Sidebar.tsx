@@ -541,6 +541,7 @@ export const Sidebar: React.FC = () => {
             toggleGroupByProject: () => updateSettings({ groupByProject: !settings.groupByProject }),
             toggleWorkingShelf: () => updateSettings({ showWorkingShelf: !settings.showWorkingShelf }),
             openArchive: () => openSettingsTab('archive'),
+            openRecentlyDeleted: () => openSettingsTab('trash'),
           }),
         );
       }}

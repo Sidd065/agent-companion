@@ -71,6 +71,19 @@ describe('text that is the same on all of a user\'s devices', () => {
     expect(d.pushed.map((p) => p.sessionId)).toEqual(['s1', 's2']);
   });
 
+  it('is sent and handed over before the thread is deleted, when asked to settle', async () => {
+    const d = device();
+    d.type('s1', 'notes that matter');
+    expect(d.pushed).toEqual([]);
+    await d.sync.settle('h', 's1');
+    expect(d.pushed).toEqual([{ sessionId: 's1', text: 'notes that matter' }]);
+    // Nothing waits: settling again sends nothing, and the moment after the keystroke passes quietly.
+    await d.sync.settle('h', 's1');
+    await d.sync.settle('h', 'never-typed');
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(d.pushed).toHaveLength(1);
+  });
+
   it('takes what another device wrote, and does not send it back', async () => {
     const d = device();
     d.sync.remote('h', 's1', 'From the phone', 5000);

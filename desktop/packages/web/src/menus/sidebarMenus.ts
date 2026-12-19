@@ -128,6 +128,7 @@ export interface SidebarMenuInput {
   toggleGroupByProject: () => void;
   toggleWorkingShelf: () => void;
   openArchive: () => void;
+  openRecentlyDeleted: () => void;
 }
 
 /** The sidebar itself: an empty stretch of it, or one of its headings. */
@@ -141,5 +142,6 @@ export function sidebarMenu(s: SidebarMenuInput): MenuEntry[] {
     { label: 'Keep working threads in their own section', checked: s.showWorkingShelf, run: s.toggleWorkingShelf },
     SEPARATOR,
     { label: 'Archived threads…', run: s.openArchive },
+    { label: 'Recently deleted…', run: s.openRecentlyDeleted },
   ];
 }

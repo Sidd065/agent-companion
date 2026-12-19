@@ -51,7 +51,8 @@ import {
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
 import { hostSwitchState, notifyEventShown, notifyEventsAfterChange } from '../../utils/hostConfig.js';
 import type { FollowUp } from '../../utils/followUp.js';
-import { useRemoveProject } from '../../state/threadActions.js';
+import { useRemoveProject, useThreadActions } from '../../state/threadActions.js';
+import { RecentlyDeleted } from './RecentlyDeleted.js';
 
 const TABS = [
   { id: 'general', label: 'General', icon: Sliders },
@@ -63,6 +64,7 @@ const TABS = [
   { id: 'projects', label: 'Projects & Scripts', icon: FolderGit2 },
   { id: 'health', label: 'Diagnostics & Health', icon: HeartPulse },
   { id: 'archive', label: 'Archive', icon: Archive },
+  { id: 'trash', label: 'Recently Deleted', icon: Trash2 },
   { id: 'about', label: 'About', icon: Info },
 ];
 
@@ -510,6 +512,7 @@ export const SettingsModal: React.FC = () => {
   const modalRef = useRef<HTMLDivElement>(null);
   useEscapeToClose(settingsModalOpen, () => setSettingsModalOpen(false), modalRef);
   const removeProject = useRemoveProject();
+  const threadActions = useThreadActions();
 
   // (Every hook above this line: React needs the same hooks on every render, open or closed.)
   if (!settingsModalOpen) return null;
@@ -524,6 +527,7 @@ export const SettingsModal: React.FC = () => {
     projects: 'projects scripts worktree git init clone',
     health: 'diagnostics health logs memory pid uptime',
     archive: 'archive archived restore settled threads',
+    trash: 'trash recently deleted restore undelete bin removed threads notes',
     about: 'about version license agent companion',
   };
   const qLower = search.trim().toLowerCase();
@@ -2519,11 +2523,9 @@ export const SettingsModal: React.FC = () => {
                         </button>
                         <button
                           type="button"
-                          onClick={() => {
-                            if (window.confirm('Permanently delete this thread?')) {
-                              void callHost(s.hostId, 'session.delete', { id: s.id });
-                            }
-                          }}
+                          title="Delete"
+                          aria-label="Delete"
+                          onClick={() => void threadActions.remove(s)}
                           className="rounded p-1 text-[var(--text-muted)] hover:text-[var(--danger)] cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -2534,6 +2536,8 @@ export const SettingsModal: React.FC = () => {
                 )}
               </div>
             )}
+
+            {effectiveTab === 'trash' && <RecentlyDeleted />}
 
             {/* ABOUT */}
             {effectiveTab === 'about' && (

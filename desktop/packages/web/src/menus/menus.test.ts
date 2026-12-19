@@ -255,6 +255,7 @@ describe('the sidebar', () => {
       toggleGroupByProject,
       toggleWorkingShelf: noop,
       openArchive: noop,
+      openRecentlyDeleted: noop,
     });
     expect(menuLabels(menu)).toEqual([
       'New thread',
@@ -265,6 +266,7 @@ describe('the sidebar', () => {
       'Keep working threads in their own section',
       '---',
       'Archived threads…',
+      'Recently deleted…',
     ]);
     choose(menu, 'Group threads by project');
     expect(toggleGroupByProject).toHaveBeenCalledTimes(1);

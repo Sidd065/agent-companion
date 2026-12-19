@@ -645,11 +645,44 @@ test.describe.serial('Right-click menus', () => {
     await expect(page.getByTestId('right-panel-tab')).toHaveCount(0);
   });
 
+  test('a deleted thread comes back: from the toast, and from Recently deleted with its notes', async () => {
+    const victim = await newThread('a thread with notes');
+    await page.getByTestId('open-notes-btn').click();
+    await page.getByTestId('notes-textarea').fill('check all cases where it failed');
+
+    // Asking first says where it goes, and what goes with it.
+    await choose(row(victim), 'Delete…');
+    const dialog = page.getByTestId('confirm-dialog');
+    await expect(dialog).toContainText('goes to Recently deleted');
+    await expect(dialog.getByTestId('confirm-dialog-quote')).toHaveText('check all cases where it failed');
+    await page.getByTestId('confirm-dialog-accept').click();
+    await expect(row(victim)).toHaveCount(0);
+    await page.getByTestId('toast-notice').filter({ hasText: 'Deleted "a thread with notes"' }).getByRole('button', { name: 'Undo' }).click();
+    await expect(row(victim)).toBeVisible();
+
+    await choose(row(victim), 'Delete…');
+    await page.getByTestId('confirm-dialog-accept').click();
+    await expect(row(victim)).toHaveCount(0);
+    await choose(page.getByTestId('new-thread-btn'), 'Recently deleted…');
+    const entry = page.locator(`[data-testid="trash-row"][data-id="${victim}"]`);
+    await expect(entry.getByTestId('trash-note')).toContainText('check all cases where it failed');
+    await entry.getByTestId('trash-restore-btn').click();
+    await expect(entry).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(page.getByTestId('settings-modal')).toBeHidden();
+    await row(victim).click();
+    await expect(page.getByTestId('thread-view')).toBeVisible();
+    await page.getByTestId('open-notes-btn').click();
+    await expect(page.getByTestId('notes-textarea')).toHaveValue('check all cases where it failed');
+    await choose(page.getByTestId('right-panel-tab').filter({ hasText: 'Notes' }), 'Close tab');
+    await row(threadB).click();
+  });
+
   test('the sidebar itself, a computer and a project', async () => {
     const blank = page.getByTestId('new-thread-btn');
     const menu = await menuOf(blank);
     expect(menu.slice(0, 4)).toEqual(['New thread', 'Add a project…', 'Pair a computer…', '---']);
-    expect(menu[menu.length - 1]).toBe('Archived threads…');
+    expect(menu.slice(-2)).toEqual(['Archived threads…', 'Recently deleted…']);
     const grouped = menu.includes('Group threads by project ✓');
     await pick('Group threads by project');
     await expect

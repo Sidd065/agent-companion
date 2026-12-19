@@ -296,6 +296,8 @@ interface AppContextValue {
 
   // Client-side session notes & quick navigation signals
   sessionNotes: Record<string, SessionNoteRecord>;
+  /** Hands what was typed in a thread (its unsent message, its notes) to its computer now, and waits for that. */
+  settleThreadText: (hostId: string, sessionId: string) => Promise<void>;
   setSessionNote: (hostId: string, sessionId: string, text: string) => void;
   switchToPreviousThread: () => void;
   jumpToLastNotifiedThread: () => void;
@@ -1209,6 +1211,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           );
           break;
         }
+        case 'trash.changed': {
+          // A thread was deleted, restored or deleted for good (from any device): Recently deleted shows it.
+          window.dispatchEvent(new CustomEvent('agentc:trash-changed', { detail: { hostId } }));
+          break;
+        }
         case 'claude.accounts': {
           // Claude accounts were added, renamed, removed or signed in (from any device): Settings shows them
           // afresh. (The agents to start a thread with come with providers.changed.)
@@ -1361,6 +1368,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sync.notes.edited(hostId, sessionId);
     },
     [sync, writeNotes],
+  );
+
+  const settleThreadText = useCallback(
+    async (hostId: string, sessionId: string) => {
+      await Promise.all([sync.drafts.settle(hostId, sessionId), sync.notes.settle(hostId, sessionId)]);
+    },
+    [sync],
   );
 
   const switchToPreviousThread = useCallback(() => {
@@ -2060,6 +2074,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     allProjects,
     sessionNotes,
     setSessionNote,
+    settleThreadText,
     switchToPreviousThread,
     jumpToLastNotifiedThread,
     terminalCycleSignal,
