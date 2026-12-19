@@ -128,6 +128,11 @@ and terminals of all your computers together.
   with their diffs, and which ones aren't pushed yet.
 - **History**: every conversation on each computer, with fork, rewind (previewing what it undoes), rename,
   pin, archive, delete, export and per-file diffs.
+- **Recently deleted**: a deleted thread can be restored for 30 days, with its transcript, notes,
+  attachments and the agent's own files (a Claude transcript, Codex rollouts), from the toast's Undo,
+  Settings → Recently Deleted on the laptop, the phone, or `agentc trash`. Deleting asks first, and says what
+  goes with the thread: its notes, quoted, and its share links, which end (a restore doesn't bring them
+  back). Antigravity keeps an agy thread's conversation until the 30 days are up, then deletes it.
 - **Files**: browse, edit, upload, download, create, rename, move and delete files on any computer. An
   upload shows the file, a progress bar, how much of it at what speed and which of how many, with a Cancel
   button; it carries on when the connection drops for a while (switching apps, a network change) instead
@@ -434,6 +439,9 @@ agentc share SESSION [--send ask|direct] [--show all] [--for NAME] [--ttl 7d]
                                someone who is not paired: to read, or with --send to write to it (ask: each
                                message waits for you; direct: it goes to the agent)
 agentc share list|revoke ID    the links there are, or end one
+agentc trash                   deleted threads, which can be restored for 30 days
+agentc trash restore ID | purge ID|--all
+                               put one back, or delete it (or all of them) for good
 agentc tunnel stop             stop the tunnel (a new one, with a new URL, starts within ~15 s)
 agentc term ls|attach|kill     shared terminals
 claudr [claude args…]          Claude Code in a shared terminal the phone can see (--safe drops skip-permissions)

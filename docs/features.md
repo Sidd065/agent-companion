@@ -35,6 +35,7 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Search threads and what was said in them | ✓ | ✓ | The best match first, on both: see [What a search puts first](#what-a-search-puts-first). The laptop's command palette lists threads the same way. |
 | Notes on a thread | ✓ | ✓ | The same on all your devices, kept by the thread's computer (a daemon after 0.6.9; with an older one they stay on the device). The agent sees them only when you put them into a message, and the holder of a share link never does. |
 | Pin, archive, mark as settled | ✓ | ✓ | |
+| Delete a thread, and get it back within 30 days | ✓ | ✓ | Deleting asks first, and says what goes with the thread: its notes (quoting their start) and its share links, which end. The thread goes to Recently deleted on its computer, with its transcript, notes and attachments, and comes back from the Undo on the message that says it was deleted, or from Recently deleted (laptop: Settings, or the sidebar's menu; phone: the chip above the list, or the computer's page). After 30 days it is deleted for good. A computer whose daemon is 0.6.15 or older deletes for good at once, as before. On the computer itself: `agentc trash`. |
 | Snooze a thread | — | — | The laptop's command palette can set a time ("Snooze Current Thread for 1 Hour"), but nothing acts on it: the thread stays where it is, on both apps. To be finished or taken out. |
 
 ### What a search puts first
@@ -100,7 +101,7 @@ Good to know:
 - The part after `#` is the link's key. A browser does not send that part to any server, and what the page
   shows travels encrypted from the daemon to the browser, as it does for the apps.
 - A link outlives a restart of the daemon. It ends when it is revoked, when its time is up, or when its thread
-  is deleted.
+  is deleted (and restoring the thread from Recently deleted does not bring it back).
 - Through one link, a message at a time: up to five can wait for you, each up to 16,000 characters. A link
   can be open in 24 browsers at once.
 - Any thread in the list can be shared, also one that no app has opened yet (a conversation started in a
@@ -238,7 +239,7 @@ Copy, Paste).
 | A thread (its row in the sidebar, its title in the title bar) | Open · Rename · Pin · Settle · New thread in this folder · Fork · Hand off to another agent · Share · Continue in a terminal · Compact context · Show folder in Files · Export as Markdown · Copy its title, folder path, branch name or thread ID · Archive · Delete |
 | A project | New thread in it · Show only its threads · Show folder in Files · Open a terminal there · Copy folder path · Remove project… |
 | A computer (its chip in the sidebar, its name in a thread's header) | New thread on it · Show only its threads · Reconnect · Health and processes · Copy address · Rename, unpair |
-| The sidebar itself | New thread · Add a project · Pair a computer · Group threads by project · Keep working threads in their own section · Archived threads |
+| The sidebar itself | New thread · Add a project · Pair a computer · Group threads by project · Keep working threads in their own section · Archived threads · Recently deleted |
 | A message | What is under the pointer first: a link (open, copy its address), a code block (copy, paste into the terminal, quote), a picture (open, copy, save), the selection (copy, quote). Then the message: copy it as written or as plain text, quote it, save a reply as a file. Then: fork from here, rewind to here |
 | A step of the agent's work | Copy the command or the output · Paste the command into the terminal · Quote the output · Open the file in Files · Copy its path · Expand, collapse, show the whole output |
 | What a turn changed | Show what it changed · Put the folder back to before it |
