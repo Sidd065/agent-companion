@@ -847,6 +847,8 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 				Reason      string `json:"reason"`
 				BlockedPath string `json:"blockedPath"`
 				Subagent    bool   `json:"subagent"`
+				// Refuse it when no one answers in this time (Claude in bypassPermissions mode).
+				AutoDenyAfterMs int64 `json:"autoDenyAfterMs"`
 			} `json:"agentc"`
 		} `json:"_meta"`
 	}
@@ -883,6 +885,10 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 		rpcID: id, conn: c, itemID: it.ID, callID: tc.ToolCallID,
 		key: am.Key, kind: firstNonEmpty(am.Kind, "tool"),
 		toolKind: tc.Kind, tool: am.Tool, options: req.Options, subagent: am.Subagent,
+	}
+	if am.AutoDenyAfterMs > 0 && firstRejectOptionID(req.Options) != "" {
+		wait := time.Duration(am.AutoDenyAfterMs) * time.Millisecond
+		time.AfterFunc(wait, func() { s.refuseUnanswered(reqID, wait) })
 	}
 	title := s.meta.Title
 	sid := s.meta.ID
@@ -1017,6 +1023,48 @@ func firstAllowOptionID(opts []acp.PermissionOption) string {
 		}
 	}
 	return ""
+}
+
+// firstRejectOptionID is the one-time refusal among opts, if there is one.
+func firstRejectOptionID(opts []acp.PermissionOption) string {
+	for _, o := range opts {
+		if o.Kind == "reject_once" && o.OptionID != "" {
+			return o.OptionID
+		}
+	}
+	return ""
+}
+
+// refuseUnanswered refuses a prompt that is still waiting after the time its
+// agent gave for it, so a turn no one is watching goes on: Claude is told the
+// call was refused because no one answered, and the thread shows it.
+func (s *Session) refuseUnanswered(reqID string, waited time.Duration) {
+	s.mu.Lock()
+	p := s.perms[reqID]
+	optID := ""
+	if p != nil {
+		optID = firstRejectOptionID(p.options)
+	}
+	if optID == "" {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.perms, reqID)
+	note := map[string]any{"unanswered": true, "afterMs": waited.Milliseconds()}
+	if op, ok := s.tr.ResolvePerm(reqID, "resolved", optID); ok {
+		if it := s.tr.Get(p.itemID); it != nil && it.Perm != nil {
+			if b, err := json.Marshal(note); err == nil {
+				it.Perm.Answer = b
+				op = s.tr.set(it)
+			}
+		}
+		s.queueOpsLocked(op)
+	}
+	sid := s.meta.ID
+	s.mu.Unlock()
+	log.Printf("session %s: refused %s (%s): no answer in %s", sid, firstNonEmpty(p.tool, p.toolKind, "a tool"), reqID, waited)
+	_ = p.conn.Reply(p.rpcID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": optID, "_meta": note}})
+	s.emit()
 }
 
 // SetAutoAllowReads updates per-session read auto-approval for agy and resolves any waiting read prompts when enabled.

@@ -32,7 +32,7 @@ import type {
 import { checkpointMenu, messageMenu, threadBackgroundMenu, toolMenu } from '../../menus/messageMenus.js';
 import { useApp } from '../../state/appStore.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
-import { isPendingPerm } from '../../utils/perms.js';
+import { isPendingPerm, unansweredRefusal } from '../../utils/perms.js';
 import { queueTerminalPaste } from '../../state/terminalBridge.js';
 import { openContextMenu, selectedTextWithin } from '../../utils/contextMenu.js';
 import { extractToolInlineDiffs, extractToolOutputText } from '../../utils/diffParser.js';
@@ -1258,19 +1258,22 @@ export const Timeline: React.FC<Props> = ({
                           if (w.kind === 'perm' && w.perm) {
                             // Stopped, or the agent restarted, before anyone answered.
                             const unanswered = w.state === 'cancelled' || !w.perm.chosen;
+                            // Refused by the host because no one answered in time.
+                            const refused = unanswered ? null : unansweredRefusal(w);
                             return (
                               <div
                                 key={w.id}
+                                data-testid="perm-outcome"
                                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
                               >
-                                {unanswered ? (
+                                {unanswered || refused ? (
                                   <XCircle className="w-3 h-3 text-[var(--text-muted)]" />
                                 ) : (
                                   <ShieldCheck className="w-3 h-3 text-[var(--success)]" />
                                 )}
                                 <span>
                                   {w.perm.tool || w.perm.title || 'Permission'} →{' '}
-                                  <strong>{unanswered ? 'Cancelled' : w.perm.chosen}</strong>
+                                  <strong>{unanswered ? 'Cancelled' : refused ? `Refused · ${refused}` : w.perm.chosen}</strong>
                                 </span>
                               </div>
                             );

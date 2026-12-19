@@ -155,6 +155,10 @@ and terminals of all your computers together.
 
 - **Permissions the way Claude asks**: its own options, including *always allow* rules such as
   `Bash(npm test:*)`, and the reason it gives. A comment on a denial reaches Claude as your instruction.
+  With permissions bypassed, Claude Code still asks about a few things it keeps for a person (an `rm` on a
+  variable that may be empty, a tool it doesn't know). As in Claude Code's own terminal, such a prompt is
+  refused when no one answers it within 2 minutes: Claude is told why, uses the safe rewrite it is
+  offered or goes on without that step, and the thread shows *Refused · no answer in 2 min*.
 - **Questions** on a card with options, multi-select and *Other*. **Plans** on a card: approve with
   auto-accepted or manual edits, send them back with feedback, or comment on the plan file.
 - **Steering**: messages sent while Claude works arrive mid-turn, as in the terminal.

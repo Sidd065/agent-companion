@@ -127,6 +127,23 @@ fun JsonElement?.obj(): JsonObject? = this as? JsonObject
 fun JsonElement?.str(key: String): String? = (this as? JsonObject)?.get(key)?.let { (it as? JsonPrimitive)?.contentOrNull }
 fun JsonElement?.arr(): JsonArray? = this as? JsonArray
 
+/**
+ * How it reads when the computer refused a request because no one answered it in time ("no answer in 2 min"), or
+ * null when someone answered. With permissions bypassed, Claude Code still asks about a few things (a removal it
+ * can't check, a tool it doesn't know); the computer refuses those after a while so a turn no one watches goes on.
+ */
+fun unansweredRefusal(item: Item): String? {
+    if (item.state != "resolved") return null
+    val a = item.perm?.answer.obj() ?: return null
+    if ((a["unanswered"] as? JsonPrimitive)?.booleanOrNull != true) return null
+    val ms = (a["afterMs"] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()?.takeIf { it > 0 } ?: return "no answer"
+    return when {
+        ms % 60_000 == 0L -> "no answer in ${ms / 60_000} min"
+        ms % 1_000 == 0L -> "no answer in ${ms / 1_000} s"
+        else -> "no answer in $ms ms"
+    }
+}
+
 val prettyJson = kotlinx.serialization.json.Json { prettyPrint = true }
 
 fun pretty(e: JsonElement?): String = if (e == null || e is JsonNull) "" else runCatching { prettyJson.encodeToString(JsonElement.serializer(), e) }.getOrDefault(e.toString())
@@ -791,8 +808,11 @@ fun PermCard(item: Item, actions: TranscriptActions) {
         // Answered: one line under the tool row it was about, the command a tap away.
         val chosen = p.options.firstOrNull { it.optionId == p.chosen }
         val allowed = chosen?.kind?.startsWith("allow") == true
+        val refused = unansweredRefusal(item)
         val status = when {
             item.state == "cancelled" -> "Cancelled"
+            // The computer refused it because no one answered in time (permissions bypassed).
+            refused != null -> "Refused · $refused"
             chosen == null -> "Answered"
             // Only add the option name when it says more than allow/deny (e.g. "Always allow").
             allowed -> if (chosen!!.name.trim().lowercase() in setOf("allow", "allow once", "yes")) "Allowed" else "Allowed · ${chosen.name}"

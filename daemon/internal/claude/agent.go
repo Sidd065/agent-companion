@@ -1541,6 +1541,39 @@ func (a *Agent) taskOutputPathLocked(id string) string {
 
 // ---- permissions ----
 
+// UnattendedRefusal is how long a tool prompt asked in bypassPermissions mode
+// waits for a person before it is refused. In that mode Claude Code still asks
+// about what it keeps for a person to approve: removals it can't check (rm on a
+// variable that may be empty, rm inside bash -c), tools it doesn't know, and
+// ask rules. Its own terminal UI refuses such a prompt after two minutes, so an
+// unattended turn goes on; a prompt it hands to a host instead waits until the
+// host answers. A variable for tests.
+var UnattendedRefusal = 2 * time.Minute
+
+// unansweredRefusal tells Claude why its call was refused, in the words
+// Claude Code uses when its own prompt for a removal goes unanswered.
+func unansweredRefusal(reason string, waited time.Duration) string {
+	if waited <= 0 {
+		waited = UnattendedRefusal
+	}
+	wait := waited.String()
+	if m := waited / time.Minute; m > 0 && waited%time.Minute == 0 {
+		wait = fmt.Sprintf("%d minutes", m)
+		if m == 1 {
+			wait = "1 minute"
+		}
+	}
+	s := "Permission for this call was refused automatically, not by the user: it needs a person's approval even with permissions bypassed, and no one answered the prompt within " + wait + ". " +
+		"The call was NOT run; do not claim it succeeded. " +
+		"Do not work around the check by splitting, scripting, or re-issuing the call through another tool or shell. " +
+		"If the text below suggests a safe rewrite, run that instead; it goes through the same check. " +
+		"Otherwise finish the rest of the task without this call, tell the user what you wanted to do and why, and leave it to them."
+	if reason = strings.TrimSpace(reason); reason != "" {
+		s += " What was flagged: " + reason
+	}
+	return s
+}
+
 type canUseTool struct {
 	ToolName                string           `json:"tool_name"`
 	Input                   map[string]any   `json:"input"`
@@ -1638,7 +1671,7 @@ func suggestionLabel(s []map[string]any) string {
 
 func (a *Agent) askPermission(p *Proc, id string, req canUseTool) {
 	a.mu.Lock()
-	cwd, sid := a.cwd, a.sid
+	cwd, sid, mode := a.cwd, a.sid, a.mode
 	ts := a.tools[req.ToolUseID]
 	sub := req.AgentID != "" || (ts != nil && ts.sub)
 	bypassOK := true
@@ -1696,14 +1729,20 @@ func (a *Agent) askPermission(p *Proc, id string, req canUseTool) {
 	if sub {
 		meta["subagent"] = true
 	}
+	if kind == "tool" && mode == "bypassPermissions" && UnattendedRefusal > 0 {
+		// The session refuses it when no one answers in time (unanswered below).
+		meta["autoDenyAfterMs"] = UnattendedRefusal.Milliseconds()
+	}
 	params := map[string]any{"sessionId": sid, "toolCall": toolCall, "options": options, "_meta": map[string]any{"agentc": meta}}
 	var res struct {
 		Outcome struct {
 			Outcome  string `json:"outcome"`
 			OptionID string `json:"optionId"`
 			Meta     struct {
-				Answers map[string]any `json:"answers"`
-				Message string         `json:"message"`
+				Answers    map[string]any `json:"answers"`
+				Message    string         `json:"message"`
+				Unanswered bool           `json:"unanswered"`
+				AfterMs    int64          `json:"afterMs"`
 			} `json:"_meta"`
 		} `json:"outcome"`
 	}
@@ -1771,6 +1810,8 @@ func (a *Agent) askPermission(p *Proc, id string, req canUseTool) {
 			// knows the text comes from the user rather than from the tool.
 			const rejected = "The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file)."
 			switch {
+			case res.Outcome.Meta.Unanswered:
+				msg = unansweredRefusal(req.DecisionReason, time.Duration(res.Outcome.Meta.AfterMs)*time.Millisecond)
 			case msg != "" && req.ToolName == "ExitPlanMode":
 				msg = "The user doesn't want to proceed with this plan yet. To tell you how to proceed, the user said:\n" + msg
 			case msg != "":
