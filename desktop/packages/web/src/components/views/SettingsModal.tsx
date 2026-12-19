@@ -50,6 +50,7 @@ import {
 } from '../../utils/claudeSetupToken.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
 import { hostSwitchState, notifyEventShown, notifyEventsAfterChange } from '../../utils/hostConfig.js';
+import type { FollowUp } from '../../utils/followUp.js';
 import { useRemoveProject } from '../../state/threadActions.js';
 
 const TABS = [
@@ -1001,16 +1002,19 @@ export const SettingsModal: React.FC = () => {
                   <div>
                     <div className="font-medium">Default follow-up behavior while busy</div>
                     <div className="text-[11px] text-[var(--text-muted)]">
+                      Each agent's default: steer for Claude and Codex, queue for agy.{' '}
                       {ctrlFlipsFollowUp(settings.sendShortcut)
-                        ? 'Hold Ctrl in composer to invert temporarily'
-                        : 'Switch it for one message with the Queue/Steer button in the composer'}
+                        ? 'Hold Ctrl in composer to invert temporarily.'
+                        : 'The Queue/Steer button in the composer switches it.'}
                     </div>
                   </div>
                   <select
-                    value={settings.followUpBehavior}
-                    onChange={(e) => updateSettings({ followUpBehavior: e.target.value as 'steer' | 'queue' })}
+                    data-testid="settings-follow-up"
+                    value={settings.followUp}
+                    onChange={(e) => updateSettings({ followUp: e.target.value as FollowUp })}
                     className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1"
                   >
+                    <option value="agent">Each agent's default</option>
                     <option value="queue">Queue until turn finishes</option>
                     <option value="steer">Steer immediately</option>
                   </select>

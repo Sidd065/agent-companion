@@ -61,6 +61,7 @@ import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 import { agentDriver, isClaudeAgent } from '../../utils/agents.js';
 import { isPendingPerm } from '../../utils/perms.js';
 import { completionAcceptsOnEnter, rankCompletions } from '../../utils/completionRank.js';
+import { followUpFor, toggledFollowUp } from '../../utils/followUp.js';
 
 /** A brief drop should not turn an answer to the agent, or Stop, into an error: wait this long for the connection. */
 const RIDE_OUT_DROP = { waitForConnectionMs: 15_000 } as const;
@@ -418,14 +419,15 @@ export const Composer: React.FC<ComposerProps> = ({
     mode === 'thread' && (session?.state === 'running' || session?.state === 'starting' || session?.state === 'waiting');
   const isInlineShell = mode === 'thread' && text.startsWith('!') && text.trim().length > 1;
 
-  // Effective delivery mode while busy (Ctrl flips queue <-> steer live, unless Ctrl is part of the send shortcut)
+  // Effective delivery mode while busy: the setting, or this agent's own default (steer for Claude and Codex, queue
+  // for agy, as on the phone). Ctrl flips queue <-> steer live, unless Ctrl is part of the send shortcut.
   const ctrlFlips = ctrlFlipsFollowUp(settings.sendShortcut);
   const effectiveDelivery = useMemo(() => {
-    const base = settings.followUpBehavior;
+    const base = followUpFor(settings.followUp, host?.agents, session?.agent);
     if (!isBusy) return '';
     if (!ctrlHeld || !ctrlFlips) return base;
     return base === 'steer' ? 'queue' : 'steer';
-  }, [settings.followUpBehavior, isBusy, ctrlHeld, ctrlFlips]);
+  }, [settings.followUp, host?.agents, session?.agent, isBusy, ctrlHeld, ctrlFlips]);
 
   // Trigger @, /, $ autocomplete based on cursor word
   const updateAutocomplete = useCallback((value: string, caret: number) => {
@@ -2211,9 +2213,7 @@ export const Composer: React.FC<ComposerProps> = ({
             {isBusy && (
               <button
                 type="button"
-                onClick={() =>
-                  updateSettings({ followUpBehavior: settings.followUpBehavior === 'steer' ? 'queue' : 'steer' })
-                }
+                onClick={() => updateSettings({ followUp: toggledFollowUp(settings.followUp, host?.agents, session?.agent) })}
                 title={ctrlFlips ? 'Toggle follow-up delivery (hold Ctrl to invert temporarily)' : 'Toggle follow-up delivery'}
                 className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer ${
                   effectiveDelivery === 'steer'

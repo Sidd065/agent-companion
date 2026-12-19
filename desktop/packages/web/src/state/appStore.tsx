@@ -44,6 +44,7 @@ import {
 
 export type { RightTab, RightTabKind };
 import { allowsDesktopNotification, type SessionNoteRecord } from '../utils/sessionHelpers.js';
+import { savedFollowUp, type FollowUp } from '../utils/followUp.js';
 import { draftKeyFor, draftStore, NEW_THREAD_DRAFT_KEY, threadDraftKey, type DraftChip } from './draftStore.js';
 import { makeOrigin, TextSync } from './textSync.js';
 import { liveKey, liveStore, normalizeLive } from './liveStore.js';
@@ -66,7 +67,8 @@ export interface ClientSettings {
   diffHideTests: boolean;
   toolVerbosity: 'showAll' | 'hideSuccessful' | 'hideAll' | 'zen';
   sendShortcut: 'enter' | 'mod-enter';
-  followUpBehavior: 'steer' | 'queue';
+  /** A message sent while the agent works: steered into the turn, queued after it, or each agent's default. */
+  followUp: FollowUp;
   showWorkingShelf: boolean;
   groupByProject: boolean;
   notificationsEnabled: boolean;
@@ -106,7 +108,7 @@ export const DEFAULT_SETTINGS: ClientSettings = {
   diffHideTests: false,
   toolVerbosity: 'showAll',
   sendShortcut: 'enter',
-  followUpBehavior: 'queue',
+  followUp: 'agent',
   showWorkingShelf: true,
   groupByProject: false,
   notificationsEnabled: true,
@@ -1695,12 +1697,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
       }
-      const { customModels: _legacyUnscoped, ...restSaved } = savedSettings as Partial<ClientSettings> & {
+      const {
+        customModels: _legacyUnscoped,
+        followUpBehavior: _legacyFollowUp,
+        ...restSaved
+      } = savedSettings as Partial<ClientSettings> & {
         customModels?: unknown;
+        followUpBehavior?: unknown;
       };
       setSettings((prev) => ({
         ...prev,
         ...restSaved,
+        // (Settings saved before "each agent's default" have followUpBehavior instead.)
+        followUp: savedFollowUp(savedSettings as { followUp?: unknown; followUpBehavior?: unknown }),
         customModelsByScope: Object.keys(cleanScoped).length > 0 ? cleanScoped : prev.customModelsByScope,
       }));
       // Before any host connects: where each one's notifications had got to.
