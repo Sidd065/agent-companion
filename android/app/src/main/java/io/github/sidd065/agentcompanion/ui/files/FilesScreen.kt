@@ -75,6 +75,8 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -162,6 +164,25 @@ internal val PathsByHostSaver: Saver<Map<String, String>, Any> = listSaver(
     },
 )
 
+/** The items picked in the list. */
+internal val SelectionSaver: Saver<SnapshotStateList<String>, Any> = listSaver(
+    save = { it.toList() },
+    restore = { it.toMutableStateList() },
+)
+
+/** Items picked for Copy or Move that wait for "Paste here": the operation first, then their paths. */
+internal val ClipboardSaver: Saver<Pair<String, List<String>>?, Any> = Saver(
+    save = { c -> c?.let { (op, paths) -> arrayListOf(op).apply { addAll(paths) } } },
+    restore = { saved -> (saved as? List<*>)?.filterIsInstance<String>()?.takeIf { it.isNotEmpty() }?.let { it.first() to it.drop(1) } },
+)
+
+/** The folder [path] is in ("/a/b" → "/a", "/a" → "/"); null at the top, and for a path that isn't absolute ("~"). */
+internal fun parentFolder(path: String): String? {
+    val p = path.trimEnd('/')
+    if (!p.startsWith("/")) return null
+    return p.substringBeforeLast('/').ifEmpty { "/" }
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun FilesScreen(initialPath: String, standalone: Boolean = false) {
@@ -209,14 +230,19 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
     var hidden by rememberSaveable { mutableStateOf(false) }
     var reload by remember(hostId) { mutableIntStateOf(0) }
     var refreshing by remember(hostId) { mutableStateOf(false) }
-    val selected = remember(hostId) { mutableStateListOf<String>() }
-    var clipboard by remember(hostId) { mutableStateOf<Pair<String, List<String>>?>(null) } // op -> paths
+    // What the user was doing here (picking items, copying or moving some, searching) is still there when they come
+    // back from a file they opened.
+    val selected = rememberSaveable(hostId, saver = SelectionSaver) { mutableStateListOf<String>() }
+    var clipboard by rememberSaveable(hostId, stateSaver = ClipboardSaver) { mutableStateOf<Pair<String, List<String>>?>(null) } // op -> paths
     var menu by remember(hostId) { mutableStateOf(false) }
     var dialog by remember(hostId) { mutableStateOf<String?>(null) } // newfile|newfolder|rename|delete|permdelete
     var pendingPerm by remember(hostId) { mutableStateOf<List<String>>(emptyList()) }
-    var searching by remember(hostId) { mutableStateOf(false) }
-    var query by remember(hostId) { mutableStateOf("") }
+    var searching by rememberSaveable(hostId) { mutableStateOf(false) }
+    var query by rememberSaveable(hostId) { mutableStateOf("") }
+    // What the search found (null while it runs), or why it could not.
     var results by remember(hostId) { mutableStateOf<List<FsEntry>?>(null) }
+    var searchError by remember(hostId) { mutableStateOf<String?>(null) }
+    var searchAgain by remember(hostId) { mutableIntStateOf(0) }
 
     LaunchedEffect(hostId, home) {
         if (!standalone && !home.isNullOrBlank() && (pathsByHost[hostId].isNullOrBlank() || pathsByHost[hostId] == "~")) {
@@ -241,19 +267,31 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
         refreshing = false
     }
     val cur = listing?.path ?: path
-    LaunchedEffect(hostId, cur, query, hidden) {
-        if (query.length < 2) { results = null; return@LaunchedEffect }
+    // A search shows what it found, that it runs, that it found nothing or that it failed; never the folder as if
+    // that were what it found.
+    val searchOn = searching && query.length >= 2
+    LaunchedEffect(hostId, cur, query, hidden, searchAgain) {
+        results = null
+        searchError = null
+        if (query.length < 2) return@LaunchedEffect
         kotlinx.coroutines.delay(350)
-        results = runCatching {
-            conn.rpc.call("fs.search", params { put("root", cur); put("query", query); put("max", 200); put("hidden", hidden) })
-                .decode(ListSerializer(FsEntry.serializer()))
-        }.getOrNull()
+        try {
+            val r = conn.rpc.call("fs.search", params { put("root", cur); put("query", query); put("max", 200); put("hidden", hidden) })
+            // (Older daemons answer a search without hits with null.)
+            results = if (r is kotlinx.serialization.json.JsonNull) emptyList() else r.decode(ListSerializer(FsEntry.serializer()))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            searchError = e.message ?: "The search failed"
+        }
     }
-    BackHandler(enabled = selected.isNotEmpty() || searching || (!standalone && listing?.parent?.isNotBlank() == true && listing?.path != home)) {
+    // Up a folder: the one above what is listed, or above the folder that could not be listed.
+    val up = listing?.parent?.takeIf { it.isNotBlank() } ?: parentFolder(cur)
+    BackHandler(enabled = selected.isNotEmpty() || searching || (!standalone && up != null && cur != home)) {
         when {
             selected.isNotEmpty() -> selected.clear()
             searching -> { searching = false; query = "" }
-            else -> listing?.parent?.let { updatePath(it) }
+            else -> up?.let { updatePath(it) }
         }
     }
     fun rpc(label: String, block: suspend () -> Unit) = scope.launch {
@@ -288,7 +326,7 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
                             DropdownMenu(menu, { menu = false }) {
                                 DropdownMenuItem(text = { Text("Download to phone") }, leadingIcon = { Icon(Icons.Outlined.Download, null) }, onClick = {
                                     menu = false
-                                    val entriesByPath = (results ?: listing?.entries.orEmpty()).associateBy { it.path }
+                                    val entriesByPath = (listing?.entries.orEmpty() + results.orEmpty()).associateBy { it.path }
                                     val paths = selected.toList(); selected.clear()
                                     val filesOnly = paths.filter { entriesByPath[it]?.isDir != true }
                                     val skippedDirs = paths.size - filesOnly.size
@@ -479,17 +517,19 @@ fun FilesScreen(initialPath: String, standalone: Boolean = false) {
             }
             error?.let { ErrorBox(it) { reload++ } }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = { refreshing = true; reload++ }, modifier = Modifier.fillMaxSize()) {
-                val entries = results ?: listing?.entries
+                val entries = if (searchOn) results else listing?.entries
                 when {
-                    listing == null && error == null -> LoadingBox()
+                    searchOn && searchError != null -> ErrorBox("Couldn't search: $searchError") { searchAgain++ }
+                    searchOn && results == null -> LoadingBox(text = "Searching…")
+                    !searchOn && listing == null && error == null -> LoadingBox()
                     entries == null -> {}
-                    entries.isEmpty() -> EmptyState(Icons.Outlined.Folder, if (results != null) "No matches" else "Empty folder", null)
+                    entries.isEmpty() -> EmptyState(if (searchOn) Icons.Outlined.Search else Icons.Outlined.Folder, if (searchOn) "No matches" else "Empty folder", null)
                     else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
                         items(entries, key = { it.path }) { e ->
                             val sel = e.path in selected
                             // The file that is open beside the list (on a wide screen) is marked.
                             val shown = !standalone && !e.isDir && LocalOpenDetail.current.path == e.path
-                            EntryRow(e, sel, showPath = results != null, home = home, modifier = (if (shown) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) else Modifier).combinedClickable(
+                            EntryRow(e, sel, showPath = searchOn, home = home, modifier = (if (shown) Modifier.background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)) else Modifier).combinedClickable(
                                 onClick = {
                                     when {
                                         selected.isNotEmpty() -> if (sel) selected.remove(e.path) else selected.add(e.path)

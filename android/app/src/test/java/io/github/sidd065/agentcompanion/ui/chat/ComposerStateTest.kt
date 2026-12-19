@@ -24,6 +24,28 @@ class ComposerStateTest {
         assertEquals("> One line\n\n", c.value.text)
     }
 
+    @Test fun insertedTextGoesAfterTheDraft() {
+        val c = ComposerState()
+        c.appendText("- [ ] a note")
+        assertEquals("- [ ] a note", c.value.text)
+        c.setText("My draft  \n")
+        c.appendText("- [ ] a note")
+        assertEquals("My draft\n- [ ] a note", c.value.text)
+    }
+
+    @Test fun aMessageThatCouldNotBeSentComesBackWithItsAttachments() {
+        val c = ComposerState()
+        val file = Pending(type = "path", name = "notes.md", path = "/home/me/notes.md")
+        c.restore("Look at this", listOf(file))
+        assertEquals("Look at this", c.value.text)
+        assertEquals(listOf(file), c.attachments.toList())
+        // What was typed meanwhile stays, and an attachment still there isn't added twice.
+        c.setText("something new")
+        c.restore("Look at this", listOf(file))
+        assertEquals("something new", c.value.text)
+        assertEquals(1, c.attachments.size)
+    }
+
     @Test fun draftsArePerHostAndSession() {
         val a = Drafts.of("h1", "s1")
         a.setText("draft")

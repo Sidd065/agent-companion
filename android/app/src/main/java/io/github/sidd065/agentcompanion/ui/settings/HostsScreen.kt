@@ -157,11 +157,11 @@ fun PairDialog(link: PairLink, onDone: () -> Unit) {
     AlertDialog(
         onDismissRequest = { if (!busy) onDone() },
         icon = { Icon(Icons.Outlined.Computer, null) },
-        title = { Text(if (known != null) "Update ${known.label}?" else "Pair with ${link.name.ifBlank { "this host" }}?") },
+        title = { Text(if (known != null) "Pair again with ${known.label}?" else "Pair with ${link.name.ifBlank { "this host" }}?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    if (known != null) "This phone is already paired with this host; its new address will be saved."
+                    if (known != null) "This phone was paired with this computer before. Pairing again with this code lets it connect even if the computer no longer knows it, and saves the computer's current address."
                     else "This phone will be able to run agents, read and change files and open terminals on this computer.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -188,13 +188,13 @@ fun PairDialog(link: PairLink, onDone: () -> Unit) {
                             snack.showSnackbar(
                                 when (r) {
                                     is Pairing.Result.Paired -> "Paired with ${r.host.label}"
-                                    is Pairing.Result.Updated -> "Updated the address of ${r.host.label}"
+                                    is Pairing.Result.Updated -> "Paired again with ${r.host.label}"
                                 },
                             )
                         }
                         .onFailure { error = it.message ?: "Pairing failed"; busy = false }
                 }
-            }) { Text(if (known != null) "Update" else "Pair") }
+            }) { Text(if (known != null) "Pair again" else "Pair") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text("Cancel") } },
     )

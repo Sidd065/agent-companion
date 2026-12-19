@@ -519,7 +519,9 @@ fun TerminalScreen(termId: String) {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize().imePadding().background(bg)) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                key(generation) {
+                // The view is attached to one RemoteTerminal's session: a new one (another terminal, another host,
+                // a reconnect) needs a new view, or it stays on the closed session ("connecting…" for ever).
+                key(remote) {
                     AndroidView(
                         modifier = Modifier.fillMaxSize().padding(horizontal = 4.dp),
                         factory = { c ->

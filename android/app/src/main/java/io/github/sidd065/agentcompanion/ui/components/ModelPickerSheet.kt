@@ -212,6 +212,14 @@ fun customModelSlugOffer(query: String, existingModels: List<ProviderModelInfo>)
 }
 
 /**
+ * What the keyboard's Done picks: the first model the search shows, and the typed name as a custom model only
+ * when nothing matches (typing "gemini" and pressing Done chose a model called "gemini"). Returns the slug and
+ * whether it is a custom one, or null for nothing.
+ */
+internal fun modelOnDone(filtered: List<ProviderModelInfo>, customOffer: String?): Pair<String, Boolean>? =
+    filtered.firstOrNull()?.let { it.modelId to false } ?: customOffer?.let { it to true }
+
+/**
  * Searchable OpenRouter / Codex model picker bottom sheet with 1-tap arbitrary
  * custom slug entry, readiness badge, live catalog refresh, and custom model removal.
  */
@@ -366,8 +374,7 @@ fun ModelPickerSheet(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(
                     onDone = {
-                        val pick = customOffer ?: filtered.firstOrNull()?.modelId
-                        if (pick != null) selectSlug(pick, isCustom = customOffer != null)
+                        modelOnDone(filtered, customOffer)?.let { (slug, custom) -> selectSlug(slug, isCustom = custom) }
                     },
                 ),
                 modifier = Modifier

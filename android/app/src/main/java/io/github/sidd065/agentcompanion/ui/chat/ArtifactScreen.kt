@@ -83,6 +83,7 @@ import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.activeConnection
 import io.github.sidd065.agentcompanion.ui.components.LoadingBox
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
+import io.github.sidd065.agentcompanion.ui.components.MarkdownInFolder
 import io.github.sidd065.agentcompanion.ui.components.MarkdownText
 import io.github.sidd065.agentcompanion.ui.components.relTime
 import io.github.sidd065.agentcompanion.ui.files.FileTransfer
@@ -389,7 +390,8 @@ fun ArtifactScreen(sessionId: String, path: String) {
         Box(Modifier.padding(pad).fillMaxSize()) {
             when {
                 error != null -> Text(error!!, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-                kind == "image" -> AsyncImage(model = RemoteImage(conn.config.id, path = path), contentDescription = name,
+                // When the agent changes the picture, it is shown anew (the time it changed is part of what the caches keep it under).
+                kind == "image" -> AsyncImage(model = RemoteImage(conn.config.id, path = path, mtime = info?.updated ?: 0), contentDescription = name,
                     contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize())
                 kind == "video" -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                     io.github.sidd065.agentcompanion.ui.components.RemoteVideoPlayerCard(hostId = conn.config.id, remotePath = path, caption = name)
@@ -398,10 +400,13 @@ fun ArtifactScreen(sessionId: String, path: String) {
                     if (changedSince) Surface(color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth().clickable { reload++ }) {
                         Text("$agentName updated this artifact — tap to reload", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                     }
-                    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-                        itemsIndexed(blocks, key = { _, b -> b.start }) { _, b ->
-                            val draft = drafts.firstOrNull { it.startLine == b.start && it.endLine == b.end }
-                            BlockView(conn.config.id, path, b, kind == "text", commenting, draft) { editing = b }
+                    // Its relative links are the files next to it.
+                    MarkdownInFolder(io.github.sidd065.agentcompanion.ui.files.parentFolder(path).orEmpty()) {
+                        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                            itemsIndexed(blocks, key = { _, b -> b.start }) { _, b ->
+                                val draft = drafts.firstOrNull { it.startLine == b.start && it.endLine == b.end }
+                                BlockView(conn.config.id, path, b, kind == "text", commenting, draft) { editing = b }
+                            }
                         }
                     }
                 }

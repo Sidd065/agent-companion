@@ -142,6 +142,21 @@ class ComposerState {
     fun setText(t: String) { value = TextFieldValue(t, TextRange(t.length)) }
     fun clear() { value = TextFieldValue(""); attachments.clear() }
 
+    /** Adds [text] on a line of its own after what's already typed. */
+    fun appendText(text: String) {
+        val cur = value.text.trimEnd()
+        setText(if (cur.isEmpty()) text else "$cur\n$text")
+    }
+
+    /**
+     * Puts back a message that could not be sent: its text, unless something new was typed meanwhile, and its
+     * attachments (an attachment-only message is all attachments).
+     */
+    fun restore(text: String, files: List<Pending>) {
+        if (value.text.isBlank()) setText(text)
+        files.forEach { f -> if (attachments.none { it === f }) attachments.add(f) }
+    }
+
     /** Adds [text] as a Markdown quote after what's already typed, ready for a reply below it. */
     fun appendQuote(text: String, heading: String? = null) {
         val quote = buildString {

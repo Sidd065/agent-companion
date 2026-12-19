@@ -76,6 +76,14 @@ class MarkdownExtrasTest {
         assertEquals("c_base", Tex.plain("\\text{c\\_base}"))
     }
 
+    @Test fun texSurvivesATrailingBackslash() {
+        assertEquals("x", Tex.plain("x_\\"))
+        assertEquals("x", Tex.plain("x^\\"))
+        assertEquals("/", Tex.plain("\\frac\\"))
+        assertEquals("√", Tex.plain("\\sqrt\\"))
+        assertEquals("x", markdownToPlain("${d}${d}x_\\${d}${d}"))
+    }
+
     @Test fun texSurvivesNesting() {
         val deep = "{".repeat(5000) + "x" + "}".repeat(5000)
         assertTrue(Tex.plain(deep).contains("x"))

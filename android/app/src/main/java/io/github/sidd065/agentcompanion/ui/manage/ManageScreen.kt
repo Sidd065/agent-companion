@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +90,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -113,10 +115,10 @@ fun ManageScreen() {
     var reload by remember { mutableIntStateOf(0) }
     var daemon by remember { mutableStateOf<JsonObject?>(null) }
     var agy by remember { mutableStateOf<JsonObject?>(null) }
-    var models by remember { mutableStateOf<List<AgyModel>>(emptyList()) }
+    var models by remember { mutableStateOf<List<AgyModel>?>(null) }
     var mcp by remember { mutableStateOf<McpList?>(null) }
     var plugins by remember { mutableStateOf<JsonArray?>(null) }
-    var skills by remember { mutableStateOf<List<SkillInfo>>(emptyList()) }
+    var skills by remember { mutableStateOf<List<SkillInfo>?>(null) }
     var files by remember { mutableStateOf<List<ConfigFileInfo>>(emptyList()) }
     var rc by remember { mutableStateOf<String?>(null) }
     var pushStatus by remember { mutableStateOf<JsonObject?>(null) }
@@ -131,28 +133,48 @@ fun ManageScreen() {
     var pluginDialog by remember { mutableStateOf(false) }
     var runDialog by remember { mutableStateOf(false) }
     var confirmUpdate by remember { mutableStateOf(false) }
+    // Why a part of the page could not be loaded, by the call that failed. A part that is neither loaded nor here
+    // is still loading.
+    val failed = remember { mutableStateMapOf<String, String>() }
+    val agents by conn.agents.collectAsState()
+    // agy isn't installed (or doesn't work) on this computer: its parts have nothing to show.
+    val noAgy = agents.firstOrNull { it.id == "agy" }?.available == false
 
     LaunchedEffect(conn.config.id, reload) {
         daemon = null
         agy = null
-        models = emptyList()
+        models = null
         mcp = null
         plugins = null
-        skills = emptyList()
+        skills = null
         files = emptyList()
         rc = null
         pushStatus = null
         devices = null
-        launch { runCatching { daemon = conn.rpc.call("daemon.info").jsonObject } }
-        launch { runCatching { agy = conn.rpc.call("agy.info", timeoutMs = 180_000).jsonObject } }
-        launch { runCatching { models = conn.rpc.call("agy.models").decode(ListSerializer(AgyModel.serializer())) } }
-        launch { runCatching { mcp = conn.rpc.call("agy.mcp.list").decode(McpList.serializer()) } }
-        launch { runCatching { plugins = conn.rpc.call("agy.plugin.list") as? JsonArray } }
-        launch { runCatching { skills = conn.rpc.call("agy.skills").decode(ListSerializer(SkillInfo.serializer())) } }
+        failed.clear()
+        fun load(method: String, block: suspend () -> Unit) = launch {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                failed[method] = e.message.orEmpty()
+            }
+        }
+        load("daemon.info") { daemon = conn.rpc.call("daemon.info").jsonObject }
+        load("agy.info") { agy = conn.rpc.call("agy.info", timeoutMs = 180_000).jsonObject }
+        load("agy.models") { models = conn.rpc.call("agy.models").decode(ListSerializer(AgyModel.serializer())) }
+        load("agy.mcp.list") { mcp = conn.rpc.call("agy.mcp.list").decode(McpList.serializer()) }
+        // (Lists without items may come as null.)
+        load("agy.plugin.list") {
+            val r = conn.rpc.call("agy.plugin.list")
+            plugins = r as? JsonArray ?: if (r is JsonNull) JsonArray(emptyList()) else error("the list of plugins could not be read")
+        }
+        load("agy.skills") { skills = conn.rpc.call("agy.skills").let { if (it is JsonNull) emptyList() else it.decode(ListSerializer(SkillInfo.serializer())) } }
         launch { runCatching { files = conn.rpc.call("agy.configFiles").decode(ListSerializer(ConfigFileInfo.serializer())) } }
-        launch { runCatching { rc = conn.rpc.call("agy.remoteControl").decode(CmdResult.serializer()).stdout.trim() } }
-        launch { runCatching { pushStatus = conn.rpc.call("push.status").jsonObject } }
-        launch { runCatching { devices = conn.rpc.call("devices.list") as? JsonArray } }
+        load("agy.remoteControl") { rc = conn.rpc.call("agy.remoteControl").decode(CmdResult.serializer()).stdout.trim() }
+        load("push.status") { pushStatus = conn.rpc.call("push.status").jsonObject }
+        load("devices.list") { devices = conn.rpc.call("devices.list") as? JsonArray ?: JsonArray(emptyList()) }
     }
 
     fun showResult(title: String, r: CmdResult) {
@@ -218,7 +240,7 @@ fun ManageScreen() {
             // Machine / daemon
             Block("Machine") {
                 val d = daemon
-                if (d == null) Text("Loading…") else {
+                if (d == null) NotLoaded(failed["daemon.info"]) else {
                     val tun = d.o("tunnel")
                     KV("Host", d.s("host"))
                     KV("Public URL", (d.s("publicUrl") ?: "").removePrefix("https://").ifBlank { "starting…" } +
@@ -256,7 +278,7 @@ fun ManageScreen() {
             // Paired devices
             Block("Paired devices") {
                 val list = devices
-                if (list == null) Text("Loading…") else if (list.isEmpty()) Text("None") else list.forEach { dv ->
+                if (list == null) NotLoaded(failed["devices.list"]) else if (list.isEmpty()) Text("None") else list.forEach { dv ->
                     val o = dv.jsonObject
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -353,7 +375,7 @@ fun ManageScreen() {
             // Push
             Block("Push notifications") {
                 val p = pushStatus
-                if (p == null) Text("Loading…") else {
+                if (p == null) NotLoaded(failed["push.status"]) else {
                     val ok = p["configured"]?.jsonPrimitive?.booleanOrNull == true
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Pill(if (ok) "Firebase ready" else "Not set up", if (ok) LocalExtra.current.success else LocalExtra.current.warning)
@@ -390,7 +412,7 @@ fun ManageScreen() {
             // Account
             Block("agy account") {
                 val a = agy
-                if (a == null) Text("Loading…") else {
+                if (a == null) NotLoaded(failed["agy.info"], noAgy) else {
                     val user = a.o("status").o("user")
                     KV("Version", a.s("version"))
                     KV("Signed in", listOfNotNull(user.s("name"), user.s("email")).joinToString(" · ").ifBlank { null })
@@ -436,7 +458,8 @@ fun ManageScreen() {
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Auto-allow read requests (agentc)", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    val autoReads = daemon?.o("config")?.get("agyAutoAllowReads")?.jsonPrimitive?.booleanOrNull == true || settings.agyFlags.autoAllowReads
+                    // What this computer has, not what was last chosen on this phone.
+                    val autoReads = daemon?.o("config")?.get("agyAutoAllowReads")?.jsonPrimitive?.booleanOrNull == true
                     Switch(autoReads, { next ->
                         scope.launch {
                             g.prefs.update { it.copy(agyFlags = it.agyFlags.copy(autoAllowReads = next)) }
@@ -452,8 +475,9 @@ fun ManageScreen() {
             // Models
             Block("Models") {
                 val cur = agy?.o("settings").s("model")
-                if (models.isEmpty()) Text("Loading…", style = MaterialTheme.typography.bodySmall)
-                models.forEach { m ->
+                val list = models
+                if (list == null) NotLoaded(failed["agy.models"], noAgy) else if (list.isEmpty()) Text("No models.", style = MaterialTheme.typography.bodySmall)
+                list.orEmpty().forEach { m ->
                     Row(Modifier.fillMaxWidth().clickable { setSetting(conn, "model", JsonPrimitive(m.name)) { reload++ } }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(m.name, style = MaterialTheme.typography.bodyMedium)
@@ -468,7 +492,7 @@ fun ManageScreen() {
             // MCP
             Block("MCP servers", action = { IconButton(onClick = { addMcp = true }) { Icon(Icons.Outlined.Add, "Add") } }) {
                 val m = mcp
-                if (m == null) Text("Loading…") else {
+                if (m == null) NotLoaded(failed["agy.mcp.list"], noAgy) else {
                     if (m.servers.isEmpty()) Text("No MCP servers configured.", style = MaterialTheme.typography.bodySmall)
                     m.servers.forEach { srv ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -489,7 +513,7 @@ fun ManageScreen() {
             // Plugins
             Block("Plugins", action = { IconButton(onClick = { pluginDialog = true }) { Icon(Icons.Outlined.Add, "Install") } }) {
                 val p = plugins
-                if (p == null) Text("Loading…") else if (p.isEmpty()) Text("No plugins installed.", style = MaterialTheme.typography.bodySmall)
+                if (p == null) NotLoaded(failed["agy.plugin.list"], noAgy) else if (p.isEmpty()) Text("No plugins installed.", style = MaterialTheme.typography.bodySmall)
                 p?.forEach { pl ->
                     val name = pl.s("name") ?: pl.toString().take(40)
                     val enabled = (pl as? JsonObject)?.get("enabled")?.jsonPrimitive?.booleanOrNull ?: true
@@ -510,8 +534,9 @@ fun ManageScreen() {
 
             // Skills
             Block("Skills (/commands)") {
-                if (skills.isEmpty()) Text("Loading…", style = MaterialTheme.typography.bodySmall)
-                skills.groupBy { it.source }.forEach { (src, list) ->
+                val all = skills
+                if (all == null) NotLoaded(failed["agy.skills"], noAgy) else if (all.isEmpty()) Text("No skills yet.", style = MaterialTheme.typography.bodySmall)
+                all.orEmpty().groupBy { it.source }.forEach { (src, list) ->
                     Text(src, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
                     list.forEach { sk ->
                         Column(Modifier.fillMaxWidth().clickable { nav.navigate(Routes.file(sk.path, host = conn.config.id)) }.padding(vertical = 4.dp)) {
@@ -540,7 +565,9 @@ fun ManageScreen() {
 
             // agy's own remote control
             Block("agy Remote Control (Google)") {
-                Text(rc ?: "Loading…", style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                val status = rc
+                if (status == null) NotLoaded(failed["agy.remoteControl"], noAgy)
+                else Text(status, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
                 Text("agy's own browser remote control, which goes through Google's servers. Agent Companion doesn't need it.", style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { runCmd("Start remote-control daemon", "agy.remoteControl", params { put("action", "start") }) }) { Text("Start") }
@@ -587,6 +614,21 @@ fun ManageScreen() {
             dismissButton = { TextButton(onClick = { revoking = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** A part of the page that isn't there: still loading ([error] null), not on this computer, or why it couldn't be loaded. */
+@Composable
+private fun NotLoaded(error: String?, unavailable: Boolean = false) {
+    Text(
+        when {
+            error == null -> "Loading…"
+            unavailable -> "Not available on this computer"
+            error.isBlank() -> "Couldn't load this."
+            else -> "Couldn't load this: $error"
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = if (error != null && !unavailable) MaterialTheme.colorScheme.error else LocalExtra.current.muted,
+    )
 }
 
 private fun setSetting(conn: HostConnection, key: String, value: JsonElement, after: () -> Unit) {

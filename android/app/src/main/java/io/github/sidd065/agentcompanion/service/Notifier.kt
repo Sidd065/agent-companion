@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import io.github.sidd065.agentcompanion.MainActivity
 import io.github.sidd065.agentcompanion.R
 import io.github.sidd065.agentcompanion.core.AgentNotification
+import io.github.sidd065.agentcompanion.core.SessionSummary
 import io.github.sidd065.agentcompanion.graph
 import io.github.sidd065.agentcompanion.net.HostConnection
 import kotlinx.coroutines.launch
@@ -76,6 +77,32 @@ class Notifier(private val ctx: Context) {
         conn.scope.launch {
             conn.notifications.collect { n -> post(conn, n) }
         }
+        // A request answered elsewhere (another device, the computer) or a turn that ended: its notification goes,
+        // so that its buttons are not pressed for something no longer asked. Only threads whose summary is new are
+        // looked at (session.changed, or all of them when the connection is made).
+        conn.scope.launch {
+            var before = emptyMap<String, SessionSummary>()
+            conn.sessions.collect { list ->
+                for (s in list) if (before[s.id] !== s) settle(conn.config.id, s)
+                before = list.associateBy { it.id }
+            }
+        }
+    }
+
+    /** Permission notifications on show, and the question and plan ones (which share their place with the thread's other news). */
+    private val waiting = HashMap<Int, String>()
+
+    private fun settle(hostId: String, s: SessionSummary) {
+        val perm = notifId(hostId, "p:${s.id}")
+        val ask = notifId(hostId, "s:${s.id}")
+        val gone = synchronized(waiting) {
+            buildList {
+                if (s.pendingPermissions == 0 && waiting.remove(perm) != null) add(perm)
+                val kind = waiting[ask]
+                if (kind != null && kind != s.attention) { waiting.remove(ask); add(ask) }
+            }
+        }
+        gone.forEach { nm.cancel(it) }
     }
 
     private fun allowed(): Boolean =
@@ -85,8 +112,9 @@ class Notifier(private val ctx: Context) {
     fun notifId(hostId: String, key: String): Int = (hostId + "/" + key).hashCode()
 
     fun cancelFor(hostId: String, sessionId: String) {
-        nm.cancel(notifId(hostId, "s:$sessionId"))
-        nm.cancel(notifId(hostId, "p:$sessionId"))
+        val ids = listOf(notifId(hostId, "s:$sessionId"), notifId(hostId, "p:$sessionId"))
+        synchronized(waiting) { ids.forEach { waiting.remove(it) } }
+        ids.forEach { nm.cancel(it) }
     }
 
     fun cancelAside(hostId: String, sessionId: String) = nm.cancel(notifId(hostId, "a:$sessionId"))
@@ -195,6 +223,10 @@ class Notifier(private val ctx: Context) {
             else -> CH_SESSIONS to "s:${n.sessionId}"
         }
         val id = notifId(hostId, key)
+        synchronized(waiting) {
+            // (Any other news of the thread takes the place of its question or plan.)
+            if (n.kind == "permission" || n.kind == "question" || n.kind == "plan") waiting[id] = n.kind else waiting.remove(id)
+        }
         val title = when (n.kind) {
             "permission" -> "Permission needed · ${conn.session(n.sessionId ?: "")?.displayTitle ?: n.title}"
             "question" -> "Question · ${n.title}"
@@ -239,6 +271,8 @@ class Notifier(private val ctx: Context) {
     }
 
     fun replied(id: Int, text: String) {
+        // (The answer takes the request's place: it is not taken away with the request.)
+        synchronized(waiting) { waiting.remove(id) }
         if (!allowed()) return
         val b = NotificationCompat.Builder(ctx, CH_SESSIONS)
             .setSmallIcon(R.drawable.ic_stat_agent)
@@ -248,7 +282,10 @@ class Notifier(private val ctx: Context) {
         runCatching { nm.notify(id, b.build()) }
     }
 
-    fun cancel(id: Int) = nm.cancel(id)
+    fun cancel(id: Int) {
+        synchronized(waiting) { waiting.remove(id) }
+        nm.cancel(id)
+    }
 
     private fun downloadNotifId(id: Long): Int = 40_000 + (id % 10_000).toInt()
 

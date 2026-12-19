@@ -34,8 +34,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,10 +49,15 @@ import androidx.compose.ui.unit.dp
 import io.github.sidd065.agentcompanion.BuildConfig
 import io.github.sidd065.agentcompanion.core.AppSettings
 import io.github.sidd065.agentcompanion.graph
+import io.github.sidd065.agentcompanion.net.ConnState
 import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.activeConnection
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -69,6 +76,43 @@ fun SettingsScreen() {
     var claudeFlagsOpen by remember { mutableStateOf(false) }
     var codexFlagsOpen by remember { mutableStateOf(false) }
     fun upd(f: (AppSettings) -> AppSettings) = scope.launch { g.prefs.update(f) }
+    val snack = io.github.sidd065.agentcompanion.ui.components.LocalSnack.current
+
+    // Some settings are kept by each computer (the "config" of daemon.info): their switches show what the connected
+    // computers have, asked again whenever one (re)connects. Nothing here is sent to a computer when it connects.
+    val conns by g.connections.collectAsState()
+    val computerConfig = remember { mutableStateMapOf<String, JsonObject>() }
+    val online = conns.filter { c ->
+        androidx.compose.runtime.key(c.config.id) {
+            val up = c.rpc.state.collectAsState().value is ConnState.Connected
+            LaunchedEffect(c, up) {
+                computerConfig.remove(c.config.id)
+                if (up) runCatching { c.rpc.call("daemon.info").jsonObject["config"] as? JsonObject }.getOrNull()?.let { computerConfig[c.config.id] = it }
+            }
+            up
+        }
+    }
+    fun onComputers(name: String) = computerSetting(online.map { c ->
+        c.config.label to computerConfig[c.config.id]?.let { cfg -> (cfg[name] as? JsonPrimitive)?.booleanOrNull ?: false }
+    })
+    /** Sets [name] to [v] on the connected computers (and [here] in the app's settings). */
+    fun setOnComputers(name: String, v: Boolean, here: (AppSettings) -> AppSettings) {
+        scope.launch {
+            g.prefs.update(here)
+            val failed = ArrayList<String>()
+            online.forEach { c ->
+                try {
+                    c.rpc.call("daemon.config.set", io.github.sidd065.agentcompanion.net.params { put(name, JsonPrimitive(v)) })
+                    computerConfig[c.config.id]?.let { cfg -> computerConfig[c.config.id] = JsonObject(cfg + (name to JsonPrimitive(v))) }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    failed += c.config.label
+                }
+            }
+            if (failed.isNotEmpty()) snack.showSnackbar("Couldn't change it on ${failed.joinToString()}")
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -149,42 +193,20 @@ fun SettingsScreen() {
             }
 
             Section("New sessions")
+            val autoReads = onComputers("agyAutoAllowReads")
             SwitchRow(
                 "Auto-allow agy read requests",
-                "Automatically approve file read & search requests outside the workspace in agy sessions",
-                s.agyFlags.autoAllowReads,
-            ) { v ->
-                scope.launch {
-                    g.prefs.update { it.copy(agyFlags = it.agyFlags.copy(autoAllowReads = v)) }
-                    g.connections.value.forEach { c ->
-                        if (c.rpc.isConnected) {
-                            runCatching {
-                                c.rpc.call("daemon.config.set", io.github.sidd065.agentcompanion.net.params {
-                                    put("agyAutoAllowReads", kotlinx.serialization.json.JsonPrimitive(v))
-                                })
-                            }
-                        }
-                    }
-                }
-            }
+                listOfNotNull("Automatically approve file read & search requests outside the workspace in agy sessions", autoReads.note).joinToString(" "),
+                autoReads.on,
+                enabled = autoReads.enabled,
+            ) { v -> setOnComputers("agyAutoAllowReads", v) { it.copy(agyFlags = it.agyFlags.copy(autoAllowReads = v)) } }
+            val autoResume = onComputers("claudeAutoResume")
             SwitchRow(
                 "Auto-resume Claude after 5h limit",
-                "Automatically arm 5-hour session limit auto-resume on new and opened Claude Code sessions",
-                s.claudeAutoResume,
-            ) { v ->
-                scope.launch {
-                    g.prefs.update { it.copy(claudeAutoResume = v) }
-                    g.connections.value.forEach { c ->
-                        if (c.rpc.isConnected) {
-                            runCatching {
-                                c.rpc.call("daemon.config.set", io.github.sidd065.agentcompanion.net.params {
-                                    put("claudeAutoResume", kotlinx.serialization.json.JsonPrimitive(v))
-                                })
-                            }
-                        }
-                    }
-                }
-            }
+                listOfNotNull("Automatically arm 5-hour session limit auto-resume on new and opened Claude Code sessions", autoResume.note).joinToString(" "),
+                autoResume.on,
+                enabled = autoResume.enabled,
+            ) { v -> setOnComputers("claudeAutoResume", v) { it.copy(claudeAutoResume = v) } }
             io.github.sidd065.agentcompanion.ui.components.AgyFlagsCard(kind = "tui", onEdit = { flagsOpen = true })
             Spacer(Modifier.height(8.dp))
             io.github.sidd065.agentcompanion.ui.components.AgentFlagsCard("claude", kind = "tui", onEdit = { claudeFlagsOpen = true })
@@ -221,15 +243,35 @@ fun Section(title: String) {
 }
 
 @Composable
-fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+fun SwitchRow(title: String, subtitle: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.bodyLarge)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
+}
+
+/** How a setting each computer keeps for itself shows: [on], whether it can be changed now, and a [note] to add. */
+internal data class ComputerSetting(val on: Boolean, val enabled: Boolean, val note: String?)
+
+/**
+ * A setting each computer keeps for itself, from what the connected computers have ([values]: name to value, null
+ * while not known yet). On when it is on for all of them, with a note naming the ones that have it on when they
+ * differ. It can't be changed while no computer is connected, nor while their values aren't known.
+ */
+internal fun computerSetting(values: List<Pair<String, Boolean?>>): ComputerSetting {
+    if (values.isEmpty()) return ComputerSetting(on = false, enabled = false, note = "Connect to a computer to change this.")
+    val known = values.mapNotNull { (name, v) -> v?.let { name to it } }
+    if (known.isEmpty()) return ComputerSetting(on = false, enabled = false, note = null)
+    val on = known.filter { it.second }.map { it.first }
+    return ComputerSetting(
+        on = on.size == known.size,
+        enabled = true,
+        note = if (on.isNotEmpty() && on.size < known.size) "On for ${on.joinToString()} only." else null,
+    )
 }
 
 @Composable

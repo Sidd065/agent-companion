@@ -402,7 +402,12 @@ private fun MainNavHost(nav: NavHostController) {
             arguments = listOf(navArgument("sid") { type = NavType.StringType }, navArgument("prefill") { type = NavType.StringType; defaultValue = "" }, hArg),
         ) {
             HostScope(it.arguments?.getString("h")) {
-                ChatScreen(sessionId = it.arguments.navString("sid"), prefill = it.arguments.navString("prefill"))
+                // A notification for another thread opens it in place of this one (launchSingleTop): what the screen
+                // remembers (scroll, an open sheet, a rewind about to happen) belongs to the thread it was for.
+                val sid = it.arguments.navString("sid")
+                androidx.compose.runtime.key(LocalHostId.current, sid) {
+                    ChatScreen(sessionId = sid, prefill = it.arguments.navString("prefill"))
+                }
             }
         }
         composable(
@@ -426,7 +431,11 @@ private fun MainNavHost(nav: NavHostController) {
             }
         }
         composable(ROUTE_TERM, arguments = listOf(navArgument("tid") { type = NavType.StringType }, hArg)) {
-            HostScope(it.arguments?.getString("h")) { TerminalScreen(termId = it.arguments.navString("tid")) }
+            HostScope(it.arguments?.getString("h")) {
+                // Another terminal opened in place of this one (a notification, launchSingleTop) starts afresh.
+                val tid = it.arguments.navString("tid")
+                androidx.compose.runtime.key(LocalHostId.current, tid) { TerminalScreen(termId = tid) }
+            }
         }
         composable(
             ROUTE_TERM_TEXT,

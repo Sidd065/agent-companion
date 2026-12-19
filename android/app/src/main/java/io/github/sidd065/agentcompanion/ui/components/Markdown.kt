@@ -8,9 +8,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -130,6 +134,21 @@ internal fun AnnotatedString.Builder.annotateExtras(content: String, node: ASTNo
         else -> false
     }
 
+/** The folder of the Markdown file on screen, whose files its relative links and pictures name; null for messages. */
+val LocalMarkdownFolder = staticCompositionLocalOf<String?> { null }
+
+/** Shows [content] as the Markdown file in [folder]: its relative links open, and its relative pictures show, files there. */
+@Composable
+fun MarkdownInFolder(folder: String, content: @Composable () -> Unit) {
+    val outer = LocalUriHandler.current
+    val links = remember(outer, folder) {
+        object : UriHandler {
+            override fun openUri(uri: String) = outer.openUri(resolveMarkdownLink(uri, folder))
+        }
+    }
+    CompositionLocalProvider(LocalMarkdownFolder provides folder, LocalUriHandler provides links, content = content)
+}
+
 /**
  * Markdown with syntax-highlighted code; keeps the previous render while
  * re-parsing streamed text. Code blocks get a header with the language and
@@ -150,7 +169,8 @@ fun MarkdownText(
     color: Color = Color.Unspecified,
     compact: Boolean = false,
 ) {
-    val segments = remember(text) { splitRichMarkdownSegments(text) }
+    val folder = LocalMarkdownFolder.current.orEmpty()
+    val segments = remember(text, folder) { splitRichMarkdownSegments(text, folder) }
     if (segments.size > 1 || segments.firstOrNull() !is RichMarkdownSegment.Standard) {
         val hostId = io.github.sidd065.agentcompanion.ui.LocalHostId.current
         androidx.compose.foundation.layout.Column(
@@ -161,7 +181,7 @@ fun MarkdownText(
                 when (seg) {
                     is RichMarkdownSegment.Standard -> MarkdownLeaf(seg.markdown, selectable = selectable, immediate = immediate, style = style, color = color, compact = compact)
                     is RichMarkdownSegment.Mermaid -> MermaidDiagram(seg.source)
-                    is RichMarkdownSegment.Carousel -> CarouselView(seg.source, selectable = selectable)
+                    is RichMarkdownSegment.Carousel -> CarouselView(seg.source, baseDir = folder, selectable = selectable)
                     is RichMarkdownSegment.Alert -> GitHubAlertCard(seg.data, selectable = selectable)
                     is RichMarkdownSegment.Media -> {
                         if (isVideoPath(seg.path)) {
@@ -248,7 +268,7 @@ private fun MarkdownLeaf(
                     val (lang, inner) = extractFencedCodeContent(rawFence)
                     when (lang) {
                         "mermaid" -> MermaidDiagram(inner)
-                        "carousel" -> CarouselView(inner, selectable = selectable)
+                        "carousel" -> CarouselView(inner, baseDir = LocalMarkdownFolder.current.orEmpty(), selectable = selectable)
                         else -> MarkdownHighlightedCodeFence(content = m.content, node = m.node, style = m.typography.code, showHeader = true)
                     }
                 },

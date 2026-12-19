@@ -147,7 +147,10 @@ class ActionReceiver : BroadcastReceiver() {
                     }
                 }
             } catch (e: Exception) {
-                g.notifier.replied(notifId, "Failed: ${e.message}")
+                // Answered meanwhile (on another device, on the computer) or ended with its turn: nothing is left
+                // to do, and the notification just goes.
+                if (e.message?.contains("no longer pending") == true) g.notifier.cancel(notifId)
+                else g.notifier.replied(notifId, "Failed: ${e.message}")
             } finally {
                 pending.finish()
             }

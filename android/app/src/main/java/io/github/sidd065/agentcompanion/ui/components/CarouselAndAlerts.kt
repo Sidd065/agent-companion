@@ -172,10 +172,44 @@ fun resolveArtifactMediaPath(src: String, baseDir: String = ""): String {
         src.startsWith("file://") -> android.net.Uri.decode(src.removePrefix("file://").substringBefore('#'))
         src.startsWith("http://") || src.startsWith("https://") -> return src
         src.startsWith("/") -> android.net.Uri.decode(src.substringBefore('#'))
-        baseDir.isNotBlank() -> baseDir.trimEnd('/') + "/" + android.net.Uri.decode(src.substringBefore('#').removePrefix("./"))
+        baseDir.isNotBlank() -> normalizePath(baseDir.trimEnd('/') + "/" + android.net.Uri.decode(src.substringBefore('#').removePrefix("./")))
         else -> android.net.Uri.decode(src)
     }
     return raw
+}
+
+/** [path] without its "." and ".." steps ("/a/b/../c" → "/a/c"); a path that isn't absolute stays as it is. */
+internal fun normalizePath(path: String): String {
+    if (!path.startsWith("/")) return path
+    val parts = ArrayList<String>()
+    for (p in path.split('/')) when (p) {
+        "", "." -> {}
+        ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.size - 1)
+        else -> parts += p
+    }
+    return "/" + parts.joinToString("/")
+}
+
+private val uriScheme = Regex("^[A-Za-z][A-Za-z0-9+.-]*:")
+private val mailAddress = Regex("^[^/]*@")
+
+/**
+ * Whether [link] in a Markdown file points at a file relative to it ("docs/guide.md", "../img/a.png"): it has no
+ * scheme, isn't absolute, isn't a place in the same page ("#setup"), and isn't a web or mail address written
+ * without its scheme.
+ */
+private fun isRelativeLink(link: String): Boolean =
+    link.isNotEmpty() && link[0] != '/' && link[0] != '#' && !uriScheme.containsMatchIn(link) &&
+        !link.startsWith("www.") && !mailAddress.containsMatchIn(link)
+
+/**
+ * Where a link in a Markdown file in [folder] leads: a relative one becomes the absolute path of the file it names
+ * (its %20s decoded, its "#L12" kept). Any other link stays as it is.
+ */
+fun resolveMarkdownLink(link: String, folder: String): String {
+    if (folder.isBlank() || !isRelativeLink(link)) return link
+    val path = link.substringBefore('#')
+    return resolveArtifactMediaPath(path, folder) + link.substring(path.length)
 }
 
 @Composable
@@ -489,8 +523,9 @@ sealed interface RichMarkdownSegment {
 /**
  * Splits markdown into rich segments only when special blocks (`mermaid`, `carousel`,
  * GitHub `[!ALERT]`, or standalone local `/path` / `file://` media) are present.
+ * In a Markdown file, [baseDir] is its folder: media given relative to it are that folder's files.
  */
-fun splitRichMarkdownSegments(src: String): List<RichMarkdownSegment> {
+fun splitRichMarkdownSegments(src: String, baseDir: String = ""): List<RichMarkdownSegment> {
     if (
         !src.contains("```") &&
         !src.contains("~~~") &&
@@ -556,9 +591,16 @@ fun splitRichMarkdownSegments(src: String): List<RichMarkdownSegment> {
             val mediaMatch = standaloneMediaRegex.find(t)
             if (mediaMatch != null) {
                 val rawUrl = mediaMatch.groupValues[2]
-                if (rawUrl.startsWith("/") || rawUrl.startsWith("file://")) {
+                // A file URL's %20s are spaces in the file's name.
+                val local = when {
+                    rawUrl.startsWith("/") -> rawUrl
+                    rawUrl.startsWith("file://") -> resolveArtifactMediaPath(rawUrl)
+                    baseDir.isNotBlank() && isRelativeLink(rawUrl) -> resolveArtifactMediaPath(rawUrl, baseDir)
+                    else -> null
+                }
+                if (local != null) {
                     flushMd()
-                    out += RichMarkdownSegment.Media(mediaMatch.groupValues[1], rawUrl.removePrefix("file://"))
+                    out += RichMarkdownSegment.Media(mediaMatch.groupValues[1], local)
                     i++
                     continue
                 }

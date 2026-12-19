@@ -160,7 +160,9 @@ fun ChatScreen(sessionId: String, prefill: String) {
     DisposableEffect(conn, sessionId) { onDispose { g.synced.flush(conn.config.id, sessionId) } }
     var prefillUsed by rememberSaveable(conn.config.id, sessionId) { mutableStateOf(false) }
     LaunchedEffect(conn.config.id, sessionId) {
-        if (prefill.isNotEmpty() && !prefillUsed) composer.setText(prefill)
+        // What was brought along (a note from the thread list, a forked message) goes after what is already
+        // written, as inserting a note here does: the thread's unsent message is not replaced.
+        if (prefill.isNotEmpty() && !prefillUsed) composer.appendText(prefill)
         prefillUsed = true
     }
     val focus = remember { FocusRequester() }
@@ -238,7 +240,10 @@ fun ChatScreen(sessionId: String, prefill: String) {
     val unseenAside by store.unseenAside.collectAsState()
     LaunchedEffect(store, sideQuestions) { if (sideQuestions) runCatching { store.refreshAsides() } }
     val rows by remember(store, settings.showThoughts) { derivedStateOf { buildRows(items.toList(), settings.showThoughts) } }
-    val activeId by remember(store) { derivedStateOf { activeAttentionId(items.toList(), store.summary.value?.attention) } }
+    // (The attention comes from the collected summary: a StateFlow read inside derivedStateOf is not followed, and
+    // a session.changed that lands after the items left the question or plan card without its controls.)
+    val attention = s?.attention
+    val activeId by remember(store, attention) { derivedStateOf { activeAttentionId(items.toList(), attention) } }
 
     // Reversed list: index 0 is the bottom. Stay pinned there while new items
     // arrive unless the user has scrolled up to read.
@@ -309,11 +314,16 @@ fun ChatScreen(sessionId: String, prefill: String) {
         if (s?.liveElsewhere != null && termHere != null && attachments.isEmpty()) {
             composer.clear()
             follow = true
-            scope.launch {
+            // Outside this screen (see the send below): leaving the chat does not cancel it.
+            conn.scope.launch(Dispatchers.Main) {
                 runCatching {
                     conn.rpc.call("term.sendKeys", params { put("id", termHere.id); put("text", t.replace('\n', ' ')); put("enter", true) })
                 }.onSuccess { snack.showSnackbar("Typed into the terminal") }
-                    .onFailure { composer.setText(text); snack.showSnackbar("Couldn't type into the terminal: ${it.message}") }
+                    .onFailure { e ->
+                        if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                        composer.restore(text, emptyList())
+                        snack.showSnackbar("Couldn't type into the terminal: ${e.message}")
+                    }
             }
             return
         }
@@ -357,11 +367,15 @@ fun ChatScreen(sessionId: String, prefill: String) {
         }
         composer.clear()
         follow = true
-        scope.launch {
-            runCatching { conn.rpc.call("session.prompt", prompt) }.onFailure {
-                // Don't lose what was typed.
-                if (composer.value.text.isBlank()) composer.setText(text)
-                snack.showSnackbar("Send failed: ${it.message}")
+        // Outside this screen, like a held message: leaving the chat before the computer answers neither cancels the
+        // send nor puts a message the agent may well have got back in the box as unsent (the draft outlives the
+        // screen, and would go to the user's other devices).
+        conn.scope.launch(Dispatchers.Main) {
+            runCatching { conn.rpc.call("session.prompt", prompt) }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) return@onFailure
+                // Don't lose what was typed, nor what was attached.
+                composer.restore(text, attachments)
+                snack.showSnackbar("Send failed: ${e.message}")
             }
         }
     }
@@ -560,7 +574,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
                                 )
                             }
                             if (canTerminal) MenuRow(Icons.Outlined.Terminal, "Continue in $label terminal") { menu = false; openInTerminal(conn, settings, sessionId, s?.flagsAgent, s?.skipPermissions ?: settings.skipPermissions(s?.flagsAgent), nav = { nav.navigate(it) }, rpc = ::rpc) }
-                            if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null) }
+                            if (canFork) MenuRow(Icons.AutoMirrored.Outlined.CallSplit, "Fork") { menu = false; fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc) }
                             if (canHandoff) MenuRow(Icons.Outlined.SwapHoriz, "Hand off to another agent…") { menu = false; sheet = "handoff" }
                             // A link that shows the session in a browser to someone who is not paired. Not for a
                             // computer whose daemon cannot make one.
@@ -589,7 +603,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
             StateBanner(s)
             val termHere = terms.firstOrNull { it.conversationId == sessionId && !it.dead }
             LiveElsewhereBanner(s, onOpenTerminal = termHere?.let { t -> { nav.navigate(Routes.term(t.id, host = conn.config.id)) } }) {
-                if (canFork) fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc, null)
+                if (canFork) fork(conn, sessionId, null, { nav.navigate(it) }, ::rpc)
             }
             ClaudeLimitBanner(
                 s = s,
@@ -790,8 +804,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
             sharedBy = conn.config.label.takeIf { g.synced.notesAreShared(conn.config.id) },
             onSave = { nextText -> g.synced.setNote(conn.config.id, sessionId, nextText) },
             onInsertIntoComposer = { snippet ->
-                val cur = composer.value.text.trimEnd()
-                composer.setText(if (cur.isEmpty()) snippet else "$cur\n$snippet")
+                composer.appendText(snippet)
                 runCatching { focus.requestFocus() }
             },
             onDismiss = { sheet = null },
@@ -818,7 +831,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
             onCopy = { ctx.copyText(it.text.orEmpty()) },
             onSelect = { nav.navigate(Routes.select(TextHolder.put("Your message", it.text.orEmpty()))) },
             onEdit = if (canRewind) ({ rewindTarget = it }) else null,
-            onFork = if (canFork) ({ fork(conn, sessionId, it.id, { r -> nav.navigate(r) }, ::rpc) { p -> composer.setText(p) } }) else null,
+            onFork = if (canFork) ({ fork(conn, sessionId, it.id, { r -> nav.navigate(r) }, ::rpc) }) else null,
             onRewind = if (canRewind) ({ rewindTarget = it }) else null,
         )
     }
@@ -828,7 +841,7 @@ fun ChatScreen(sessionId: String, prefill: String) {
             onCopy = { ctx.copyText(it.text.orEmpty()) },
             onSelect = { nav.navigate(Routes.select(TextHolder.put("$label's response", it.text.orEmpty()))) },
             onEdit = null,
-            onFork = if (canFork) ({ fork(conn, sessionId, it.id, { r -> nav.navigate(r) }, ::rpc, null) }) else null,
+            onFork = if (canFork) ({ fork(conn, sessionId, it.id, { r -> nav.navigate(r) }, ::rpc) }) else null,
             onRewind = if (canRewind) ({ rewindTarget = it }) else null,
             onShare = {
                 ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, it.text.orEmpty()), "Share"))
@@ -964,7 +977,7 @@ private fun runLocal(
         "memory" -> if (claude) setSheet("memory") else snack("/memory is a Claude Code feature")
         "rename" -> setRenaming()
         "new", "clear" -> nav(Routes.newSession(summary?.cwd ?: "", host = conn.config.id))
-        "fork" -> if (conn.agentHasFeature(summary?.agent, "fork")) fork(conn, sessionId, null, nav, rpc, null) else snack("Fork isn't supported by $agentName")
+        "fork" -> if (conn.agentHasFeature(summary?.agent, "fork")) fork(conn, sessionId, null, nav, rpc) else snack("Fork isn't supported by $agentName")
         "handoff" -> if (conn.hasCapability("handoff")) setSheet("handoff") else snack("Handing off needs a newer agentc on this computer")
         "diff" -> nav(Routes.diff(sessionId, host = conn.config.id))
         "files" -> summary?.cwd?.let { nav(Routes.files(it, host = conn.config.id)) }
@@ -979,13 +992,14 @@ private fun runLocal(
     }
 }
 
-private fun fork(conn: HostConnection, sessionId: String, itemId: String?, nav: (String) -> Unit, rpc: (String, suspend () -> Unit) -> Any, onPrefill: ((String) -> Unit)?) {
+private fun fork(conn: HostConnection, sessionId: String, itemId: String?, nav: (String) -> Unit, rpc: (String, suspend () -> Unit) -> Any) {
     rpc("Fork") {
         val r = conn.rpc.call("session.fork", params { put("id", sessionId); if (itemId != null) put("itemId", itemId) }, timeoutMs = 300_000).jsonObject
         val id = r["session"]?.jsonObject?.get("id")?.jsonPrimitive?.content ?: error("no session")
         val prefill = r["prefill"]?.jsonPrimitive?.content.orEmpty()
+        // The message forked from goes to the new thread's box (through the route); this thread's unsent message
+        // stays as it is, here and on the user's other devices.
         nav(Routes.chat(id, prefill, host = conn.config.id))
-        if (prefill.isNotEmpty()) onPrefill?.invoke("")
     }
 }
 

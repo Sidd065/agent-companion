@@ -164,6 +164,25 @@ class ModelPickerSheetTest {
     }
 
     @Test
+    fun doneTakesTheFirstMatchAndTheTypedNameOnlyWhenNothingMatches() {
+        val merged = mergePickerModels(sampleCatalog, emptyList())
+
+        // "gemini" matches models but is no model's id: Done picks the best match, not a custom model "gemini".
+        val gemini = filterPickerModels(merged, "gemini")
+        assertEquals("gemini", customModelSlugOffer("gemini", merged))
+        assertEquals(gemini.first().modelId to false, modelOnDone(gemini, customModelSlugOffer("gemini", merged)))
+
+        // Nothing matches: the typed slug, as a custom model.
+        val unlisted = "qwen/qwen3-coder:exacto"
+        val none = filterPickerModels(merged, unlisted)
+        assertTrue(none.isEmpty())
+        assertEquals(unlisted to true, modelOnDone(none, customModelSlugOffer(unlisted, merged)))
+
+        // Nothing typed, nothing listed: nothing.
+        assertNull(modelOnDone(emptyList(), customModelSlugOffer("", merged)))
+    }
+
+    @Test
     fun prefsCustomAndRecentSlugLifecycleAndRemoval() = runBlocking {
         val ctx = ApplicationProvider.getApplicationContext<Context>()
         val pbFile = File(ctx.filesDir, "picker_prefs_${UUID.randomUUID()}.preferences_pb")

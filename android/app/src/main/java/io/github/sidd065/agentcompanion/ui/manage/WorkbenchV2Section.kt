@@ -214,6 +214,8 @@ fun WorkbenchV2Section(
 
     var rangeKey by remember { mutableStateOf("30d") }
     var usage by remember(conn.config.id) { mutableStateOf<UsageSummary?>(null) }
+    // Why the usage could not be had (null while it loads, and once it is here).
+    var usageError by remember(conn.config.id) { mutableStateOf<String?>(null) }
     var tasks by remember(conn.config.id) { mutableStateOf<List<ScheduledTask>>(emptyList()) }
     var health by remember(conn.config.id) { mutableStateOf<HostHealth?>(null) }
     var providersList by remember(conn.config.id) { mutableStateOf<ProvidersListResult?>(null) }
@@ -235,7 +237,8 @@ fun WorkbenchV2Section(
     var savingClaudeSetup by remember(conn.config.id) { mutableStateOf(false) }
 
     LaunchedEffect(conn.config.id, reloadKey, localRefresh, rangeKey) {
-        usage = runCatching {
+        usageError = null
+        try {
             val p = params {
                 when (rangeKey) {
                     "5h" -> put("hours", 5)
@@ -249,8 +252,14 @@ fun WorkbenchV2Section(
                     else -> put("days", 30)
                 }
             }
-            conn.rpc.call("usage.summary", p).decode(UsageSummary.serializer())
-        }.getOrNull()
+            usage = conn.rpc.call("usage.summary", p).decode(UsageSummary.serializer())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            usage = null
+            usageError = if (e.message.orEmpty().contains("unknown method")) "Needs a newer agentc on this computer."
+            else "Couldn't load the usage: ${e.message}"
+        }
         tasks = runCatching {
             val obj = conn.rpc.call("schedules.list").jsonObject
             obj["tasks"]?.decode(ListSerializer(ScheduledTask.serializer())) ?: emptyList()
@@ -309,7 +318,7 @@ fun WorkbenchV2Section(
                 }
                 val u = usage
                 if (u == null) {
-                    Text("Requires agentc v2 daemon", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(usageError ?: "Loading…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
                     Text(
                         "${u.turns} turns · ${"%.3f".format(u.costUsd)} USD · ${u.totalTokens / 1000}k tokens",
@@ -346,7 +355,7 @@ fun WorkbenchV2Section(
                             Column(Modifier.weight(1f)) {
                                 Text(t.name, style = MaterialTheme.typography.bodyMedium)
                                 Text(
-                                    "${t.cron ?: "every ${t.intervalSec}s"} · ${t.agent}",
+                                    "${scheduleWhen(t)} · ${t.agent}",
                                     style = MaterialTheme.typography.bodySmall,
                                     fontFamily = FontFamily.Monospace,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1061,6 +1070,20 @@ internal fun hostHealthLine(h: HostHealth): String {
     val ram = "RAM ${"%.1f".format(h.memUsedPct)}% (${h.memAvailableKiB / 1024} MiB free)"
     val load = "Load ${"%.2f".format(h.loadAvg1)}"
     return if (h.psiUnavailable) "$ram · $load" else "$ram · PSI ${"%.2f".format(h.psiSomeAvg10)}% · $load"
+}
+
+/** When [t] runs: its cron line, "every 300s", or for a task that runs once "once at 21 Dec, 14:30". */
+internal fun scheduleWhen(
+    t: ScheduledTask,
+    now: Long = System.currentTimeMillis(),
+    zone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    locale: java.util.Locale = java.util.Locale.getDefault(),
+): String {
+    if (t.kind != "once") return t.cron?.takeIf { it.isNotBlank() } ?: "every ${t.intervalSec}s"
+    if (t.runAt <= 0) return "once"
+    val year = { ms: Long -> java.util.Calendar.getInstance(zone, locale).apply { timeInMillis = ms }.get(java.util.Calendar.YEAR) }
+    val pattern = if (year(t.runAt) == year(now)) "d MMM, HH:mm" else "d MMM yyyy, HH:mm"
+    return "once at " + java.text.SimpleDateFormat(pattern, locale).apply { timeZone = zone }.format(java.util.Date(t.runAt))
 }
 
 fun buildScheduleTogglePayload(t: ScheduledTask, enabled: Boolean): JsonObject = params {

@@ -66,18 +66,18 @@ object Pairing {
     }
 
     /**
-     * Pairs with the host behind [link]. If this phone is already paired with
-     * that host (same identity key) only its address is updated.
+     * Pairs with the host behind [link]. A host this phone was paired with before (same identity key) is paired
+     * again with the code: its key is registered anew (the computer may have unpaired this phone, and then knows
+     * it again), its address is updated, and its connection is made again.
      */
     suspend fun pair(g: AppGraph, link: PairLink): Result {
         val existing = g.prefs.value.hosts.firstOrNull { it.hostKey == link.hostKey }
-        if (existing != null) {
-            val updated = existing.copy(url = link.base, name = existing.name.ifBlank { link.name })
-            g.prefs.update { s -> s.copy(hosts = s.hosts.map { if (it.id == existing.id) updated else it }) }
-            return Result.Updated(updated)
-        }
-        val (wrapped, pub) = DeviceKeys.create()
-        val keys = Noise.KeyPair(DeviceKeys.unwrap(wrapped), DeviceKeys.unb64(pub))
+        // Paired before: the phone's key for that computer, when it can still be read, so that the computer
+        // re-registers the device it knew instead of listing one more each time a code is scanned to update the
+        // address. A new key when it can't be read.
+        val kept = existing?.let { h -> runCatching { DeviceKeys.keyPair(h) }.getOrNull() }
+        val (wrapped, pub) = if (existing != null && kept != null) existing.devicePrivWrapped to existing.devicePub else DeviceKeys.create()
+        val keys = kept ?: Noise.KeyPair(DeviceKeys.unwrap(wrapped), DeviceKeys.unb64(pub))
         val done = CompletableDeferred<JsonObject>()
         val hello = buildJsonObject {
             put("v", 1); put("purpose", "rpc"); put("name", g.deviceName); put("platform", "android"); put("app", BuildConfig.VERSION_NAME)
@@ -96,6 +96,24 @@ object Pairing {
             withTimeout(45_000) { done.await() }
         } finally {
             socket.close()
+        }
+        if (existing != null) {
+            val updated = existing.copy(
+                url = link.base,
+                name = existing.name.ifBlank { reply["host"]?.jsonPrimitive?.content ?: link.name },
+                devicePub = pub,
+                devicePrivWrapped = wrapped,
+                deviceId = reply["deviceId"]?.jsonPrimitive?.content ?: existing.deviceId,
+                fingerprint = link.fingerprint,
+                pairedAt = System.currentTimeMillis(),
+            )
+            g.prefs.update { s -> s.copy(hosts = s.hosts.map { if (it.id == existing.id) updated else it }) }
+            // A new address or key makes a new connection by itself (AppGraph). With neither, the connection that
+            // gave up ("This phone isn't paired anymore") would stay given up: it is made again here.
+            g.connection(existing.id)
+                ?.takeIf { it.config.url == updated.url && it.config.devicePrivWrapped == updated.devicePrivWrapped && !it.rpc.isConnected }
+                ?.let { it.stop(); it.start() }
+            return Result.Updated(updated)
         }
         val host = HostConfig(
             id = reply["hostId"]?.jsonPrimitive?.content ?: link.hostId,

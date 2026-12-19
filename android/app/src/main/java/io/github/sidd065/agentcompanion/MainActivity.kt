@@ -17,7 +17,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handle(intent)
+        // What launched the app (a notification, a share, a pairing link) is acted on once. Made again (the text size
+        // or the language changed) or brought back from Recents, the activity has the same intent, and acting on it
+        // again went back to a thread opened long ago. (New ones come through onNewIntent.)
+        if (savedInstanceState == null && (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0) handle(intent)
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         setContent { AppRoot() }
     }

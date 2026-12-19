@@ -150,7 +150,8 @@ object Tex {
                 '\\' -> {
                     val start = i
                     i++
-                    if (i < s.length && s[i].isLetter()) while (i < s.length && s[i].isLetter()) i++ else i++
+                    // A backslash that ends the math (x_\) is an argument of its own: nothing past the end is read.
+                    if (i < s.length && s[i].isLetter()) while (i < s.length && s[i].isLetter()) i++ else if (i < s.length) i++
                     val name = s.substring(start + 1, i)
                     val n = when {
                         name in textual || name in accents || name == "mathbb" || name == "sqrt" -> 1

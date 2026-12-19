@@ -16,8 +16,11 @@ import java.io.IOException
 /**
  * An image on a host (a file path or a prompt attachment), loaded through the
  * encrypted RPC channel instead of plain HTTP. Use as Coil's `model`.
+ *
+ * [mtime] is when the file was last changed, where the caller knows it (0 if not): a file changed on the computer is
+ * then fetched anew instead of shown from the caches as it was.
  */
-data class RemoteImage(val hostId: String, val path: String? = null, val attachment: String? = null)
+data class RemoteImage(val hostId: String, val path: String? = null, val attachment: String? = null, val mtime: Long = 0)
 
 /**
  * The bytes of the pictures fetched in the last two minutes, so that one decoded again at another size (zoomed
@@ -63,7 +66,7 @@ internal object RecentImageBytes {
 class RemoteImageFetcher(private val data: RemoteImage, private val graph: AppGraph) : Fetcher {
     override suspend fun fetch(): FetchResult {
         val conn = graph.connection(data.hostId) ?: throw IOException("host is not configured")
-        val key = "${data.hostId}|${data.path}|${data.attachment}"
+        val key = "${data.hostId}|${data.path}|${data.attachment}|${data.mtime}"
         val bytes = RecentImageBytes.get(key) ?: when {
             data.attachment != null -> conn.readAttachment(data.attachment)
             data.path != null -> conn.readFileBytes(data.path, 40L shl 20)
@@ -82,6 +85,6 @@ class RemoteImageFetcher(private val data: RemoteImage, private val graph: AppGr
     }
 
     class Key : Keyer<RemoteImage> {
-        override fun key(data: RemoteImage, options: Options): String = "${data.hostId}|${data.path}|${data.attachment}"
+        override fun key(data: RemoteImage, options: Options): String = "${data.hostId}|${data.path}|${data.attachment}|${data.mtime}"
     }
 }

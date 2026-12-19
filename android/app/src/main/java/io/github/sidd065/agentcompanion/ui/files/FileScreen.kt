@@ -96,6 +96,7 @@ import io.github.sidd065.agentcompanion.ui.components.ConfirmDialog
 import io.github.sidd065.agentcompanion.ui.components.ErrorBox
 import io.github.sidd065.agentcompanion.ui.components.LoadingBox
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
+import io.github.sidd065.agentcompanion.ui.components.MarkdownInFolder
 import io.github.sidd065.agentcompanion.ui.components.MarkdownText
 import io.github.sidd065.agentcompanion.ui.components.TextPromptDialog
 import io.github.sidd065.agentcompanion.ui.components.copyText
@@ -284,7 +285,7 @@ fun FileScreen(path: String, startEditing: Boolean, initialLine: Int = io.github
             when {
                 error != null -> ErrorBox(error!!) { reload++ }
                 stat == null || loading -> LoadingBox()
-                isImage -> ZoomableImage(io.github.sidd065.agentcompanion.net.RemoteImage(conn.config.id, path = path))
+                isImage -> ZoomableImage(io.github.sidd065.agentcompanion.net.RemoteImage(conn.config.id, path = path, mtime = stat!!.mtime))
                 isVideo -> Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                     io.github.sidd065.agentcompanion.ui.components.RemoteVideoPlayerCard(hostId = conn.config.id, remotePath = path, caption = name)
                 }
@@ -303,7 +304,8 @@ fun FileScreen(path: String, startEditing: Boolean, initialLine: Int = io.github
                 )
                 editing -> Editor(draft, onChange = { draft = it })
                 isMarkdown && preview -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    MarkdownText(content!!.text.orEmpty())
+                    // Its relative links and pictures are the files next to it.
+                    MarkdownInFolder(parentFolder(path).orEmpty()) { MarkdownText(content!!.text.orEmpty()) }
                     Spacer(Modifier.height(40.dp))
                 }
                 else -> CodeView(content!!.text.orEmpty(), langByExt[ext], settings.codeWrap, truncated = content!!.truncated, highlightLine = targetLine)
@@ -383,13 +385,23 @@ private fun Editor(text: String, onChange: (String) -> Unit) {
     }
 }
 
+/**
+ * [text] as a Markdown code block. Its fence is longer than any run of backticks in the text, so a line of the file
+ * that is itself a fence (a Markdown file, a string in a script) does not end the block early.
+ */
+internal fun fencedCode(text: String, lang: String?): String {
+    val longest = Regex("`+").findAll(text).maxOfOrNull { it.value.length } ?: 0
+    val fence = "`".repeat(maxOf(3, longest + 1))
+    return "$fence${lang.orEmpty()}\n$text\n$fence"
+}
+
 @Composable
 private fun CodeView(text: String, lang: String?, wrap: Boolean, truncated: Boolean, highlightLine: Int = 0) {
     val ex = LocalExtra.current
     if (highlightLine <= 0 && text.length <= 60_000 && lang != null) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
             if (truncated) Text("Showing the first 2 MB.", style = MaterialTheme.typography.labelSmall, color = ex.warning)
-            MarkdownText("```$lang\n$text\n```")
+            MarkdownText(remember(text, lang) { fencedCode(text, lang) })
             Spacer(Modifier.height(40.dp))
         }
         return
