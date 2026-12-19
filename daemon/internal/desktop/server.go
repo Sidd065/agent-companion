@@ -111,6 +111,11 @@ type Options struct {
 	// viewer is then told not to draw one of its own.
 	PointerInPicture bool
 	Logf             func(format string, args ...any)
+	// Stopping is closed when the daemon stops. The screen ending then is not
+	// the screen going away: the viewer is not told it ended, its connection
+	// just drops, and the apps come back when the daemon is back. (Told
+	// "ended", they would give up on a desktop that is about to return.)
+	Stopping <-chan struct{}
 }
 
 type viewer struct {
@@ -1013,6 +1018,13 @@ func (v *viewer) run(w *Watcher, width, height int) {
 		case <-v.done:
 			return
 		case <-v.src.Done():
+			if v.opt.Stopping != nil {
+				select {
+				case <-v.opt.Stopping:
+					return
+				default:
+				}
+			}
 			msg := "The screen is no longer there."
 			if err := v.src.Err(); err != nil {
 				msg = err.Error()

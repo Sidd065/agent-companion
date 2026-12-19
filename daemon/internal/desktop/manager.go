@@ -125,6 +125,9 @@ type Manager struct {
 	wayvnc wayvncProc
 	// The VNC server the test screen is shown through, where a test asks for that (fakevnc.go).
 	standIn standInVNC
+	// stopping is closed when the daemon stops (Close), before the screen is let go.
+	stopping     chan struct{}
+	stoppingOnce sync.Once
 }
 
 // NewManager makes the Manager. It looks at nothing yet.
@@ -135,7 +138,7 @@ func NewManager(cfg Config) *Manager {
 	if cfg.UnlockWait <= 0 {
 		cfg.UnlockWait = time.Minute
 	}
-	return &Manager{cfg: cfg, fakeLocked: cfg.FakeLocked}
+	return &Manager{cfg: cfg, fakeLocked: cfg.FakeLocked, stopping: make(chan struct{})}
 }
 
 func (m *Manager) changed() {
@@ -239,7 +242,7 @@ func (m *Manager) Serve(t Transport, req Request) error {
 	}
 	defer m.release(src)
 	_, pointer := src.(interface{ pointerInPicture() })
-	return Serve(t, src, Options{Quality: QualityOf(req.Quality), Encoders: DefaultEncoders, PointerInPicture: pointer, Logf: m.cfg.Logf})
+	return Serve(t, src, Options{Quality: QualityOf(req.Quality), Encoders: DefaultEncoders, PointerInPicture: pointer, Logf: m.cfg.Logf, Stopping: m.stopping})
 }
 
 func (m *Manager) count(d int) {
@@ -355,8 +358,10 @@ func (m *Manager) release(src Source) {
 	})
 }
 
-// Close stops whatever is being captured.
+// Close stops whatever is being captured. The daemon calls it as it stops:
+// the viewers are then not told that the screen is gone (see Options.Stopping).
 func (m *Manager) Close() {
+	m.stoppingOnce.Do(func() { close(m.stopping) })
 	m.mu.Lock()
 	src := m.src
 	m.src = nil

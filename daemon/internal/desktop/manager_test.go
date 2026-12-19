@@ -123,3 +123,32 @@ func TestManager_ThatStops_LocksWhatItUnlocked(t *testing.T) {
 		t.Errorf("the lock: %s", got)
 	}
 }
+
+// A daemon that stops does not tell its viewers that the screen went away:
+// their connection just drops, and the apps come back when the daemon is back.
+// (Told "ended", the phone gives up and says "The screen is no longer there.")
+func TestManager_ThatStops_DropsItsViewersWithoutSayingTheScreenIsGone(t *testing.T) {
+	m := NewManager(Config{Fake: "320x240", Logf: t.Logf})
+	t.Cleanup(m.Close)
+	v, done := look(t, m, Request{}, allEncodings...)
+	waitFor(t, "the picture", func() bool { return near(v.at(50, 50), FakeRed, 12) })
+
+	m.Close()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the viewer is still served after the daemon stopped")
+	}
+	waitFor(t, "the connection to drop", func() bool {
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		return v.closed
+	})
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for _, msg := range v.texts {
+		if msg["type"] == "ended" || msg["type"] == "error" {
+			t.Fatalf("the viewer was told %v", msg)
+		}
+	}
+}
