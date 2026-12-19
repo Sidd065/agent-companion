@@ -152,12 +152,7 @@ func newShareHarness(t *testing.T, page bool) *shareHarness {
 // try calls a method and returns what it gave or the error it answered with.
 func (c *testRPCClient) try(t *testing.T, method string, params any) (any, string) {
 	t.Helper()
-	c.mu.Lock()
-	c.nextID++
-	id := c.nextID
-	ch := make(chan map[string]any, 1)
-	c.pend[id] = ch
-	c.mu.Unlock()
+	id, ch := c.expect()
 	req, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	if err := c.conn.WriteMessage(secure.TextMessage, req); err != nil {
 		return nil, "write: " + err.Error()
@@ -282,6 +277,7 @@ func (h *shareHarness) dialShare(id string, key []byte) (*testRPCClient, error) 
 		for {
 			_, data, err := conn.ReadMessage()
 			if err != nil {
+				c.ended(err)
 				return
 			}
 			var m map[string]any

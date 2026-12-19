@@ -48,12 +48,7 @@ func nonTmpServerTestDir(t *testing.T, prefix string) string {
 
 func (c *testRPCClient) callTimeout(t *testing.T, timeout time.Duration, method string, params any) any {
 	t.Helper()
-	c.mu.Lock()
-	c.nextID++
-	id := c.nextID
-	ch := make(chan map[string]any, 1)
-	c.pend[id] = ch
-	c.mu.Unlock()
+	id, ch := c.expect()
 
 	req, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	if err := c.conn.WriteMessage(secure.TextMessage, req); err != nil {
@@ -720,12 +715,7 @@ waitTurn2:
 
 func (c *testRPCClient) callRawResp(t *testing.T, timeout time.Duration, method string, params any) map[string]any {
 	t.Helper()
-	c.mu.Lock()
-	c.nextID++
-	id := c.nextID
-	ch := make(chan map[string]any, 1)
-	c.pend[id] = ch
-	c.mu.Unlock()
+	id, ch := c.expect()
 
 	req, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	if err := c.conn.WriteMessage(secure.TextMessage, req); err != nil {

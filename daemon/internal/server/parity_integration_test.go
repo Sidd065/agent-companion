@@ -29,6 +29,40 @@ type testRPCClient struct {
 	nextID int64
 	pend   map[int64]chan map[string]any
 	events chan map[string]any
+	// gone is why the connection ended, once it has.
+	gone error
+}
+
+// expect makes the id of a call and the channel its answer comes on. Once the connection has ended no
+// answer comes: the call is answered at once, with the error it ended with.
+func (c *testRPCClient) expect() (int64, chan map[string]any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.nextID++
+	ch := make(chan map[string]any, 1)
+	if c.gone != nil {
+		ch <- endedAnswer(c.gone)
+	} else {
+		c.pend[c.nextID] = ch
+	}
+	return c.nextID, ch
+}
+
+// ended is the end of the connection: the calls still waiting get no answer from the daemon (one written
+// as the daemon closed the connection, say, after it ended a share link), and are told so instead of
+// waiting until they time out.
+func (c *testRPCClient) ended(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone = err
+	for id, ch := range c.pend {
+		delete(c.pend, id)
+		ch <- endedAnswer(err)
+	}
+}
+
+func endedAnswer(err error) map[string]any {
+	return map[string]any{"error": map[string]any{"message": "the connection ended: " + err.Error()}}
 }
 
 func dialTestRPC(t *testing.T, baseURL string, daemonPub []byte, devKey noise.DHKey, mode, pairID string, psk []byte) *testRPCClient {
@@ -48,6 +82,7 @@ func dialTestRPC(t *testing.T, baseURL string, daemonPub []byte, devKey noise.DH
 		for {
 			_, data, err := conn.ReadMessage()
 			if err != nil {
+				c.ended(err)
 				return
 			}
 			var m map[string]any
@@ -76,12 +111,7 @@ func dialTestRPC(t *testing.T, baseURL string, daemonPub []byte, devKey noise.DH
 
 func (c *testRPCClient) call(t *testing.T, method string, params any) any {
 	t.Helper()
-	c.mu.Lock()
-	c.nextID++
-	id := c.nextID
-	ch := make(chan map[string]any, 1)
-	c.pend[id] = ch
-	c.mu.Unlock()
+	id, ch := c.expect()
 
 	req, _ := json.Marshal(map[string]any{"id": id, "method": method, "params": params})
 	if err := c.conn.WriteMessage(secure.TextMessage, req); err != nil {
