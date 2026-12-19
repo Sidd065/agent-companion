@@ -34,6 +34,11 @@ function device(opts: { can?: boolean } = {}) {
       texts.set(key('h', s), { ...get('h', s), text, editedAt: state.clock });
       sync.edited('h', s);
     },
+    /** The message is sent, and the box emptied: as in draftStore, an empty draft is dropped, its time with it. */
+    sent: (s: string) => {
+      texts.set(key('h', s), { ...get('h', s), text: '', editedAt: 0 });
+      sync.edited('h', s);
+    },
   };
 }
 
@@ -140,6 +145,30 @@ describe('text that is the same on all of a user\'s devices', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(d.pushed).toEqual([{ sessionId: 's1', text: 'Kept on this device by an older version' }]);
     expect(d.text('s1')).toBe('Kept on this device by an older version');
+  });
+
+  it('a message sent while the computer was out of reach does not come back as unsent', async () => {
+    const d = device();
+    d.type('s1', 'Hello');
+    await vi.advanceTimersByTimeAsync(600);
+    expect(d.pushed).toEqual([{ sessionId: 's1', text: 'Hello' }]);
+    // Sent; emptying the box does not reach the computer.
+    d.state.online = false;
+    d.sent('s1');
+    await vi.advanceTimersByTimeAsync(700);
+    expect(d.pushed).toHaveLength(1);
+    // Back in reach, the computer still has the text from before: the empty box stays, and goes there.
+    d.state.online = true;
+    d.sync.remote('h', 's1', 'Hello', 5000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(d.text('s1')).toBe('');
+    expect(d.pushed).toEqual([
+      { sessionId: 's1', text: 'Hello' },
+      { sessionId: 's1', text: '' },
+    ]);
+    // Something new from another device after that is taken as before.
+    d.sync.remote('h', 's1', 'From the phone', 6000);
+    expect(d.text('s1')).toBe('From the phone');
   });
 
   it('leaves a computer with an older daemon alone', async () => {

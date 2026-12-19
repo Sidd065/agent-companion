@@ -77,7 +77,9 @@ export const CommandPalette: React.FC = () => {
   } = useApp();
 
   const [query, setQuery] = useState('');
-  const [selectedIdx, setSelectedIdx] = useState(0);
+  // The chosen row, by id: rows come and go while it is open (what the computers find arrives later), and the
+  // row the keys or the pointer chose must stay the one Enter runs. Null: the first row.
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   // What the computers found, and the words they were asked for.
   const [remote, setRemote] = useState<{ query: string; hits: TaggedHit[] }>({ query: '', hits: [] });
   const inputRef = useRef<HTMLInputElement>(null);
@@ -91,7 +93,7 @@ export const CommandPalette: React.FC = () => {
     if (commandPaletteOpen) {
       pointerAtRef.current = null;
       setQuery('');
-      setSelectedIdx(0);
+      setSelectedId(null);
       setRemote({ query: '', hits: [] });
       setTimeout(() => inputRef.current?.focus(), 10);
     }
@@ -376,6 +378,8 @@ export const CommandPalette: React.FC = () => {
   // Escape closes it whether or not its field has the keyboard yet (it gets it a moment after opening).
   useEscapeToClose(commandPaletteOpen, () => setCommandPaletteOpen(false));
 
+  const selectedIdx = selectedId ? Math.max(0, actions.findIndex((a) => a.id === selectedId)) : 0;
+
   if (!commandPaletteOpen) return null;
 
   return (
@@ -396,16 +400,16 @@ export const CommandPalette: React.FC = () => {
             value={query}
             onChange={(e) => {
               setQuery(e.target.value);
-              setSelectedIdx(0);
+              setSelectedId(null);
             }}
             onKeyDown={(e) => {
               if (e.key === 'Escape') setCommandPaletteOpen(false);
               else if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.min(actions.length - 1, i + 1));
+                setSelectedId(actions[Math.min(actions.length - 1, selectedIdx + 1)]?.id ?? null);
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
-                setSelectedIdx((i) => Math.max(0, i - 1));
+                setSelectedId(actions[Math.max(0, selectedIdx - 1)]?.id ?? null);
               } else if (e.key === 'Enter' && actions[selectedIdx]) {
                 e.preventDefault();
                 actions[selectedIdx].run();
@@ -428,7 +432,7 @@ export const CommandPalette: React.FC = () => {
                 onMouseMove={(e) => {
                   const last = pointerAtRef.current;
                   pointerAtRef.current = { x: e.clientX, y: e.clientY };
-                  if (last && (last.x !== e.clientX || last.y !== e.clientY)) setSelectedIdx(idx);
+                  if (last && (last.x !== e.clientX || last.y !== e.clientY)) setSelectedId(a.id);
                 }}
                 onClick={() => a.run()}
                 className={`w-full flex items-center justify-between gap-3 px-4 py-2 text-left text-xs cursor-pointer ${

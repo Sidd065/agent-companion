@@ -38,7 +38,7 @@ import type {
 import { customModelsScopeKey, providerCatalogKey, useApp } from '../../state/appStore.js';
 import { SharedLinksSection } from '../shell/ShareDialog.js';
 import { CAP_CLAUDE_ACCOUNTS, ClaudeAccountsCard } from './ClaudeAccountsCard.js';
-import { DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
+import { ctrlFlipsFollowUp, DEFAULT_KEYBINDINGS, displayChord, formatEventChord } from '../../state/keybindings.js';
 import { AboutUpdates } from '../shell/UpdateControl.js';
 import { BUILTIN_THEMES } from '../../state/themes.js';
 import { buildAgyProviderUpsertPayload, buildProviderUpsertPayload } from '../../utils/codexModels.js';
@@ -49,6 +49,7 @@ import {
   looksLikeRedactedClaudeToken,
 } from '../../utils/claudeSetupToken.js';
 import { plainInlineTitle } from '../../utils/sessionHelpers.js';
+import { hostSwitchState, notifyEventShown, notifyEventsAfterChange } from '../../utils/hostConfig.js';
 import { useRemoveProject } from '../../state/threadActions.js';
 
 const TABS = [
@@ -122,6 +123,7 @@ export const SettingsModal: React.FC = () => {
     providerCatalogs,
     loadProviderModels,
     refreshHostInfo,
+    setHostConfig,
     saveCustomModelSlug,
     removeCustomModelSlug,
     allSessions,
@@ -151,6 +153,8 @@ export const SettingsModal: React.FC = () => {
     hostId: string;
     configs: ProviderConfig[];
     loaded: boolean;
+    /** Why the host's provider settings could not be read. They are not loaded then: nothing can be saved over them. */
+    error?: string;
   }>({ hostId: '', configs: [], loaded: false });
   const [providersFetching, setProvidersFetching] = useState(false);
   // What agy itself says about its set-up (asked after the saved settings are in: it can take seconds, and must
@@ -242,6 +246,8 @@ export const SettingsModal: React.FC = () => {
   const providerConfigs = providersState.hostId === hostId ? providersState.configs : [];
   const providersReadyForHost = providersState.hostId === hostId && providersState.loaded;
   const providersLoading = Boolean(hostId) && (!providersReadyForHost || providersFetching);
+  const providersError = providersState.hostId === hostId && !providersState.loaded ? providersState.error ?? '' : '';
+  const hostConnected = targetHost?.state === 'connected';
   // The computer this page is showing now. Saving on one computer and then picking another in the selector
   // leaves the first one's follow-up ("read the settings again") still on its way: when it arrives it must not
   // put the first computer's settings on a page that shows the second, nor cancel the second one's loading.
@@ -260,6 +266,17 @@ export const SettingsModal: React.FC = () => {
       resetProvidersRequestTracker(providersTrackerRef.current);
       setProvidersFetching(false);
       setAgyInfoPending(false);
+      // The forms show the newly chosen computer's settings once they are read, never the previous one's (which
+      // a save would then write to this computer).
+      hydratedProvidersHostRef.current = '';
+      setProvidersState({ hostId: '', configs: [], loaded: false });
+      setCodexEnabled(true);
+      setCodexCommandInput('');
+      setCodexDefaultModelInput('');
+      setAgyEnabled(true);
+      setAgyModelProvider('');
+      setAgyGeminiBaseUrlInput('');
+      setAgyDefaultModelInput('');
       setCodexApiKeyInput('');
       setAgyGeminiApiKeyInput('');
       setClaudeTokenInput('');
@@ -295,10 +312,12 @@ export const SettingsModal: React.FC = () => {
         setAgyDefaultModelInput(ag?.defaultModel ?? '');
         savedGeminiBaseUrl = ag?.env?.GOOGLE_GEMINI_BASE_URL ?? '';
         setAgyGeminiBaseUrlInput(savedGeminiBaseUrl);
-      } catch {
+      } catch (e) {
         if (!isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) return;
-        setProvidersState({ hostId: hId, configs: [], loaded: true });
-        hydratedProvidersHostRef.current = hId;
+        // Not "loaded with nothing": saving would then replace the host's real settings with the empty form.
+        setProvidersState({ hostId: hId, configs: [], loaded: false, error: (e as Error)?.message || 'no reply' });
+        setAgyInfoPending(false);
+        return;
       } finally {
         if (isCurrentHydrateProvidersSeq(providersTrackerRef.current, seq)) {
           setProvidersFetching(false);
@@ -329,6 +348,9 @@ export const SettingsModal: React.FC = () => {
     async (targetHostId?: string) => {
       const hId = targetHostId ?? hostId;
       if (!hId || hId !== shownHostRef.current) return;
+      // Not read in full yet (the first read failed, or is still on its way): the forms need filling as well, or a
+      // save would write their empty fields over the computer's settings.
+      if (hydratedProvidersHostRef.current !== hId) return hydrateProvidersForHost(hId);
       const token = beginRefreshConfigsOnlySeq(providersTrackerRef.current);
       try {
         const res = await callHost<{ configs?: ProviderConfig[] }>(hId, 'providers.list', {});
@@ -339,7 +361,7 @@ export const SettingsModal: React.FC = () => {
         // preserve existing loaded configs on transient error
       }
     },
-    [hostId, callHost],
+    [hostId, callHost, hydrateProvidersForHost],
   );
 
   const loadClaudeAuthStatus = useCallback(
@@ -382,8 +404,9 @@ export const SettingsModal: React.FC = () => {
     }
   }, [hostId, callHost, pushToast]);
 
+  // Read again when the computer (re)connects: Settings opened while it was away shows its settings once it is back.
   useEffect(() => {
-    if (!settingsModalOpen || !hostId) return;
+    if (!settingsModalOpen || !hostId || !hostConnected) return;
     if (tab === 'providers') {
       if (hydratedProvidersHostRef.current !== hostId) {
         void hydrateProvidersForHost(hostId);
@@ -402,6 +425,7 @@ export const SettingsModal: React.FC = () => {
     settingsModalOpen,
     tab,
     hostId,
+    hostConnected,
     hydrateProvidersForHost,
     refreshProviderConfigsOnly,
     checkHealthAll,
@@ -468,6 +492,17 @@ export const SettingsModal: React.FC = () => {
     return out;
   }, [codexCfg?.customModels, codexCatalog?.customModels, scopedLocalCodexCustom]);
 
+  // Settings kept on each computer (General: notification kinds, agy reads, Claude auto-resume) come with
+  // daemon.info, not with a connection's hello: read them when Settings opens and when a computer (re)connects.
+  const connectedHostIds = hostList
+    .filter((h) => h.state === 'connected')
+    .map((h) => h.creds.id)
+    .join(',');
+  useEffect(() => {
+    if (!settingsModalOpen || !connectedHostIds) return;
+    for (const id of connectedHostIds.split(',')) void refreshHostInfo(id);
+  }, [settingsModalOpen, connectedHostIds, refreshHostInfo]);
+
   // Escape closes Settings wherever the keyboard happens to be. The window's own handler (on the element, below)
   // only hears keys pressed inside it, and Settings is often opened from somewhere that keeps the focus: a
   // button in the sidebar, the command palette, a right-click menu.
@@ -495,6 +530,26 @@ export const SettingsModal: React.FC = () => {
     (t) => !qLower || t.label.toLowerCase().includes(qLower) || (TAB_KEYWORDS[t.id] || '').includes(qLower),
   );
   const archivedSessions = allSessions.filter((s) => s.archived);
+  // What the connected computers have (see hostConfig.ts); changes go to each of them. A computer connecting later
+  // keeps its own value: nothing from here is pushed to it then.
+  const connectedHosts = hostList.filter((h) => h.state === 'connected');
+  const connectedConfigs = connectedHosts.map((h) => h.info?.config);
+  const agyReadsState = hostSwitchState(connectedConfigs, 'agyAutoAllowReads', Boolean(settings.agyAutoAllowReads));
+  const autoResumeState = hostSwitchState(connectedConfigs, 'claudeAutoResume', Boolean(settings.claudeAutoResume));
+  const setOnConnectedHosts = (patch: Record<string, unknown>) => {
+    for (const h of connectedHosts) {
+      void setHostConfig(h.creds.id, patch).catch((e) =>
+        pushToast({ text: `Could not change the setting on ${h.creds.name}: ${(e as Error).message}`, level: 'error' }),
+      );
+    }
+  };
+  const hostSwitchNote = (state: { mixed: boolean }, key: string) => {
+    if (connectedHosts.length === 0) return 'Kept on each computer: connect to one to change it.';
+    if (!state.mixed) return '';
+    const on = connectedHosts.filter((h) => h.info?.config?.[key] === true).map((h) => h.creds.name);
+    const off = connectedHosts.filter((h) => h.info?.config?.[key] === false).map((h) => h.creds.name);
+    return `On for ${on.join(', ')}; off for ${off.join(', ')}.`;
+  };
   const hostProjects: Project[] = targetHost?.projects ?? [];
   const selectedProj = hostProjects.find((p) => p.id === selectedProjId) ?? hostProjects[0] ?? null;
 
@@ -945,7 +1000,11 @@ export const SettingsModal: React.FC = () => {
                 <div className="flex items-center justify-between rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3">
                   <div>
                     <div className="font-medium">Default follow-up behavior while busy</div>
-                    <div className="text-[11px] text-[var(--text-muted)]">Hold Ctrl in composer to invert temporarily</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {ctrlFlipsFollowUp(settings.sendShortcut)
+                        ? 'Hold Ctrl in composer to invert temporarily'
+                        : 'Switch it for one message with the Queue/Steer button in the composer'}
+                    </div>
                   </div>
                   <select
                     value={settings.followUpBehavior}
@@ -1016,7 +1075,7 @@ export const SettingsModal: React.FC = () => {
                         ['notifyOnHalted', 'halted', 'Halted or errored', 'Agent crashes, API halts, and failed commands'],
                         ['notifyOnProgress', 'progress', 'Minor progress updates', 'Intermediate turns while subagents or timers are still running'],
                       ] as const
-                    ).map(([field, _evKey, label, desc]) => (
+                    ).map(([field, evKey, label, desc], _i, rows) => (
                       <label key={field} className="flex items-center justify-between gap-3 py-1 cursor-pointer">
                         <div>
                           <div className="font-medium text-[11.5px]">{label}</div>
@@ -1024,21 +1083,12 @@ export const SettingsModal: React.FC = () => {
                         </div>
                         <input
                           type="checkbox"
-                          checked={Boolean(settings[field])}
+                          checked={notifyEventShown(connectedConfigs, evKey, Boolean(settings[field]))}
                           onChange={(e) => {
-                            const nextPatch = { [field]: e.target.checked } as Partial<typeof settings>;
-                            const merged = { ...settings, ...nextPatch };
-                            updateSettings(nextPatch);
-                            const events: string[] = [];
-                            if (merged.notifyOnInput) events.push('input');
-                            if (merged.notifyOnDone) events.push('done');
-                            if (merged.notifyOnHalted) events.push('halted');
-                            if (merged.notifyOnProgress) events.push('progress');
-                            for (const h of hostList) {
-                              if (h.state === 'connected') {
-                                void callHost(h.creds.id, 'daemon.config.set', { notifyEvents: events }).catch(() => {});
-                              }
-                            }
+                            const on = e.target.checked;
+                            updateSettings({ [field]: on } as Partial<typeof settings>);
+                            const kinds = rows.map(([f, k]) => ({ event: k, localOn: Boolean(settings[f]) }));
+                            setOnConnectedHosts({ notifyEvents: notifyEventsAfterChange(connectedConfigs, kinds, evKey, on) });
                           }}
                         />
                       </label>
@@ -1055,18 +1105,21 @@ export const SettingsModal: React.FC = () => {
                     <div className="text-[11px] text-[var(--text-muted)]">
                       Automatically approve read &amp; search prompts outside the workspace without notification spam
                     </div>
+                    {hostSwitchNote(agyReadsState, 'agyAutoAllowReads') && (
+                      <div className="text-[10.5px] text-[var(--text-muted)]">{hostSwitchNote(agyReadsState, 'agyAutoAllowReads')}</div>
+                    )}
                   </div>
                   <input
                     type="checkbox"
-                    checked={Boolean(settings.agyAutoAllowReads)}
+                    checked={agyReadsState.checked}
+                    disabled={connectedHosts.length === 0}
+                    ref={(el) => {
+                      if (el) el.indeterminate = agyReadsState.mixed;
+                    }}
                     onChange={(e) => {
                       const next = e.target.checked;
                       updateSettings({ agyAutoAllowReads: next });
-                      for (const h of hostList) {
-                        if (h.state === 'connected') {
-                          void callHost(h.creds.id, 'daemon.config.set', { agyAutoAllowReads: next }).catch(() => {});
-                        }
-                      }
+                      setOnConnectedHosts({ agyAutoAllowReads: next });
                     }}
                   />
                 </label>
@@ -1080,18 +1133,21 @@ export const SettingsModal: React.FC = () => {
                     <div className="text-[11px] text-[var(--text-muted)]">
                       Automatically arm 5-hour session limit auto-resume on new and opened Claude Code sessions
                     </div>
+                    {hostSwitchNote(autoResumeState, 'claudeAutoResume') && (
+                      <div className="text-[10.5px] text-[var(--text-muted)]">{hostSwitchNote(autoResumeState, 'claudeAutoResume')}</div>
+                    )}
                   </div>
                   <input
                     type="checkbox"
-                    checked={Boolean(settings.claudeAutoResume)}
+                    checked={autoResumeState.checked}
+                    disabled={connectedHosts.length === 0}
+                    ref={(el) => {
+                      if (el) el.indeterminate = autoResumeState.mixed;
+                    }}
                     onChange={(e) => {
                       const next = e.target.checked;
                       updateSettings({ claudeAutoResume: next });
-                      for (const h of hostList) {
-                        if (h.state === 'connected') {
-                          void callHost(h.creds.id, 'daemon.config.set', { claudeAutoResume: next }).catch(() => {});
-                        }
-                      }
+                      setOnConnectedHosts({ claudeAutoResume: next });
                     }}
                   />
                 </label>
@@ -1229,6 +1285,8 @@ export const SettingsModal: React.FC = () => {
                               onKeyDown={(e) => {
                                 if (e.key === 'Enter') void submitHostRename(h.creds.id);
                                 if (e.key === 'Escape') {
+                                  // Ends the renaming only: Settings itself stays open.
+                                  e.stopPropagation();
                                   setRenamingHostId(null);
                                   setRenameHostValue('');
                                 }
@@ -1378,6 +1436,33 @@ export const SettingsModal: React.FC = () => {
                     Check Health
                   </button>
                 </div>
+
+                {targetHost && !hostConnected && (
+                  <div
+                    data-testid="providers-waiting"
+                    className="rounded-xl border border-[var(--border)] bg-[var(--bg-base)] p-3 text-[11px] text-[var(--text-muted)]"
+                  >
+                    {targetHost.creds.name} is not connected. Its settings show here, and can be changed, once it is.
+                  </div>
+                )}
+                {hostConnected && providersError && !providersFetching && (
+                  <div
+                    data-testid="providers-load-error"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[var(--danger)]/40 bg-[var(--danger)]/10 p-3 text-[11px] text-[var(--danger)]"
+                  >
+                    <span>
+                      Couldn't read the settings of {targetHost?.creds.name ?? 'this computer'}: {providersError}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="providers-retry"
+                      onClick={() => void hydrateProvidersForHost(hostId)}
+                      className="shrink-0 rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-2.5 py-1 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      Try again
+                    </button>
+                  </div>
+                )}
 
                 {/* Dedicated Codex & OpenRouter Integration Card */}
                 <div

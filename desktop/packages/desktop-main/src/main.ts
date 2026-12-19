@@ -9,6 +9,7 @@ import {
   Notification,
   screen,
   Tray,
+  type NativeImage,
 } from 'electron';
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -238,12 +239,29 @@ function editorAvailable(ed: EditorDef): Promise<boolean> {
   });
 }
 
+/**
+ * The tray's picture: the app's icon. Packaging puts it in resources/ (packaging/build-linux.mjs); run from the
+ * source tree it is the one in packaging/. Null when it cannot be found or read.
+ */
+function trayIcon(): NativeImage | null {
+  const candidates = [path.join(process.resourcesPath, 'icon.png'), path.resolve(__dirname, '../../../packaging/icon.png')];
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    const img = nativeImage.createFromPath(file);
+    if (!img.isEmpty()) return img.resize({ width: 32, height: 32, quality: 'best' });
+  }
+  return null;
+}
+
 function setupTray(): void {
   // Not on a Mac: the app has its place in the Dock there, and a tray entry without a picture is an empty gap
   // in the menu bar.
   if (isTestMode || tray || isMac) return;
+  // Without a picture the tray entry is an empty gap nobody finds, and a window "closed to the tray" could not be
+  // brought back: no tray then, and closing the window closes it (see 'close' above, which needs `tray`).
+  const icon = trayIcon();
+  if (!icon) return;
   try {
-    const icon = nativeImage.createEmpty();
     tray = new Tray(icon);
     tray.setToolTip('Agent Companion');
     tray.setContextMenu(

@@ -96,3 +96,11 @@ export function bindingOf(custom: Record<string, string> | undefined, id: string
 export function shortcutLabel(custom: Record<string, string> | undefined, id: string, mac = isMacPlatform()): string {
   return displayChord(bindingOf(custom, id), mac);
 }
+
+/**
+ * Whether holding Ctrl in the message box sends a follow-up the other way (steer instead of queue, or back).
+ * Not when Ctrl is part of the send shortcut itself (Ctrl+Enter, off a Mac): every message would go out flipped.
+ */
+export function ctrlFlipsFollowUp(sendShortcut: string, mac = isMacPlatform()): boolean {
+  return mac || sendShortcut !== 'mod-enter';
+}

@@ -39,7 +39,7 @@ import type {
   TranscriptItem,
 } from '@agentc/protocol';
 import { CAP_DRAFTS_SYNC, customModelsScopeKey, providerCatalogKey, useApp, type DraftConfig } from '../../state/appStore.js';
-import { displayChord } from '../../state/keybindings.js';
+import { ctrlFlipsFollowUp, displayChord } from '../../state/keybindings.js';
 import { draftKeyFor, draftStore, useThreadDraft, type DraftAttachment } from '../../state/draftStore.js';
 import { heldSends, HOLD_SEND_MS, useHeldSend } from '../../state/heldSends.js';
 import { chipMenu } from '../../menus/miscMenus.js';
@@ -59,6 +59,8 @@ import { extractToolInlineDiffs } from '../../utils/diffParser.js';
 import { parseAutoResumeSlashArgs } from './ClaudeLimitBanner.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 import { agentDriver, isClaudeAgent } from '../../utils/agents.js';
+import { isPendingPerm } from '../../utils/perms.js';
+import { completionAcceptsOnEnter, rankCompletions } from '../../utils/completionRank.js';
 
 /** A brief drop should not turn an answer to the agent, or Stop, into an error: wait this long for the connection. */
 const RIDE_OUT_DROP = { waitForConnectionMs: 15_000 } as const;
@@ -92,6 +94,12 @@ const LARGE_PASTE_BYTES = 32 * 1024;
 
 /** Threads whose host-side draft (from older versions) was already brought over in this run. */
 const importedLegacyDrafts = new Set<string>();
+
+/**
+ * Threads (by draft key) with a send under way. Enter pressed twice, or Enter and then a click on Send, before the
+ * first send is through must not send the message twice, or start two threads from one new-thread draft.
+ */
+const sendsInFlight = new Set<string>();
 
 function readFileAsBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -263,6 +271,8 @@ export const Composer: React.FC<ComposerProps> = ({
   const [acKind, setAcKind] = useState<'file' | 'slash' | 'skill' | null>(null);
   const [acQuery, setAcQuery] = useState('');
   const [acIndex, setAcIndex] = useState(0);
+  // The highlighted entry was picked with the arrow keys (not just the best match for what was typed).
+  const acNavigatedRef = useRef(false);
   const [fileMatches, setFileMatches] = useState<Array<{ path: string; dir?: boolean }>>([]);
   const [skills, setSkills] = useState<SkillEntry[]>([]);
 
@@ -393,9 +403,7 @@ export const Composer: React.FC<ComposerProps> = ({
   // Pending approvals/questions/plans from transcript
   const pendingPerms = useMemo(() => {
     if (mode !== 'thread') return [];
-    return transcriptItems
-      .filter((it) => it.kind === 'perm' && it.perm && !it.perm.chosen)
-      .map((it) => it.perm as PermCard);
+    return transcriptItems.filter(isPendingPerm).map((it) => it.perm as PermCard);
   }, [mode, transcriptItems]);
 
   // Queued follow-up messages from transcript
@@ -404,20 +412,25 @@ export const Composer: React.FC<ComposerProps> = ({
     return transcriptItems.filter((it) => it.kind === 'user' && it.state === 'queued');
   }, [mode, transcriptItems]);
 
-  const isBusy = mode === 'thread' && (session?.state === 'running' || session?.state === 'waiting');
+  // A thread whose agent is still starting is busy too: the host queues or steers what is sent then, and Stop
+  // works (Android shows it the same way).
+  const isBusy =
+    mode === 'thread' && (session?.state === 'running' || session?.state === 'starting' || session?.state === 'waiting');
   const isInlineShell = mode === 'thread' && text.startsWith('!') && text.trim().length > 1;
 
-  // Effective delivery mode while busy (Ctrl flips queue <-> steer live)
+  // Effective delivery mode while busy (Ctrl flips queue <-> steer live, unless Ctrl is part of the send shortcut)
+  const ctrlFlips = ctrlFlipsFollowUp(settings.sendShortcut);
   const effectiveDelivery = useMemo(() => {
     const base = settings.followUpBehavior;
     if (!isBusy) return '';
-    if (!ctrlHeld) return base;
+    if (!ctrlHeld || !ctrlFlips) return base;
     return base === 'steer' ? 'queue' : 'steer';
-  }, [settings.followUpBehavior, isBusy, ctrlHeld]);
+  }, [settings.followUpBehavior, isBusy, ctrlHeld, ctrlFlips]);
 
   // Trigger @, /, $ autocomplete based on cursor word
   const updateAutocomplete = useCallback((value: string, caret: number) => {
     const before = value.slice(0, caret);
+    acNavigatedRef.current = false;
     // Slash command only at start of input
     if (/^\/[a-zA-Z0-9_-]*$/.test(before)) {
       setAcKind('slash');
@@ -497,16 +510,12 @@ export const Composer: React.FC<ComposerProps> = ({
     const builtins = settings.advancedWorkbench ? BUILTIN_SLASH : BUILTIN_SLASH.filter((c) => c.name !== 'git' && c.name !== 'pr');
     const base = [...claudeBuiltins, ...builtins];
     const merged = [...base, ...agentCmds.filter((c) => !base.some((b) => b.name === c.name))];
-    return merged.filter(
-      (c) => !acQuery || c.name.toLowerCase().includes(acQuery) || c.description.toLowerCase().includes(acQuery),
-    );
+    return rankCompletions(merged, acQuery);
   }, [acKind, acQuery, detail?.commands, session, host?.agents, settings.advancedWorkbench]);
 
   const skillMatches = useMemo(() => {
     if (acKind !== 'skill') return [];
-    return skills.filter(
-      (s) => !acQuery || s.name.toLowerCase().includes(acQuery) || (s.description ?? '').toLowerCase().includes(acQuery),
-    );
+    return rankCompletions(skills, acQuery);
   }, [acKind, acQuery, skills]);
 
   const acCount = acKind === 'file' ? fileMatches.length : acKind === 'slash' ? slashMatches.length : acKind === 'skill' ? skillMatches.length : 0;
@@ -677,7 +686,7 @@ export const Composer: React.FC<ComposerProps> = ({
   }, [session, hostId, callHost, pushToast]);
 
   // Main send handler
-  const handleSend = useCallback(async () => {
+  const sendMessage = useCallback(async () => {
     if (Date.now() < stopCooldownUntil) return;
     const rawText = text.trim();
 
@@ -918,6 +927,19 @@ export const Composer: React.FC<ComposerProps> = ({
     exportSession,
   ]);
 
+  // One send at a time per thread (see sendsInFlight). `sending` state is not enough: a second key press can come
+  // before the re-render that would show it.
+  const handleSend = useCallback(async () => {
+    const key = draftKey;
+    if (sendsInFlight.has(key)) return;
+    sendsInFlight.add(key);
+    try {
+      await sendMessage();
+    } finally {
+      sendsInFlight.delete(key);
+    }
+  }, [draftKey, sendMessage]);
+
   const onKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
       // While an input method is composing (Hindi, Japanese, ...), Enter confirms the
@@ -928,15 +950,22 @@ export const Composer: React.FC<ComposerProps> = ({
       if (acKind && acCount > 0) {
         if (e.key === 'ArrowDown') {
           e.preventDefault();
+          acNavigatedRef.current = true;
           setAcIndex((i) => (i + 1) % acCount);
           return;
         }
         if (e.key === 'ArrowUp') {
           e.preventDefault();
+          acNavigatedRef.current = true;
           setAcIndex((i) => (i - 1 + acCount) % acCount);
           return;
         }
-        if (e.key === 'Tab' || e.key === 'Enter') {
+        // Enter leaves a full command or skill name as it was typed (and sends it), and does not swap the text
+        // for an entry found only through its description. Tab, or an entry picked with the arrows, completes.
+        const ranked = acKind === 'slash' ? slashMatches : acKind === 'skill' ? skillMatches : null;
+        if (e.key === 'Enter' && ranked && !acNavigatedRef.current && !completionAcceptsOnEnter(ranked, acIndex, acQuery)) {
+          setAcKind(null);
+        } else if (e.key === 'Tab' || e.key === 'Enter') {
           e.preventDefault();
           acceptAutocomplete(acIndex);
           return;
@@ -979,6 +1008,9 @@ export const Composer: React.FC<ComposerProps> = ({
       acKind,
       acCount,
       acIndex,
+      acQuery,
+      slashMatches,
+      skillMatches,
       acceptAutocomplete,
       queuedItems,
       text,
@@ -1808,7 +1840,7 @@ export const Composer: React.FC<ComposerProps> = ({
             mode === 'draft'
               ? 'Describe a task... (@ files, / commands, $ skills)'
               : isBusy
-                ? `Type a follow-up (${effectiveDelivery === 'steer' ? 'Steer immediately' : 'Queue for next turn'} · hold Ctrl to flip)...`
+                ? `Type a follow-up (${effectiveDelivery === 'steer' ? 'Steer immediately' : 'Queue for next turn'}${ctrlFlips ? ' · hold Ctrl to flip' : ''})...`
                 : 'Message agent... (@ files, / commands, $ skills, !shell)'
           }
           className="w-full resize-none bg-transparent px-3.5 pt-3 pb-2 text-[13.5px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
@@ -2182,7 +2214,7 @@ export const Composer: React.FC<ComposerProps> = ({
                 onClick={() =>
                   updateSettings({ followUpBehavior: settings.followUpBehavior === 'steer' ? 'queue' : 'steer' })
                 }
-                title="Toggle follow-up delivery (hold Ctrl to invert temporarily)"
+                title={ctrlFlips ? 'Toggle follow-up delivery (hold Ctrl to invert temporarily)' : 'Toggle follow-up delivery'}
                 className={`flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] cursor-pointer ${
                   effectiveDelivery === 'steer'
                     ? 'border-[var(--warning)]/50 bg-[var(--warning)]/10 text-[var(--warning)]'

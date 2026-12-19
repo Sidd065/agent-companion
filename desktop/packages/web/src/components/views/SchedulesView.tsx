@@ -10,7 +10,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import type { ScheduledTask, ScheduleRunRecord } from '@agentc/protocol';
+import type { ScheduledTask } from '@agentc/protocol';
 import { scheduleMenu } from '../../menus/miscMenus.js';
 import { useApp } from '../../state/appStore.js';
 import { openContextMenu } from '../../utils/contextMenu.js';
@@ -67,11 +67,12 @@ export function resolveOnceScheduleRunAt(
 }
 
 export const SchedulesView: React.FC = () => {
-  const { activeHost, setActiveHostId, hostList, callHost, selectSession, pushToast } = useApp();
+  const { activeHost, setActiveHostId, hostList, callHost, refreshHostSchedules, selectSession, pushToast } = useApp();
   const [hostId, setHostId] = useState(activeHost?.creds.id || hostList[0]?.creds.id || '');
-  const [tasks, setTasks] = useState<ScheduledTask[]>([]);
-  const [runs, setRuns] = useState<ScheduleRunRecord[]>([]);
   const [loading, setLoading] = useState(false);
+  // The computer whose list this page has read since it was opened (or the computer last connected).
+  const [loadedFor, setLoadedFor] = useState('');
+  const [loadError, setLoadError] = useState('');
 
   const [editorOpen, setEditorOpen] = useState(false);
   useEscapeToClose(editorOpen, () => setEditorOpen(false));
@@ -92,6 +93,11 @@ export const SchedulesView: React.FC = () => {
   const reqSeqRef = useRef(0);
 
   const host = hostList.find((h) => h.creds.id === hostId) ?? activeHost ?? null;
+  // The list is the one the app keeps for the computer: it changes when the computer says so (a run, or a change
+  // made on another device), not only when this page asks.
+  const tasks = host?.schedules.tasks ?? [];
+  const runs = host?.schedules.runs ?? [];
+  const connected = host?.state === 'connected';
 
   useEffect(() => {
     if (activeHost?.creds.id && activeHost.creds.id !== hostId) {
@@ -101,31 +107,39 @@ export const SchedulesView: React.FC = () => {
     }
   }, [activeHost?.creds.id, hostList]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const load = useCallback(async () => {
-    if (!hostId) return;
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    try {
-      const res = await callHost<{ tasks: ScheduledTask[]; runs: ScheduleRunRecord[] }>(hostId, 'schedules.list', {});
-      if (seq !== reqSeqRef.current) return;
-      setTasks(Array.isArray(res?.tasks) ? res.tasks : []);
-      setRuns(Array.isArray(res?.runs) ? res.runs : []);
-    } catch (e) {
-      if (seq !== reqSeqRef.current) return;
-      pushToast({ text: `Failed to load schedules: ${(e as Error).message}`, level: 'error' });
-    } finally {
-      if (seq === reqSeqRef.current) {
-        setLoading(false);
+  /** Reads the list again. Only a reload the user asked for says so when it fails. */
+  const load = useCallback(
+    async (manual = true) => {
+      if (!hostId) return;
+      const seq = ++reqSeqRef.current;
+      setLoading(true);
+      try {
+        await refreshHostSchedules(hostId);
+        if (seq === reqSeqRef.current) {
+          setLoadedFor(hostId);
+          setLoadError('');
+        }
+      } catch (e) {
+        if (seq !== reqSeqRef.current) return;
+        setLoadError((e as Error).message || 'no reply');
+        if (manual) pushToast({ text: `Failed to load schedules: ${(e as Error).message}`, level: 'error' });
+      } finally {
+        if (seq === reqSeqRef.current) {
+          setLoading(false);
+        }
       }
-    }
-  }, [hostId, callHost, pushToast]);
+    },
+    [hostId, refreshHostSchedules, pushToast],
+  );
 
+  // Read when the page opens, when another computer is picked, and when the computer (re)connects.
   useEffect(() => {
     reqSeqRef.current++;
-    setTasks([]);
-    setRuns([]);
-    void load();
-  }, [hostId, load]);
+    setLoadedFor('');
+    setLoadError('');
+    setLoading(false);
+    if (connected) void load(false);
+  }, [hostId, connected, load]);
 
   const openNew = () => {
     setEditId('');
@@ -264,6 +278,7 @@ export const SchedulesView: React.FC = () => {
             <button
               type="button"
               onClick={() => void load()}
+              title="Reload"
               className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] p-1.5 text-[var(--text-muted)] cursor-pointer"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
@@ -275,7 +290,13 @@ export const SchedulesView: React.FC = () => {
         <div className="space-y-2.5">
           {tasks.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[var(--border)] p-10 text-center text-xs text-[var(--text-muted)]">
-              No scheduled tasks yet. Create one to run daily code reviews, test sweeps, or maintenance prompts.
+              {host && !connected
+                ? `Waiting for ${host.creds.name} to connect…`
+                : loadedFor === hostId
+                  ? 'No scheduled tasks yet. Create one to run daily code reviews, test sweeps, or maintenance prompts.'
+                  : loadError
+                    ? `Couldn't load the scheduled tasks: ${loadError}. Use the reload button to try again.`
+                    : 'Loading scheduled tasks…'}
             </div>
           ) : (
             tasks.map((t) => (

@@ -47,6 +47,10 @@ interface MockDaemonConfig {
   publicUrl?: string;
   openRouterConfigured?: boolean;
   onRpc?: (method: string, params: unknown) => unknown;
+  /** Answers the hello with this error instead of the host's details. */
+  failHello?: string;
+  /** Told when the app closes a connection to this daemon. */
+  onClientClose?: (code: number, reason: string) => void;
 }
 
 function createMockWebSocketClass(daemonsByOrigin: Map<string, MockDaemonConfig>): typeof WebSocket {
@@ -187,7 +191,10 @@ function createMockWebSocketClass(daemonsByOrigin: Map<string, MockDaemonConfig>
         params?: unknown;
       };
       let result: unknown = {};
-      if (reqJson.method === 'hello') {
+      let error: { message: string } | undefined;
+      if (reqJson.method === 'hello' && daemon.failHello) {
+        error = { message: daemon.failHello };
+      } else if (reqJson.method === 'hello') {
         const info: DaemonInfo = {
           name: 'agentc',
           version: '0.4.1',
@@ -206,7 +213,7 @@ function createMockWebSocketClass(daemonsByOrigin: Map<string, MockDaemonConfig>
         result = daemon.onRpc(reqJson.method, reqJson.params);
       }
 
-      const respBytes = encoder.encode(JSON.stringify({ id: reqJson.id, result }));
+      const respBytes = encoder.encode(JSON.stringify(error ? { id: reqJson.id, error } : { id: reqJson.id, result }));
       const frame = new Uint8Array(respBytes.length + 1);
       frame[0] = FLAG_FINAL;
       frame.set(respBytes, 1);
@@ -221,6 +228,7 @@ function createMockWebSocketClass(daemonsByOrigin: Map<string, MockDaemonConfig>
     close(code = 1000, reason = ''): void {
       if (this.readyState === 3) return;
       this.readyState = 3;
+      this.daemon?.onClientClose?.(code, reason);
       this.emit('close', { code, reason });
     }
   }
@@ -413,6 +421,69 @@ describe('HostSupervisor multi-host & credential lifecycle', () => {
 
     supA.dispose();
     supB.dispose();
+  });
+});
+
+describe('HostSupervisor when an attempt fails', () => {
+  function credsFor(hostKeys: ReturnType<typeof generateKeyPair>, devKeys: ReturnType<typeof generateKeyPair>, url: string, localUrl?: string): PairedHostCredentials {
+    return {
+      id: keyId(hostKeys.publicKey),
+      name: 'workstation',
+      url,
+      ...(localUrl ? { localUrl } : {}),
+      hostKey: bytesToBase64(hostKeys.publicKey),
+      devicePriv: bytesToBase64(devKeys.privateKey),
+      devicePub: bytesToBase64(devKeys.publicKey),
+      fingerprint: fingerprint(hostKeys.publicKey),
+      pairedAt: Date.now(),
+    };
+  }
+
+  it('closes the connection when the hello is refused, instead of leaving it open', async () => {
+    const hostKeys = generateKeyPair();
+    const devKeys = generateKeyPair();
+    const closes: Array<{ code: number; reason: string }> = [];
+    const daemons = new Map<string, MockDaemonConfig>();
+    daemons.set('http://127.0.0.1:19201', {
+      hostName: 'workstation',
+      hostKeyPair: hostKeys,
+      allowedDevicePub: new Set([bytesToBase64(devKeys.publicKey)]),
+      failHello: 'busy',
+      onClientClose: (code, reason) => closes.push({ code, reason }),
+    });
+    const sup = new HostSupervisor(
+      credsFor(hostKeys, devKeys, 'http://127.0.0.1:19201'),
+      { onStateChange: () => {}, onDaemonInfo: () => {}, onEvent: () => {} },
+      { deviceName: 'Test Desktop', WebSocketImpl: createMockWebSocketClass(daemons), minBackoffMs: 20, maxBackoffMs: 60 },
+    );
+    sup.start();
+    await waitForCondition(() => closes.length > 0);
+    expect(closes[0]).toEqual({ code: 1000, reason: 'hello failed' });
+    expect(sup.connectionState).toBe('reconnecting');
+    expect(sup.error).toBe('busy');
+    sup.dispose();
+  });
+
+  it('goes to the public address when the local one cannot be reached', async () => {
+    const hostKeys = generateKeyPair();
+    const devKeys = generateKeyPair();
+    const daemons = new Map<string, MockDaemonConfig>();
+    // Nothing answers at the local address (another network); the daemon is reachable at the public one.
+    daemons.set('https://tunnel.example.test', {
+      hostName: 'workstation',
+      hostKeyPair: hostKeys,
+      allowedDevicePub: new Set([bytesToBase64(devKeys.publicKey)]),
+    });
+    const sup = new HostSupervisor(
+      credsFor(hostKeys, devKeys, 'https://tunnel.example.test', 'http://192.168.1.20:7777'),
+      { onStateChange: () => {}, onDaemonInfo: () => {}, onEvent: () => {} },
+      { deviceName: 'Test Desktop', WebSocketImpl: createMockWebSocketClass(daemons), minBackoffMs: 20, maxBackoffMs: 60 },
+    );
+    expect(sup.activeUrl).toBe('http://192.168.1.20:7777');
+    sup.start();
+    await waitForCondition(() => sup.connectionState === 'connected');
+    expect(sup.activeUrl).toBe('https://tunnel.example.test');
+    sup.dispose();
   });
 });
 

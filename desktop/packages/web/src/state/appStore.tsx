@@ -214,6 +214,12 @@ interface AppContextValue {
   providerCatalogs: Record<string, ProviderModelsResult>;
   loadProviderModels: (hostId: string, provider: string, refresh?: boolean) => Promise<ProviderModelsResult | null>;
   refreshHostInfo: (hostId: string) => Promise<DaemonInfo | null>;
+  /**
+   * Changes settings kept on a computer (`daemon.config.set`). Shown at once in `hosts[hostId].info.config`, then as
+   * the computer has them after the change; when the change fails, the computer's settings are read again and the
+   * error is passed on.
+   */
+  setHostConfig: (hostId: string, patch: Record<string, unknown>) => Promise<void>;
   saveCustomModelSlug: (hostId: string, provider: string, model: CustomModel) => Promise<void>;
   removeCustomModelSlug: (hostId: string, provider: string, slug: string) => Promise<void>;
 
@@ -278,6 +284,10 @@ interface AppContextValue {
   activeSession: SessionSummary | null;
   activeDetail: SessionDetail | null;
   activeTranscript: TranscriptState;
+  /** The host has sent the open thread's messages (an empty `activeTranscript` before that is not an empty thread). */
+  activeTranscriptLoaded: boolean;
+  /** Why the open thread's messages could not be loaded, while connected; '' otherwise. */
+  activeTranscriptError: string;
   activeAsides: AsideItem[];
   allSessions: Array<SessionSummary & { hostId: string; hostName: string }>;
   allProjects: Array<Project & { hostId: string; hostName: string }>;
@@ -331,6 +341,8 @@ interface AppContextValue {
   refreshHostSessions: (hostId: string, force?: boolean) => Promise<void>;
   upsertHostTerminal: (hostId: string, term: TerminalInfo) => void;
   refreshHostTerminals: (hostId: string) => Promise<TerminalInfo[]>;
+  /** Reads the host's scheduled tasks and their runs again into `hosts[hostId].schedules`; rejects when it cannot. */
+  refreshHostSchedules: (hostId: string) => Promise<void>;
   subscribeSession: (hostId: string, sessionId: string) => Promise<void>;
 }
 
@@ -469,6 +481,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [transcripts, setTranscripts] = useState<Record<string, TranscriptState>>({});
   const transcriptsRef = useRef(transcripts);
   transcriptsRef.current = transcripts;
+  // Threads whose messages the host refused to send (by thread key), until the next attempt.
+  const [transcriptErrors, setTranscriptErrors] = useState<Record<string, string>>({});
+  const clearTranscriptError = useCallback((key: string) => {
+    setTranscriptErrors((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   const [details, setDetails] = useState<Record<string, SessionDetail>>({});
   const [asidesMap, setAsidesMap] = useState<Record<string, AsideItem[]>>({});
@@ -763,10 +785,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [],
   );
 
+  // Changes made from here to the settings of each computer (setHostConfig), counted: an answer to daemon.info asked
+  // before the latest change must not put the old values back.
+  const hostConfigSeqRef = useRef<Record<string, number>>({});
   const refreshHostInfo = useCallback(async (hostId: string): Promise<DaemonInfo | null> => {
     if (!hostId) return null;
     const sup = supervisorsRef.current.get(hostId);
     if (!sup || sup.connectionState !== 'connected') return null;
+    const configSeq = hostConfigSeqRef.current[hostId] ?? 0;
     try {
       const info = await sup.call<DaemonInfo>('daemon.info', {});
       if (info) {
@@ -774,11 +800,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setHosts((prev) => {
           const cur = prev[hostId];
           if (!cur) return prev;
+          const changedSince = (hostConfigSeqRef.current[hostId] ?? 0) !== configSeq;
           return {
             ...prev,
             [hostId]: {
               ...cur,
-              info,
+              info: changedSince && cur.info?.config ? { ...info, config: cur.info.config } : info,
               agents: info.agents ?? cur.agents,
               projects: info.projects ?? cur.projects,
               sessions: info.sessions ?? cur.sessions,
@@ -791,6 +818,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
   }, []);
+
+  const setHostConfig = useCallback(
+    async (hostId: string, patch: Record<string, unknown>): Promise<void> => {
+      const seq = (hostConfigSeqRef.current[hostId] ?? 0) + 1;
+      hostConfigSeqRef.current[hostId] = seq;
+      const writeConfig = (next: (cur: Record<string, unknown>) => Record<string, unknown>) =>
+        setHosts((prev) => {
+          const cur = prev[hostId];
+          if (!cur?.info) return prev;
+          return { ...prev, [hostId]: { ...cur, info: { ...cur.info, config: next(cur.info.config ?? {}) } } };
+        });
+      writeConfig((cur) => ({ ...cur, ...patch }));
+      try {
+        const res = await callHost<Record<string, unknown>>(hostId, 'daemon.config.set', patch);
+        if (res && typeof res === 'object' && hostConfigSeqRef.current[hostId] === seq) writeConfig(() => res);
+      } catch (e) {
+        void refreshHostInfo(hostId);
+        throw e;
+      }
+    },
+    [callHost, refreshHostInfo],
+  );
 
   const saveCustomModelSlug = useCallback(
     async (hostId: string, provider: string, model: CustomModel): Promise<void> => {
@@ -889,13 +938,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const since = cur?.seq ?? 0;
     const restoring =
       pendingRestoreRef.current?.hostId === hostId && pendingRestoreRef.current?.sessionId === sessionId;
+    clearTranscriptError(key);
     try {
       await sup.call('session.subscribe', { id: sessionId, since });
       if (restoring) pendingRestoreRef.current = null;
       // Also fetch asides lazily
       const asides = await sup.call<AsideItem[]>('session.asides', { id: sessionId }).catch(() => []);
       setAsidesMap((prev) => ({ ...prev, [key]: Array.isArray(asides) ? asides : [] }));
-    } catch {
+    } catch (e) {
       // A dropped connection is retried on reconnect. But a thread the host refuses
       // while connected, and does not list, is gone (deleted from the phone, say):
       // show the new-thread screen instead of waiting for it forever.
@@ -907,9 +957,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         activeSessionRef.current = null;
         setViewMode((m) => (m === 'thread' ? 'draft' : m));
         if (!restoring) pushToast({ text: 'That thread is no longer available on its host', level: 'info' });
+      } else if (sup.connectionState === 'connected' && !transcriptsRef.current[key]) {
+        // Still there, but its messages did not come: say so (with a way to try again) instead of an empty thread.
+        const reason = (e as Error)?.message || 'no reply';
+        setTranscriptErrors((prev) => ({ ...prev, [key]: reason }));
       }
     }
-  }, [pushToast]);
+  }, [pushToast, clearTranscriptError]);
 
   const saveAllCreds = useCallback(() => {
     const list = Array.from(supervisorsRef.current.values()).map((s) => s.creds);
@@ -1014,6 +1068,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const key = threadKey(hostId, snap.id);
           setDetails((prev) => ({ ...prev, [key]: snap.session }));
           setTranscripts((prev) => ({ ...prev, [key]: applySnapshot(snap.items ?? [], snap.seq ?? 0) }));
+          clearTranscriptError(key);
           break;
         }
         case 'session.delta': {
@@ -1024,6 +1079,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...prev,
             [key]: applyOps(prev[key] ?? emptyTranscript(), delta.ops ?? [], delta.seq),
           }));
+          clearTranscriptError(key);
           break;
         }
         case 'session.ops': {
@@ -1159,7 +1215,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     },
-    [pushToast, noteNotifSeq, presentNotification, sync],
+    [pushToast, noteNotifSeq, presentNotification, sync, clearTranscriptError],
   );
 
   const mountSupervisor = useCallback(
@@ -1462,6 +1518,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       sync.notes.drop(hostId);
       setDetails((prev) => pruneHostPrefixMap(prev, hostId));
       setTranscripts((prev) => pruneHostPrefixMap(prev, hostId));
+      setTranscriptErrors((prev) => pruneHostPrefixMap(prev, hostId));
       setAsidesMap((prev) => pruneHostPrefixMap(prev, hostId));
       setProviderCatalogs((prev) => pruneHostPrefixMap(prev, hostId));
       {
@@ -1545,6 +1602,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {
         return hostsRef.current[hostId]?.terminals ?? [];
       }
+    },
+    [callHost],
+  );
+
+  const refreshHostSchedules = useCallback(
+    async (hostId: string): Promise<void> => {
+      if (!hostId) return;
+      const sc = await callHost<{ tasks: ScheduledTask[]; runs: ScheduleRunRecord[] }>(hostId, 'schedules.list', {});
+      const next = { tasks: Array.isArray(sc?.tasks) ? sc.tasks : [], runs: Array.isArray(sc?.runs) ? sc.runs : [] };
+      setHosts((prev) => (prev[hostId] ? { ...prev, [hostId]: { ...prev[hostId], schedules: next } } : prev));
     },
     [callHost],
   );
@@ -1878,6 +1945,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const activeKey = activeHost && activeSessionId ? threadKey(activeHost.creds.id, activeSessionId) : '';
   const activeDetail = activeKey ? details[activeKey] ?? null : null;
   const activeTranscript = activeKey ? transcripts[activeKey] ?? emptyTranscript() : emptyTranscript();
+  const activeTranscriptLoaded = activeKey ? Boolean(transcripts[activeKey]) : false;
+  const activeTranscriptError = activeKey ? transcriptErrors[activeKey] ?? '' : '';
   const activeAsides = activeKey ? asidesMap[activeKey] ?? [] : [];
 
   const allSessions = useMemo(() => {
@@ -1924,6 +1993,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     providerCatalogs,
     loadProviderModels,
     refreshHostInfo,
+    setHostConfig,
     saveCustomModelSlug,
     removeCustomModelSlug,
     viewMode,
@@ -1974,6 +2044,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     activeSession,
     activeDetail,
     activeTranscript,
+    activeTranscriptLoaded,
+    activeTranscriptError,
     activeAsides,
     allSessions,
     allProjects,
@@ -2008,6 +2080,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     refreshHostSessions,
     upsertHostTerminal,
     refreshHostTerminals,
+    refreshHostSchedules,
     subscribeSession,
   };
 

@@ -36,6 +36,26 @@ export interface SecureSocketListener {
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
+/** The longest close reason a WebSocket takes, in bytes of UTF-8. */
+const MAX_CLOSE_REASON_BYTES = 123;
+
+/**
+ * A reason `WebSocket.close()` accepts. A longer one makes it throw, and the socket then stays open. Cut between
+ * characters, never inside one.
+ */
+export function closeReason(reason: string): string {
+  if (encoder.encode(reason).length <= MAX_CLOSE_REASON_BYTES) return reason;
+  let out = '';
+  let bytes = 0;
+  for (const ch of reason) {
+    const n = encoder.encode(ch).length;
+    if (bytes + n > MAX_CLOSE_REASON_BYTES) break;
+    out += ch;
+    bytes += n;
+  }
+  return out;
+}
+
 export class SecureSocket {
   private ws: WebSocket | null = null;
   private initiator: NoiseInitiator | null = null;
@@ -197,17 +217,18 @@ export class SecureSocket {
     const ws = this.ws;
     this.cleanup(reason, 1000);
     try {
-      ws?.close(1000, reason);
+      ws?.close(1000, closeReason(reason));
     } catch {
       // ignore
     }
   }
 
+  /** `code` is one of this app's own (4000-4002): a browser refuses to close with a code it keeps for itself. */
   private fail(reason: string, code: number): void {
     const ws = this.ws;
     this.cleanup(reason, code);
     try {
-      ws?.close(1008, reason.slice(0, 120));
+      ws?.close(code, closeReason(reason));
     } catch {
       // ignore
     }

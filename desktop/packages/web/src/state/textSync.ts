@@ -132,6 +132,13 @@ export class TextSync {
       if (local.synced !== text) this.port.agreed(hostId, sessionId, text);
       return;
     }
+    if (local.synced !== undefined && text === local.synced) {
+      // The computer still has what this device and it last agreed on, so the difference was made here and has not
+      // reached it (a message emptied by sending it, while the computer was out of reach). It stays, and goes there:
+      // taking the computer's text would bring back what was already sent.
+      void this.send(hostId, sessionId);
+      return;
+    }
     const untouchedHere = local.synced !== undefined && local.text === local.synced;
     if (untouchedHere || local.text === '' || at > local.editedAt) {
       // Another device's text. (Agreed first: the change this makes here is then seen as nothing to send.)

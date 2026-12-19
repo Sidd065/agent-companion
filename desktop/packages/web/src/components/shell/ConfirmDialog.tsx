@@ -81,6 +81,7 @@ export const ConfirmDialog: React.FC = () => {
   const [pending, setPending] = useState<PendingConfirm | null>(currentPending);
   const [typed, setTyped] = useState('');
   const promptRef = useRef<HTMLInputElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (!pending?.prompt) return;
     setTyped(pending.prompt.initial);
@@ -111,13 +112,17 @@ export const ConfirmDialog: React.FC = () => {
   useEffect(() => {
     if (!pending) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const cur = pending;
-        notify(null);
-        cur.prompt?.answer(promptRef.current?.value ?? '');
-        cur.resolve(true);
-      }
+      if (e.key !== 'Enter') return;
+      // Enter that confirms a word in an input method (Japanese, Hindi, ...) is not an answer.
+      if (e.isComposing || e.keyCode === 229) return;
+      // A button of the dialog that has the keyboard answers for itself: Enter on "Cancel" cancels.
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('button') && dialogRef.current?.contains(target)) return;
+      e.preventDefault();
+      const cur = pending;
+      notify(null);
+      cur.prompt?.answer(promptRef.current?.value ?? '');
+      cur.resolve(true);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
@@ -139,6 +144,7 @@ export const ConfirmDialog: React.FC = () => {
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
     >
       <div
+        ref={dialogRef}
         role="alertdialog"
         aria-modal="true"
         onClick={(e) => e.stopPropagation()}

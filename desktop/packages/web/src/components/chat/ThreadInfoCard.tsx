@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRightLeft,
   ChevronDown,
@@ -107,33 +107,49 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
   useEscapeToClose(commitModalOpen, () => setCommitModalOpen(false));
   useEscapeToClose(pushConfirmOpen, () => setPushConfirmOpen(false));
   useEscapeToClose(handoffOpen, () => setHandoffOpen(false));
+  const [handoffAgent, setHandoffAgent] = useState('');
+  const [handoffPrompt, setHandoffPrompt] = useState('');
+  const [handoffBusy, setHandoffBusy] = useState(false);
+  // Opens "Hand off to another agent" with an agent already chosen: the first other one that is available.
+  const openHandoff = useCallback(() => {
+    const other = host?.agents.find((a) => a.available && a.id !== session.agent)?.id || host?.agents[0]?.id || '';
+    setHandoffAgent(other);
+    setHandoffOpen(true);
+  }, [host?.agents, session.agent]);
   // "Hand off to another agent…" chosen somewhere else (a thread's right-click menu).
   useEffect(() => {
     const onHandOff = (ev: Event) => {
       const d = (ev as CustomEvent<{ hostId?: string; id?: string }>).detail;
-      if (!d || (d.hostId === hostId && d.id === session.id)) setHandoffOpen(true);
+      if (!d || (d.hostId === hostId && d.id === session.id)) openHandoff();
     };
     window.addEventListener('agentc:handoff-thread', onHandOff);
     return () => window.removeEventListener('agentc:handoff-thread', onHandOff);
-  }, [hostId, session.id]);
-  const [handoffAgent, setHandoffAgent] = useState('');
-  const [handoffPrompt, setHandoffPrompt] = useState('');
-  const [handoffBusy, setHandoffBusy] = useState(false);
+  }, [hostId, session.id, openHandoff]);
 
+  // The card is mounted per thread (ThreadView keys it); within a thread, only the latest look at the folder
+  // counts, so an older answer arriving late (the folder changed meanwhile) does not overwrite it.
+  const gitReqSeqRef = useRef(0);
   const refreshGitAndScripts = useCallback(async () => {
     if (!hostId || !cwd) return;
+    const seq = ++gitReqSeqRef.current;
+    const current = () => seq === gitReqSeqRef.current;
     try {
       const [st, sc] = await Promise.all([
         callHost<GitStatus>(hostId, 'git.status', { path: cwd, force: false }).catch(() => null),
         callHost<ScriptDef[]>(hostId, 'scripts.list', { path: cwd, projectId: session.projectId }).catch(() => []),
       ]);
+      if (!current()) return;
       if (st) {
         setGitStatus(st);
         // Looking up the branch's pull request asks GitHub: only for the developer workbench.
         if (advanced && st.isRepo && st.branch && st.forge === 'github') {
           void callHost<{ pr: PullRequest | null }>(hostId, 'pr.forBranch', { path: cwd, branch: st.branch })
-            .then((r) => setBranchPR(r?.pr ?? null))
-            .catch(() => setBranchPR(null));
+            .then((r) => {
+              if (current()) setBranchPR(r?.pr ?? null);
+            })
+            .catch(() => {
+              if (current()) setBranchPR(null);
+            });
         } else {
           setBranchPR(null);
         }
@@ -591,11 +607,7 @@ export const ThreadInfoCard: React.FC<Props> = ({ hostId, session, detail }) => 
           <button
             type="button"
             data-testid="info-handoff-btn"
-            onClick={() => {
-              const other = host?.agents.find((a) => a.available && a.id !== session.agent)?.id || host?.agents[0]?.id || '';
-              setHandoffAgent(other);
-              setHandoffOpen(true);
-            }}
+            onClick={openHandoff}
             title="Continue this work with another agent"
             className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--bg-surface)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] cursor-pointer"
           >

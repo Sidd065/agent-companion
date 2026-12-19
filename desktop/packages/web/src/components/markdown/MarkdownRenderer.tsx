@@ -616,6 +616,21 @@ export const MarkdownRenderer: React.FC<MarkdownRendererProps> = React.memo(
       });
     }, [citable]);
 
+    // The button goes with the selection: a click elsewhere collapses it, a new selection can be in another
+    // message (whose mouse-up never reaches this one).
+    useEffect(() => {
+      if (!citeBtn) return;
+      const onSelectionChange = () => {
+        const sel = window.getSelection();
+        const el = containerRef.current;
+        if (!el || !sel || sel.rangeCount === 0 || sel.isCollapsed || !el.contains(sel.getRangeAt(0).commonAncestorContainer)) {
+          setCiteBtn(null);
+        }
+      };
+      document.addEventListener('selectionchange', onSelectionChange);
+      return () => document.removeEventListener('selectionchange', onSelectionChange);
+    }, [citeBtn]);
+
     const onContextMenu = useCallback(
       (e: React.MouseEvent<HTMLDivElement>) => {
         if (!ownMenu) return;

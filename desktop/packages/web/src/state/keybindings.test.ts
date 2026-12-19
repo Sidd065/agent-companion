@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { bindingOf, DEFAULT_KEYBINDINGS, displayChord, formatEventChord, matchChord, shortcutLabel } from './keybindings.js';
+import {
+  bindingOf,
+  ctrlFlipsFollowUp,
+  DEFAULT_KEYBINDINGS,
+  displayChord,
+  formatEventChord,
+  matchChord,
+  shortcutLabel,
+} from './keybindings.js';
 
 const press = (key: string, mods: Partial<{ ctrl: boolean; meta: boolean; alt: boolean; shift: boolean }> = {}) =>
   ({ key, ctrlKey: Boolean(mods.ctrl), metaKey: Boolean(mods.meta), altKey: Boolean(mods.alt), shiftKey: Boolean(mods.shift) }) as KeyboardEvent;
@@ -74,5 +82,14 @@ describe('keybindings', () => {
     expect(bindingOf({}, 'no-such-action')).toBe('');
     expect(shortcutLabel({ commandPalette: 'mod+shift+k' }, 'commandPalette', false)).toBe('Ctrl+Shift+K');
     expect(shortcutLabel(undefined, 'toggleTerminal', true)).toBe('⌘J');
+  });
+
+  it('Ctrl flips queue/steer only when it is not part of the send shortcut', () => {
+    // Linux: Ctrl+Enter sends, so holding Ctrl must not turn every message into the other kind.
+    expect(ctrlFlipsFollowUp('mod-enter', false)).toBe(false);
+    expect(ctrlFlipsFollowUp('enter', false)).toBe(true);
+    // Mac: the send shortcut is on ⌘, Ctrl is free.
+    expect(ctrlFlipsFollowUp('mod-enter', true)).toBe(true);
+    expect(ctrlFlipsFollowUp('enter', true)).toBe(true);
   });
 });

@@ -70,6 +70,11 @@ try {
           from: webDist,
           to: 'web',
         },
+        // The tray's picture (desktop-main/src/main.ts, trayIcon).
+        {
+          from: path.join(__dirname, 'icon.png'),
+          to: 'icon.png',
+        },
       ],
       protocols: [
         {

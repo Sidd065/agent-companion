@@ -33,6 +33,7 @@ import {
 } from '../../utils/multiHost.js';
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer.js';
 import { onUploaded, startUploads } from '../../state/uploads.js';
+import { confirmAction } from '../shell/ConfirmDialog.js';
 import { UploadStrip } from './UploadStrip.js';
 
 export interface ReadResult {
@@ -241,6 +242,8 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
   const editTextRef = useRef(editText);
   editTextRef.current = editText;
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -291,8 +294,32 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     [hostId, callHost, pushToast],
   );
 
-  // Reset all host-bound state & reload directory whenever hostId or rootCwd changes
+  // Reset host-bound state & reload the directory whenever hostId or rootCwd changes. Another computer clears
+  // everything. Another folder on the same computer (another thread, "Reveal in Files") resets the editor too,
+  // unless it holds unsaved changes: those stay, to be saved or discarded. The same folder asked for again (only
+  // the focus counter moved) just takes the tree back to it.
+  const resetForRef = useRef<{ hostId: string; rootCwd: string } | null>(null);
   useEffect(() => {
+    const prev = resetForRef.current;
+    resetForRef.current = { hostId, rootCwd };
+    const sameHost = prev !== null && prev.hostId === hostId;
+    const sameRoot = sameHost && prev.rootCwd === rootCwd;
+    if (sameRoot || (sameHost && dirtyRef.current)) {
+      setSearchQuery('');
+      setSearchResults(null);
+      setInlinePrompt(null);
+      setDeletePrompt(null);
+      if (!sameRoot) {
+        setEntries([]);
+        setParentPath('');
+      }
+      dirPathRef.current = rootCwd;
+      setDirPath(rootCwd);
+      if (hostId && rootCwd) {
+        void loadDir(rootCwd, hostId, showHiddenRef.current);
+      }
+      return;
+    }
     resetFilesPanelScopeSeq({
       scopeSeq: scopeSeqRef,
       dirReqSeq: dirReqSeqRef,
@@ -306,6 +333,7 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     setEditText('');
     editTextRef.current = '';
     setDirty(false);
+    dirtyRef.current = false;
     setSaving(false);
     setLoading(false);
     setSearchQuery('');
@@ -336,6 +364,19 @@ export const FilesPanel: React.FC<{ tab: RightTab }> = ({ tab }) => {
     async (p: string, explicitHostId?: string): Promise<ReadResult | null> => {
       const targetHost = explicitHostId ?? hostIdRef.current ?? hostId;
       if (!targetHost) return null;
+      // Unsaved changes in the editor are not thrown away without asking. The file they are in, asked for
+      // again, stays as it is (reading it again would replace them).
+      const current = openFileRef.current;
+      if (dirtyRef.current && current) {
+        if (current.path === p) return current;
+        const ok = await confirmAction({
+          title: 'Discard unsaved changes?',
+          message: `Your changes to ${current.path.split('/').pop() || current.path} have not been saved.`,
+          confirmLabel: 'Discard',
+          cancelLabel: 'Keep editing',
+        });
+        if (!ok) return null;
+      }
       const guardScopeSeq = scopeSeqRef.current;
       const fileSeq = ++fileReqSeqRef.current;
       try {

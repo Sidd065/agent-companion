@@ -14,8 +14,18 @@ interface Props {
 }
 
 export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSignal = 0 }) => {
-  const { activeHost, activeSession, activeDetail, activeTranscript, infoCardOpen, reconnectHost, openDraft } =
-    useApp();
+  const {
+    activeHost,
+    activeSession,
+    activeDetail,
+    activeTranscript,
+    activeTranscriptLoaded,
+    activeTranscriptError,
+    subscribeSession,
+    infoCardOpen,
+    reconnectHost,
+    openDraft,
+  } = useApp();
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
@@ -95,12 +105,25 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
 
   // Each thread gets its own timeline instance, so scroll position and
   // expanded sections belong to the thread and are not inherited by the next one.
+  // The info card and the limit banner are per thread too: nothing of the previous thread shows in them.
   const timelineKey = `${activeHost.creds.id}:${activeSession.id}`;
+
+  // Until the host has sent the messages, an empty timeline says what it is waiting for, not "No messages yet".
+  const hostId = activeHost.creds.id;
+  const sessionId = activeSession.id;
+  const connected = activeHost.state === 'connected';
+  const notLoaded = activeTranscriptLoaded
+    ? undefined
+    : {
+        error: connected ? activeTranscriptError : '',
+        waitingFor: connected ? '' : activeHost.creds.name,
+        onRetry: () => void subscribeSession(hostId, sessionId),
+      };
 
   return (
     <div data-testid="thread-view" className="flex-1 flex flex-col min-h-0 min-w-0">
       {infoCardOpen && (
-        <ThreadInfoCard hostId={activeHost.creds.id} session={activeSession} detail={activeDetail} />
+        <ThreadInfoCard key={timelineKey} hostId={hostId} session={activeSession} detail={activeDetail} />
       )}
 
       {/* In-Thread Find Bar (Ctrl+F) */}
@@ -155,17 +178,18 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
         </div>
       )}
 
-      <ClaudeLimitBanner hostId={activeHost.creds.id} session={activeSession} />
+      <ClaudeLimitBanner key={timelineKey} hostId={hostId} session={activeSession} />
 
       <Timeline
         key={timelineKey}
-        hostId={activeHost.creds.id}
+        hostId={hostId}
         session={activeSession}
         detail={activeDetail}
         items={activeTranscript.items}
         findQuery={findOpen ? findQuery : ''}
         activeMatchIdx={activeMatchIdx}
         onMatchCountChange={setMatchCount}
+        notLoaded={notLoaded}
       />
 
       <ActivityStrip hostId={activeHost.creds.id} session={activeSession} />

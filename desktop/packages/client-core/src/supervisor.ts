@@ -237,6 +237,8 @@ export class HostSupervisor {
     this.setState(this.attempt === 0 ? 'connecting' : 'reconnecting', this.lastError);
 
     const url = this.activeUrl;
+    // This attempt got as far as a working connection (the hello was answered).
+    let opened = false;
     let client: RpcClient;
     try {
       client = new RpcClient({
@@ -270,6 +272,9 @@ export class HostSupervisor {
             this.setState('unpaired', 'This device was unpaired from the host. Re-pair with `agentc pair`.');
             return;
           }
+          // This address gave no connection at all (the usual way a local address fails on another network):
+          // the next attempt goes to the other one. A connection that worked and then dropped retries its own.
+          if (!opened) this.alternateUrl();
           this.scheduleRetry(reason);
         },
       });
@@ -296,6 +301,7 @@ export class HostSupervisor {
           20_000,
         );
         if (this.client !== client || this.disposed) return;
+        opened = true;
         this.info = info;
         this.setState('connected');
         this.events.onDaemonInfo(this.creds.id, info);
@@ -306,18 +312,26 @@ export class HostSupervisor {
         }, 10_000);
       })
       .catch((err: Error) => {
+        // A closed connection has already been dealt with (onClose above).
         if (this.client !== client || this.disposed) return;
         this.client = null;
+        // The connection itself is still open (the hello failed, not the socket): close it, or it stays open on
+        // both ends with nothing using it.
+        client.close('hello failed');
         if (err.message === 'unpaired') {
           this.setState('unpaired', 'This device was unpaired from the host.');
           return;
         }
-        // If localUrl failed and we have a distinct public url, alternate immediately!
-        if (this.creds.localUrl && this.creds.url && this.creds.localUrl !== this.creds.url) {
-          this.useFallbackUrl = !this.useFallbackUrl;
-        }
+        if (!opened) this.alternateUrl();
         this.scheduleRetry(err.message);
       });
+  }
+
+  /** With a local address and a different public one, the next attempt goes to the other one. */
+  private alternateUrl(): void {
+    if (this.creds.localUrl && this.creds.url && this.creds.localUrl !== this.creds.url) {
+      this.useFallbackUrl = !this.useFallbackUrl;
+    }
   }
 
   private scheduleRetry(reason: string): void {

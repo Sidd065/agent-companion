@@ -32,6 +32,7 @@ import type {
 import { checkpointMenu, messageMenu, threadBackgroundMenu, toolMenu } from '../../menus/messageMenus.js';
 import { useApp } from '../../state/appStore.js';
 import { useEscapeToClose } from '../../utils/escapeStack.js';
+import { isPendingPerm } from '../../utils/perms.js';
 import { queueTerminalPaste } from '../../state/terminalBridge.js';
 import { openContextMenu, selectedTextWithin } from '../../utils/contextMenu.js';
 import { extractToolInlineDiffs, extractToolOutputText } from '../../utils/diffParser.js';
@@ -619,6 +620,12 @@ interface Props {
    * the message box, the terminal, files), and the steps such a reader is not shown are counted, not listed.
    */
   guest?: boolean;
+  /**
+   * Set while the host has not sent the thread's messages yet, so an empty timeline is not taken for an empty
+   * thread. `error` says why the host did not send them, with `onRetry` to ask again; `waitingFor` names the
+   * computer while the connection to it is down.
+   */
+  notLoaded?: { error?: string; waitingFor?: string; onRetry?: () => void };
 }
 
 export const Timeline: React.FC<Props> = ({
@@ -630,6 +637,7 @@ export const Timeline: React.FC<Props> = ({
   activeMatchIdx,
   onMatchCountChange,
   guest = false,
+  notLoaded,
 }) => {
   const {
     settings,
@@ -699,8 +707,8 @@ export const Timeline: React.FC<Props> = ({
       } else if (it.kind === 'notice') {
         g.noticeItems.push(it);
       } else if (it.kind === 'perm') {
-        // Pending permissions live in Composer Action Deck; resolved ones stay in work log
-        if (it.perm?.chosen) g.workItems.push(it);
+        // Pending permissions live in Composer Action Deck; answered and cancelled ones stay in work log
+        if (it.perm && !isPendingPerm(it)) g.workItems.push(it);
       } else {
         g.workItems.push(it);
       }
@@ -764,7 +772,7 @@ export const Timeline: React.FC<Props> = ({
   };
 
   // Detect stalled turn (> 10 minutes with no updates while running), updating every 30s
-  const isRunning = session.state === 'running' || session.state === 'waiting';
+  const isRunning = session.state === 'running' || session.state === 'starting' || session.state === 'waiting';
   const [stalledNow, setStalledNow] = useState(() => Date.now());
   useEffect(() => {
     if (!isRunning) return;
@@ -992,7 +1000,36 @@ export const Timeline: React.FC<Props> = ({
             </div>
           )}
 
-          {groups.length === 0 && !isRunning && (
+          {groups.length === 0 && notLoaded && (
+            <div
+              data-testid="timeline-not-loaded"
+              className="py-16 flex flex-col items-center gap-3 text-center text-sm text-[var(--text-muted)]"
+            >
+              {notLoaded.error ? (
+                <>
+                  <AlertCircle className="w-5 h-5 text-[var(--danger)]" />
+                  <div>Couldn't load the messages of this thread: {notLoaded.error}</div>
+                  {notLoaded.onRetry && (
+                    <button
+                      type="button"
+                      data-testid="timeline-retry"
+                      onClick={notLoaded.onRetry}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface)] px-3 py-1.5 text-xs text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                    >
+                      Try again
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-[var(--accent)]" />
+                  <div>{notLoaded.waitingFor ? `Waiting for ${notLoaded.waitingFor} to connect…` : 'Loading messages…'}</div>
+                </>
+              )}
+            </div>
+          )}
+
+          {groups.length === 0 && !notLoaded && !isRunning && (
             <div className="py-16 text-center text-sm text-[var(--text-muted)]">
               {guest ? (
                 'Nothing has been said in this session yet.'
@@ -1219,14 +1256,21 @@ export const Timeline: React.FC<Props> = ({
                             );
                           }
                           if (w.kind === 'perm' && w.perm) {
+                            // Stopped, or the agent restarted, before anyone answered.
+                            const unanswered = w.state === 'cancelled' || !w.perm.chosen;
                             return (
                               <div
                                 key={w.id}
                                 className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--bg-sidebar)] px-2 py-1 text-[11px] text-[var(--text-muted)]"
                               >
-                                <ShieldCheck className="w-3 h-3 text-[var(--success)]" />
+                                {unanswered ? (
+                                  <XCircle className="w-3 h-3 text-[var(--text-muted)]" />
+                                ) : (
+                                  <ShieldCheck className="w-3 h-3 text-[var(--success)]" />
+                                )}
                                 <span>
-                                  {w.perm.tool || w.perm.title || 'Permission'} → <strong>{w.perm.chosen}</strong>
+                                  {w.perm.tool || w.perm.title || 'Permission'} →{' '}
+                                  <strong>{unanswered ? 'Cancelled' : w.perm.chosen}</strong>
                                 </span>
                               </div>
                             );
@@ -1344,7 +1388,7 @@ export const Timeline: React.FC<Props> = ({
             );
           })}
 
-          {groups.length === 0 && isRunning && (
+          {groups.length === 0 && !notLoaded && isRunning && (
             <div className="pt-2">
               <WorkingTimer startMs={session.turnStart || Date.now()} />
             </div>

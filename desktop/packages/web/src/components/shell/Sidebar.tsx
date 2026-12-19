@@ -387,6 +387,8 @@ export const Sidebar: React.FC = () => {
             onClick={(e) => e.stopPropagation()}
             onKeyDown={(e) => {
               e.stopPropagation();
+              // Enter or Escape while an input method is composing (Japanese, Hindi, ...) belongs to the composition.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === 'Enter') void commitRename(s);
               else if (e.key === 'Escape') cancelRename();
             }}
