@@ -579,6 +579,7 @@ func (m *Manager) SubagentTranscript(subID string, max int) ([]SubStep, error) {
 
 type liveWatch struct {
 	cancel context.CancelFunc
+	proc   agentProc // the agent process watched: a new one needs a new watcher
 	last   string
 	hook   string
 }
@@ -599,22 +600,40 @@ func (m *Manager) liveLoop() {
 	t := time.NewTicker(2 * time.Second)
 	defer t.Stop()
 	for range t.C {
+		seen := map[string]bool{}
 		for _, s := range m.all() {
 			id := s.ID()
+			seen[id] = true
+			s.mu.Lock()
+			proc := s.proc
+			s.mu.Unlock()
 			want := m.hub.HasSubscribers(id) && m.liveLS(context.Background(), id) != nil
 			liveMu.Lock()
 			w := m.liveWatches[id]
-			if want && w == nil {
-				ctx, cancel := context.WithCancel(context.Background())
-				w = &liveWatch{cancel: cancel}
-				m.liveWatches[id] = w
-				go m.watchLive(ctx, id, w)
-			} else if !want && w != nil {
+			// A watcher keeps the agent's connection it started with: when agy
+			// restarted between two ticks, it would show the old one for good.
+			if w != nil && (!want || w.proc != proc) {
 				w.cancel()
 				delete(m.liveWatches, id)
+				w = nil
+			}
+			if want && w == nil {
+				ctx, cancel := context.WithCancel(context.Background())
+				w = &liveWatch{cancel: cancel, proc: proc}
+				m.liveWatches[id] = w
+				go m.watchLive(ctx, id, w)
 			}
 			liveMu.Unlock()
 		}
+		// A thread deleted or forgotten while watched: its watcher stops too.
+		liveMu.Lock()
+		for id, w := range m.liveWatches {
+			if !seen[id] {
+				w.cancel()
+				delete(m.liveWatches, id)
+			}
+		}
+		liveMu.Unlock()
 	}
 }
 
