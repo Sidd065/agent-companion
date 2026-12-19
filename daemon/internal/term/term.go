@@ -424,10 +424,7 @@ func (m *Manager) Create(ctx context.Context, o CreateOpts) (*Term, error) {
 		}
 		command = shq(shell) + " -lc " + shq(o.Command)
 		if o.Name == "" {
-			o.Name = o.Command
-			if len(o.Name) > 40 {
-				o.Name = o.Name[:40]
-			}
+			o.Name = clipRunes(optValue(o.Command), 40)
 		}
 	default:
 		o.Kind = "shell"
@@ -460,10 +457,10 @@ func (m *Manager) Create(ctx context.Context, o CreateOpts) (*Term, error) {
 	if origin == "" {
 		origin = "app"
 	}
-	set := []string{"set-option", "-t", id, "@agentc_name", o.Name, ";",
+	set := []string{"set-option", "-t", id, "@agentc_name", optValue(o.Name), ";",
 		"set-option", "-t", id, "@agentc_kind", o.Kind, ";",
 		"set-option", "-t", id, "@agentc_origin", origin, ";",
-		"set-option", "-t", id, "@agentc_cmd", command}
+		"set-option", "-t", id, "@agentc_cmd", optValue(command)}
 	if o.ConvID != "" {
 		set = append(set, ";", "set-option", "-t", id, "@agentc_conv", o.ConvID)
 	}
@@ -506,8 +503,24 @@ func (m *Manager) Rename(ctx context.Context, id, name string) error {
 	if !idRe.MatchString(id) {
 		return errors.New("bad id")
 	}
-	_, err := m.tmux(ctx, "set-option", "-t", id, "@agentc_name", name)
+	_, err := m.tmux(ctx, "set-option", "-t", id, "@agentc_name", optValue(name))
 	return err
+}
+
+// optValue makes a value fit to keep in a tmux option that List reads back:
+// tmux prints option values raw, so a newline would split the terminal's line
+// in two (and List would drop it) and a tab would shift its fields.
+func optValue(v string) string {
+	return strings.TrimSpace(strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(v))
+}
+
+// clipRunes cuts s to at most n characters, never inside one.
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
 }
 
 // SendKeys types literal text (and optionally Enter) into a terminal.
@@ -516,7 +529,7 @@ func (m *Manager) SendKeys(ctx context.Context, id, text string, enter bool) err
 		return errors.New("bad id")
 	}
 	if text != "" {
-		if _, err := m.tmux(ctx, "send-keys", "-t", id, "-l", text); err != nil {
+		if _, err := m.tmux(ctx, "send-keys", "-t", id, "-l", "--", text); err != nil {
 			return err
 		}
 	}
@@ -785,10 +798,7 @@ func ClaudeHookSettings(self, id, sock, conf, report string) string {
 }
 
 func publish(sock, conf, id, report string, st OSCState) {
-	msg := st.Msg
-	if len(msg) > 300 {
-		msg = msg[:300]
-	}
+	msg := clipRunes(optValue(st.Msg), 300)
 	state := st.State
 	if st.Kind != "" && state == "blocked" {
 		state = "blocked:" + st.Kind

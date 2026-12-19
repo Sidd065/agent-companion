@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"agentc/internal/fsops"
 )
 
 func b64url(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -74,6 +76,7 @@ type upload struct {
 	mu        sync.Mutex
 	f         *os.File
 	tmp, dest string
+	target    string // the file the upload replaces: dest, or what a link at dest points to
 	overwrite bool
 	written   int64
 	last      time.Time
@@ -147,7 +150,10 @@ func (u *uploads) start(dest string, overwrite, mkdirs bool) (string, error) {
 			return "", errors.New("file exists")
 		}
 	}
-	f, err := os.CreateTemp(filepath.Dir(dest), "."+filepath.Base(dest)+".upload-*")
+	// Replacing a file through a link writes the file it points to; the
+	// temporary file goes next to that one, so the final rename is atomic.
+	target := fsops.WriteTarget(dest)
+	f, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".upload-*")
 	if err != nil {
 		return "", err
 	}
@@ -155,7 +161,7 @@ func (u *uploads) start(dest string, overwrite, mkdirs bool) (string, error) {
 	_, _ = rand.Read(idb)
 	id := b64url(idb)
 	u.mu.Lock()
-	u.m[id] = &upload{f: f, tmp: f.Name(), dest: dest, overwrite: overwrite, last: time.Now()}
+	u.m[id] = &upload{f: f, tmp: f.Name(), dest: dest, target: target, overwrite: overwrite, last: time.Now()}
 	u.mu.Unlock()
 	return id, nil
 }
@@ -223,7 +229,7 @@ func (u *uploads) finish(id string) (string, int64, error) {
 		}
 	}
 	_ = os.Chmod(up.tmp, 0o644)
-	if err := os.Rename(up.tmp, up.dest); err != nil {
+	if err := os.Rename(up.tmp, firstNonEmpty(up.target, up.dest)); err != nil {
 		_ = os.Remove(up.tmp)
 		return "", 0, err
 	}

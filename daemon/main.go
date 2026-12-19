@@ -1757,8 +1757,8 @@ func claudeHook(args []string) int {
 	default:
 		return 0
 	}
-	if len(msg) > 280 {
-		msg = msg[:280] + "…"
+	if r := []rune(msg); len(r) > 280 {
+		msg = string(r[:280]) + "…"
 	}
 	term.Publish(*sock, *conf, *id, *report, state, msg)
 	return 0

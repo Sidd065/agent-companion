@@ -304,6 +304,20 @@ func (t *Transcript) Remove(id string) (Op, bool) {
 	return t.push(Op{Op: "remove", ID: id}), true
 }
 
+// MoveToEnd puts an item after everything else: a queued message goes to the
+// agent when the turn before it has ended, so it is shown there and not where
+// it was written, in the middle of that turn's answer.
+func (t *Transcript) MoveToEnd(id string) []Op {
+	i, ok := t.index[id]
+	if !ok || i == len(t.Items)-1 {
+		return nil
+	}
+	it := t.Items[i]
+	rm, _ := t.Remove(id)
+	t.closeText()
+	return []Op{rm, t.add(it)}
+}
+
 func normText(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }

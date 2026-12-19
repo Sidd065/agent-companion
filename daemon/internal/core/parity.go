@@ -212,7 +212,7 @@ func (s *Session) maybeHeuristicTitleLocked(promptText string) {
 		return
 	}
 	if t := heuristicTitle(promptText); t != "" {
-		s.meta.Title = t
+		s.meta.Title, s.meta.TitleAuto = t, true
 	}
 }
 

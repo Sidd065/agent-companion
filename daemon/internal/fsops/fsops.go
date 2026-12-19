@@ -321,15 +321,40 @@ func (f FS) Write(w WriteParams) (Entry, error) {
 			return Entry{}, err
 		}
 	}
-	tmp := filepath.Join(filepath.Dir(p), fmt.Sprintf(".%s.agentc-%d", filepath.Base(p), time.Now().UnixNano()))
+	// Through a link, the file it points to gets the new content: the link
+	// stays a link (AGENTS.md → CLAUDE.md, dotfiles kept elsewhere).
+	target := WriteTarget(p)
+	tmp := filepath.Join(filepath.Dir(target), fmt.Sprintf(".%s.agentc-%d", filepath.Base(target), time.Now().UnixNano()))
 	if err := os.WriteFile(tmp, data, mode); err != nil {
 		return Entry{}, err
 	}
-	if err := os.Rename(tmp, p); err != nil {
+	if err := os.Rename(tmp, target); err != nil {
 		os.Remove(tmp)
 		return Entry{}, err
 	}
 	return f.Stat(p)
+}
+
+// WriteTarget is the file that writing p in place of its old content should
+// replace: the file a symbolic link at p points to (through any chain of
+// links, even to a file not there yet), else p itself. Replacing p itself
+// would turn the link into a separate copy.
+func WriteTarget(p string) string {
+	for i := 0; i < 40; i++ {
+		st, err := os.Lstat(p)
+		if err != nil || st.Mode()&os.ModeSymlink == 0 {
+			return p
+		}
+		dest, err := os.Readlink(p)
+		if err != nil {
+			return p
+		}
+		if !filepath.IsAbs(dest) {
+			dest = filepath.Join(filepath.Dir(p), dest)
+		}
+		p = filepath.Clean(dest)
+	}
+	return p
 }
 
 // Write stores content atomically, preserving the file mode.
@@ -376,6 +401,19 @@ func Create(p string) (Entry, error) {
 // Rename moves a path (falls back to copy+delete across devices).
 func (f FS) Rename(from, to string, overwrite bool) (Entry, error) {
 	from, to = f.Resolve(from), f.Resolve(to)
+	if to != from && strings.EqualFold(to, from) {
+		// The same file under another spelling (only the case of letters
+		// changes, on a disk that ignores case: a Mac's by default): a plain
+		// rename, not a move into itself nor onto an existing file.
+		if fs1, err := os.Lstat(from); err == nil {
+			if fs2, err := os.Lstat(to); err == nil && os.SameFile(fs1, fs2) {
+				if err := os.Rename(from, to); err != nil {
+					return Entry{}, err
+				}
+				return f.Stat(to)
+			}
+		}
+	}
 	if st, err := os.Stat(to); err == nil && st.IsDir() && to != from {
 		to = filepath.Join(to, filepath.Base(from)) // mv semantics: move into an existing directory
 	}
@@ -564,7 +602,7 @@ func (f FS) Search(ctx context.Context, root, query string, max int, hidden bool
 		max = 200
 	}
 	deadline := time.Now().Add(8 * time.Second)
-	var out []Entry
+	out := []Entry{} // "no matches" is an empty list, not null
 	errStop := errors.New("stop")
 	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -648,7 +686,7 @@ func (f FS) Complete(ctx context.Context, cwd, query string, max int) ([]map[str
 		return nil
 	})
 	sort.Slice(cands, func(i, j int) bool { return cands[i].score > cands[j].score })
-	var out []map[string]any
+	out := []map[string]any{}
 	for i := 0; i < len(cands) && i < max; i++ {
 		out = append(out, map[string]any{"path": cands[i].rel, "dir": cands[i].dir, "abs": filepath.Join(cwd, cands[i].rel)})
 	}

@@ -461,8 +461,20 @@ func ReplayThreadUpdates(thread *Thread, cwd string, emit func(map[string]any)) 
 	}
 	effectiveCwd := firstNonEmpty(thread.Cwd, cwd)
 	for _, turn := range thread.Turns {
+		out := emit
+		if turn.Status != "" && turn.Status != "inProgress" {
+			// A step of a turn that has ended is not running any more, even
+			// when Codex never wrote that it finished (the turn was stopped,
+			// or Codex itself was): it would show as running for good.
+			out = func(u map[string]any) {
+				if k, _ := u["sessionUpdate"].(string); (k == "tool_call" || k == "tool_call_update") && u["status"] == "in_progress" {
+					u["status"] = "failed"
+				}
+				emit(u)
+			}
+		}
 		for _, raw := range turn.Items {
-			replayOneThreadItem(raw, effectiveCwd, emit)
+			replayOneThreadItem(raw, effectiveCwd, out)
 		}
 	}
 }

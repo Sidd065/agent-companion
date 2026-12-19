@@ -310,6 +310,21 @@ func (m *Manager) saveSession(s *Session) {
 	}
 }
 
+// dropSaved marks s removed and deletes its saved file. It waits for a save
+// in progress: one that read the session before it was removed would write
+// the file back, and the deleted thread would be there again after a restart.
+func (m *Manager) dropSaved(s *Session) {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
+	s.mu.Lock()
+	s.removed = true
+	id := s.meta.ID
+	s.mu.Unlock()
+	if id != "" {
+		_ = os.Remove(m.sessionFile(id))
+	}
+}
+
 // writeFileAtomic replaces path with b. Each write gets its own temporary
 // file, so concurrent writers can't interleave or lose the file mid-rename.
 func writeFileAtomic(path string, b []byte) error {
@@ -1419,13 +1434,10 @@ func (m *Manager) Forget(id string) {
 	}
 	s.Hibernate()
 	s.stopTimers()
-	s.mu.Lock()
-	s.removed = true
-	s.mu.Unlock()
+	m.dropSaved(s)
 	m.mu.Lock()
 	delete(m.sessions, id)
 	m.mu.Unlock()
-	_ = os.Remove(m.sessionFile(id))
 	m.announceRemoved(id)
 }
 

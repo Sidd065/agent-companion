@@ -376,7 +376,15 @@ func (c *CLI) SetSetting(key string, value any) error {
 		return err
 	}
 	var v map[string]any
-	if err := json.Unmarshal(Relax([]byte(text)), &v); err != nil || v == nil {
+	if strings.TrimSpace(text) != "" {
+		// A file that doesn't read as JSON is not empty: writing one key
+		// over it would lose everything else in it (and its backup with
+		// the next change).
+		if err := json.Unmarshal(Relax([]byte(text)), &v); err != nil {
+			return fmt.Errorf("agy's settings.json isn't valid JSON, so it was left as it is; fix it in the editor first: %w", err)
+		}
+	}
+	if v == nil {
 		v = map[string]any{}
 	}
 	if value == nil {
@@ -440,7 +448,7 @@ var fmDesc = regexp.MustCompile(`(?m)^description:\s*["']?([^\n]+?)["']?\s*$`)
 
 // Skills discovers skills globally, built in, and in a workspace's .agents dir.
 func (c *CLI) Skills(workspace string) []Skill {
-	var out []Skill
+	out := []Skill{} // none is an empty list, not null
 	scan := func(dir, source string) {
 		matches, _ := filepath.Glob(filepath.Join(dir, "*", "SKILL.md"))
 		for _, m := range matches {

@@ -98,8 +98,22 @@ func Open(path string, runner Runner, onChange func()) (*Engine, error) {
 		return nil, fmt.Errorf("schedules %s: %w", path, err)
 	}
 	now := time.Now()
+	// A run still "running" was cut off by the daemon stopping: nothing will
+	// finish it, and a task that looks running is never started again.
+	const cutOff = "interrupted: agentc stopped while the task was starting"
+	for i := range p.Runs {
+		if p.Runs[i].Status == "running" {
+			p.Runs[i].Status, p.Runs[i].Error = "error", cutOff
+			if p.Runs[i].FinishedAt == 0 {
+				p.Runs[i].FinishedAt = now.UnixMilli()
+			}
+		}
+	}
 	for _, t := range p.Tasks {
 		tc := t
+		if tc.LastStatus == "running" {
+			tc.LastStatus, tc.LastError = "error", cutOff
+		}
 		if tc.Enabled && tc.NextRunAt == 0 {
 			if nxt, err := NextFire(tc, now); err == nil && !nxt.IsZero() {
 				tc.NextRunAt = nxt.UnixMilli()

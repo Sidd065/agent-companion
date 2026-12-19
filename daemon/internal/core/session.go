@@ -40,6 +40,7 @@ type SessionMeta struct {
 	ExtraArgs      []string           `json:"extraArgs,omitempty"`
 	Title          string             `json:"title"`
 	TitleLocked    bool               `json:"titleLocked,omitempty"`
+	TitleAuto      bool               `json:"titleAuto,omitempty"` // the title is the first message cut short, until the agent's own title replaces it
 	CreatedAt      int64              `json:"createdAt"`
 	UpdatedAt      int64              `json:"updatedAt"`
 	Models         *acp.Models        `json:"models,omitempty"`
@@ -226,6 +227,7 @@ type pendingPerm struct {
 	toolKind string
 	tool     string
 	options  []acp.PermissionOption
+	subagent bool // asked by one of Claude's subagents, not by the turn itself
 }
 
 // agentProc is a running agent backend: `agy acp` or the Claude Code adapter.
@@ -275,6 +277,8 @@ type Session struct {
 	agy        agyRunState // agy's run state from its agent state stream
 	autoFrom   int         // transcript length when the agent started its own turn
 	autoCancel          bool // the user stopped the agent's own turn
+	stopGen             uint64 // counts Stop presses: a message whose send began before one is not sent
+	liveElse            string // Claude Code's state in a process outside agentc, as last told to the apps
 	stoppedBy           string // the name on the share link whose holder asked for the turn in progress to stop
 	awaitAck            bool // a prompt went to agy, which hasn't produced output since
 	deferredDone        bool // a turn ended with background tasks/subagents active; emit "done" once fully idle
@@ -720,7 +724,7 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 			Title *string `json:"title"`
 		}
 		if json.Unmarshal(raw, &u) == nil && u.Title != nil && *u.Title != "" && !s.meta.TitleLocked {
-			s.meta.Title = *u.Title
+			s.meta.Title, s.meta.TitleAuto = *u.Title, false
 			emit = true
 		}
 		content = false
@@ -871,7 +875,7 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 	s.perms[reqID] = &pendingPerm{
 		rpcID: id, conn: c, itemID: it.ID, callID: tc.ToolCallID,
 		key: am.Key, kind: firstNonEmpty(am.Kind, "tool"),
-		toolKind: tc.Kind, tool: am.Tool, options: req.Options,
+		toolKind: tc.Kind, tool: am.Tool, options: req.Options, subagent: am.Subagent,
 	}
 	title := s.meta.Title
 	sid := s.meta.ID
@@ -1109,6 +1113,28 @@ func (s *Session) cancelPermsLocked() []*pendingPerm {
 	return out
 }
 
+// cancelTurnPermsLocked cancels what the turn that ended asked, at its end. A
+// question from one of Claude's background subagents stays: the subagent goes
+// on after the turn and still waits for the answer (Claude withdraws a
+// request it no longer needs itself).
+func (s *Session) cancelTurnPermsLocked() []*pendingPerm {
+	if !s.isClaude() {
+		return s.cancelPermsLocked()
+	}
+	var out []*pendingPerm
+	for id, p := range s.perms {
+		if p.subagent {
+			continue
+		}
+		if op, ok := s.tr.ResolvePerm(id, "cancelled", ""); ok {
+			s.queueOpsLocked(op)
+		}
+		out = append(out, p)
+		delete(s.perms, id)
+	}
+	return out
+}
+
 func replyCancelled(ps []*pendingPerm) {
 	for _, p := range ps {
 		_ = p.conn.Reply(p.rpcID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
@@ -1138,7 +1164,12 @@ func (s *Session) ensureLive(ctx context.Context, mode string) error {
 	}
 	if mode == "" {
 		mode = "resume"
-		if s.meta.NeedsReload || len(s.tr.Items) == 0 {
+		// A Claude thread that has its items resumes: start() replays it
+		// from Claude's transcript only if that has prompts this copy lacks
+		// (claudeStale). NeedsReload alone also follows Claude's own writes
+		// to the file (a rename), and a replay drops what only agentc keeps
+		// (turn markers, answered cards, notices).
+		if len(s.tr.Items) == 0 || (s.meta.NeedsReload && !s.isClaude()) {
 			mode = "load"
 		}
 	}
@@ -1159,6 +1190,9 @@ func (s *Session) ensureLive(ctx context.Context, mode string) error {
 	s.mu.Unlock()
 	s.emit()
 	s.m.saveSession(s)
+	if err == nil {
+		s.sendQueuedIfIdle()
+	}
 	return err
 }
 
@@ -1288,10 +1322,14 @@ func (s *Session) start(ctx context.Context, mode string) error {
 			}
 		}
 		s.queueOpsLocked(s.tr.Reset())
+		// The agent replays the conversation as updates: history, not new
+		// activity (it would put a month-old thread at the top of the list).
+		s.replaying = true
 		s.mu.Unlock()
 		setup = acp.SessionSetup{}
 		err = conn.Call(cctx, "session/load", map[string]any{"sessionId": remoteID, "cwd": cwd, "mcpServers": []any{}}, &setup)
 		s.mu.Lock()
+		s.replaying = false
 		for _, it := range keep {
 			s.queueOpsLocked(s.tr.add(it))
 		}
@@ -1454,6 +1492,7 @@ func (s *Session) watchProc(p agentProc) {
 	perms := s.cancelPermsLocked()
 	s.agy = agyRunState{}
 	s.deferredDone, s.pendingTurnProgress = false, false
+	s.endClaudeTasksLocked()
 	if s.autoTurn {
 		// No prompt call will return for a turn Claude/agy started itself.
 		s.autoTurn = false
@@ -1489,6 +1528,7 @@ func (s *Session) watchProc(p agentProc) {
 	_ = perms // connection is gone; nothing to reply to
 	s.emit()
 	s.m.saveSession(s)
+	s.pushClaudeLive()
 	if notifyMsg != "" {
 		s.m.notify(Notification{SessionID: sid, Kind: "error", Title: firstNonEmpty(title, label+" session"), Body: notifyMsg})
 	}
@@ -1514,6 +1554,12 @@ func (s *Session) Hibernate() {
 	s.proc = nil
 	s.agy = agyRunState{}
 	s.deferredDone, s.pendingTurnProgress = false, false
+	// A turn the agent started itself has no prompt call to end it, and
+	// watchProc leaves a process it no longer owns alone: it ends here, as
+	// stopped, or the thread would show as working for good.
+	endAutoTurn := s.autoTurn
+	s.autoTurn, s.autoCancel = false, false
+	s.endClaudeTasksLocked()
 	perms := s.cancelPermsLocked()
 	s.mu.Unlock()
 	if stopping && lost != nil {
@@ -1527,8 +1573,12 @@ func (s *Session) Hibernate() {
 	if !stopping {
 		s.noteLost(lost)
 	}
+	if endAutoTurn && !stopping {
+		s.finishPrompt("", &acp.PromptResult{StopReason: "cancelled"}, nil)
+	}
 	s.emit()
 	s.m.saveSession(s)
+	s.pushClaudeLive()
 }
 
 // ---- prompting ----
@@ -1631,13 +1681,24 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 	if s.isClaude() {
 		ref = claude.NewUUID()
 	}
-	if busy && delivery == "queue" {
+	// Messages still queued while nothing runs (the turn before them was
+	// stopped, or failed) go first: the agent gets them in the order shown.
+	if (busy && delivery == "queue") || (!busy && len(s.meta.Queue) > 0) {
+		var next *QueuedPrompt
+		var gen uint64
+		if !busy {
+			s.cancelPendingAutoResumeLocked()
+			next, gen = s.takeQueuedLocked()
+		}
 		it, op := s.tr.AddUser(in.Text, shown, "queued")
 		it.Ref, it.From, it.Link = ref, in.From, in.Link
 		s.queueOpsLocked(op)
 		s.meta.Queue = append(s.meta.Queue, QueuedPrompt{ItemID: it.ID, Ref: ref, Blocks: blocks})
 		s.mu.Unlock()
 		s.emit()
+		if next != nil {
+			go s.runPrompt(next.ItemID, next.Ref, next.Blocks, gen)
+		}
 		return map[string]any{"queued": true, "itemId": it.ID}, nil
 	}
 	it, op := s.tr.AddUser(in.Text, shown, "sent")
@@ -1653,10 +1714,47 @@ func (s *Session) Prompt(in PromptInput) (map[string]any, error) {
 	s.promptSentLocked()
 	s.beginTurnLocked()
 	s.suggestion = ""
+	gen := s.stopGen
 	s.mu.Unlock()
 	s.emit()
-	go s.runPrompt(it.ID, ref, blocks)
+	go s.runPrompt(it.ID, ref, blocks, gen)
 	return map[string]any{"queued": false, "itemId": it.ID}, nil
+}
+
+// takeQueuedLocked takes the oldest queued message off the queue to be sent
+// now: the caller runs it (runPrompt) with the stop generation returned.
+func (s *Session) takeQueuedLocked() (*QueuedPrompt, uint64) {
+	q := s.meta.Queue[0]
+	s.meta.Queue = s.meta.Queue[1:]
+	s.queueOpsLocked(s.tr.MoveToEnd(q.ItemID)...)
+	if op, ok := s.tr.SetUserState(q.ItemID, "sent"); ok {
+		s.queueOpsLocked(op)
+	}
+	if s.inflight == 0 {
+		s.turnUserText = ""
+		if it := s.tr.Get(q.ItemID); it != nil {
+			s.turnUserText = it.Text
+		}
+		s.turnHitRateLimit, s.turnSawSyntheticError, s.turnHadRealOutput = false, false, false
+	}
+	s.promptSentLocked()
+	s.beginTurnLocked()
+	return &q, s.stopGen
+}
+
+// sendQueuedIfIdle sends the oldest queued message when nothing runs: a
+// message queued while the agent was starting (or loading a conversation)
+// has no turn whose end would send it.
+func (s *Session) sendQueuedIfIdle() {
+	s.mu.Lock()
+	if s.inflight > 0 || s.startWait != nil || s.proc == nil || len(s.meta.Queue) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	next, gen := s.takeQueuedLocked()
+	s.mu.Unlock()
+	s.emit()
+	go s.runPrompt(next.ItemID, next.Ref, next.Blocks, gen)
 }
 
 // promptSentLocked notes a prompt on its way to the agent.
@@ -1696,16 +1794,25 @@ func (s *Session) beginTurnLocked() {
 	s.stoppedBy = ""
 }
 
-func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock) {
+func (s *Session) runPrompt(itemID, ref string, blocks []acp.ContentBlock, gen uint64) {
 	ctx := context.Background()
+	// Stop pressed since this message was sent: until it reaches the agent
+	// there is no turn there to stop, so it is not sent at all.
+	stopped := func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.stopGen != gen
+	}
 	err := s.ensureLive(ctx, "")
 	var preRef, preSHA string
-	if err == nil {
+	if err == nil && !stopped() {
 		preRef, preSHA = s.capturePreCheckpoint(ctx)
 	}
 	var res acp.PromptResult
 	agentNote := ""
-	if err == nil {
+	if err == nil && stopped() {
+		res.StopReason = "cancelled"
+	} else if err == nil {
 		s.mu.Lock()
 		p := s.proc
 		id := s.meta.ID
@@ -1764,6 +1871,12 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 	// The daemon is stopping and closed the agent itself. That this turn was cut
 	// off is written down (meta.Interrupted) and said at the next start.
 	cutByStop := exited && s.m != nil && s.m.stopping.Load()
+	if exited && !cutByStop && s.closing {
+		// The process was stopped on purpose (Stop, archive, low priority…)
+		// while it worked on this message: the turn was stopped, the agent
+		// did not crash.
+		err, res = nil, &acp.PromptResult{StopReason: "cancelled"}
+	}
 	if it := s.tr.Get(itemID); it != nil && (it.State == "sent" || it.State == "delivered") {
 		st := ""
 		// A message the agent had started on does not become "not delivered"
@@ -1806,7 +1919,7 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 		if s.isClaude() && res.StopReason != "cancelled" {
 			// The conversation now continues from the new messages.
 			s.meta.ResumeAt, s.meta.ForkOf = "", ""
-			if s.meta.Turns == 1 && !s.meta.TitleLocked && (s.meta.Title == "" || s.meta.Title == "New session") {
+			if s.meta.Turns == 1 && !s.meta.TitleLocked && (s.meta.Title == "" || s.meta.Title == "New session" || s.meta.TitleAuto) {
 				go s.autoTitle(s.firstUserTextLocked())
 			}
 		}
@@ -1837,8 +1950,9 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 		s.inflight = 0
 	}
 	var next *QueuedPrompt
+	var nextGen uint64
 	if s.inflight == 0 {
-		perms := s.cancelPermsLocked()
+		perms := s.cancelTurnPermsLocked()
 		go replyCancelled(perms)
 		s.meta.Attention = s.computeAttentionLocked()
 		s.meta.LastText = s.lastAgentTextLocked()
@@ -1880,14 +1994,7 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 			s.deferredDone, s.pendingTurnProgress = false, false
 		}
 		if len(s.meta.Queue) > 0 && !cancelled && s.proc != nil {
-			q := s.meta.Queue[0]
-			s.meta.Queue = s.meta.Queue[1:]
-			next = &q
-			if op, ok := s.tr.SetUserState(q.ItemID, "sent"); ok {
-				s.queueOpsLocked(op)
-			}
-			s.promptSentLocked()
-			s.beginTurnLocked()
+			next, nextGen = s.takeQueuedLocked()
 			notifyKind = "" // the agent continues with the queued message
 			s.deferredDone, s.pendingTurnProgress = false, false
 		}
@@ -1907,7 +2014,7 @@ func (s *Session) finishPromptWithCheckpoint(itemID string, res *acp.PromptResul
 		s.m.notify(Notification{SessionID: sid, Kind: notifyKind, Title: firstNonEmpty(title, label+" session"), Body: notifyBody})
 	}
 	if next != nil {
-		go s.runPrompt(next.ItemID, next.Ref, next.Blocks)
+		go s.runPrompt(next.ItemID, next.Ref, next.Blocks, nextGen)
 	} else if agyPrompt {
 		s.agyStillRunning()
 	}
@@ -1979,6 +2086,7 @@ func (s *Session) CancelBy(name string) error {
 func (s *Session) cancel(by string) error {
 	s.mu.Lock()
 	s.stoppedBy = by
+	s.stopGen++ // messages on their way that the agent hasn't got yet stay unsent
 	p := s.proc
 	id := s.meta.ID
 	if s.autoTurn {
@@ -2031,14 +2139,16 @@ func (s *Session) QueueAction(itemID, action, text string) error {
 		return nil
 	case "send":
 		s.meta.Queue = append(s.meta.Queue[:idx], s.meta.Queue[idx+1:]...)
+		s.queueOpsLocked(s.tr.MoveToEnd(itemID)...)
 		if op, ok := s.tr.SetUserState(itemID, "sent"); ok {
 			s.queueOpsLocked(op)
 		}
 		s.promptSentLocked()
 		s.beginTurnLocked()
+		gen := s.stopGen
 		s.mu.Unlock()
 		s.emit()
-		go s.runPrompt(q.ItemID, q.Ref, q.Blocks)
+		go s.runPrompt(q.ItemID, q.Ref, q.Blocks, gen)
 		return nil
 	}
 	s.mu.Unlock()
@@ -2374,6 +2484,41 @@ func decodeB64(data string) ([]byte, error) {
 		data = data[i+1:]
 	}
 	return base64.StdEncoding.DecodeString(data)
+}
+
+// endClaudeTasksLocked marks Claude's background tasks and subagents stopped
+// when its process ends: no event of the dead process will say so, and a task
+// still "running" would turn every later "done" into "Progress update", keep
+// the thread from sleeping and list work in the Live panel that isn't running.
+// The status (e.g. "compacting") went with the process too.
+func (s *Session) endClaudeTasksLocked() {
+	end := now()
+	changed := false
+	for i := range s.tasks {
+		if strings.EqualFold(s.tasks[i].Status, "running") {
+			s.tasks[i].Status = "stopped"
+			if s.tasks[i].End == 0 {
+				s.tasks[i].End = end
+			}
+			changed = true
+		}
+	}
+	if changed {
+		s.scheduleSaveLocked()
+	}
+	s.status = ""
+}
+
+// pushClaudeLive sends a Claude thread's Live panel to the apps watching it.
+func (s *Session) pushClaudeLive() {
+	if s.m == nil || !s.isClaudeSafe() {
+		return
+	}
+	id := s.ID()
+	if id == "" || !s.m.hub.HasSubscribers(id) {
+		return
+	}
+	s.m.hub.ToSubscribers(id, "session.live", map[string]any{"id": id, "live": s.m.claudeLive(s)})
 }
 
 func (s *Session) hasClaudeBackgroundWorkLocked() bool {

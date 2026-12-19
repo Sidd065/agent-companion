@@ -674,7 +674,14 @@ func (a *Agent) handleSessionOpen(ctx context.Context, kind, sessionID, cwd stri
 			Model  string `json:"model"`
 		}
 		if err := p.Conn().Call(ctx, "thread/resume", req, &r); err != nil {
-			// If thread was never persisted yet, start fresh.
+			// Codex keeps this conversation but could not open it now (a
+			// timeout, a provider or model it refused…): say so. A new
+			// conversation in its place would silently lose all of it, and
+			// the thread would stay pointed at the new one for good.
+			if a.savedThread(sessionID) {
+				return nil, fmt.Errorf("Codex could not reopen this conversation: %w", err)
+			}
+			// Never saved (no message had been sent yet): start it now.
 			if err2 := startFresh(); err2 != nil {
 				return nil, err
 			}
@@ -888,6 +895,11 @@ func (a *Agent) handleSetModel(ctx context.Context, rawWant string) (any, error)
 						resumeReq["modelProvider"] = "openrouter"
 					}
 					if err := newProc.Conn().Call(ctx, "thread/resume", resumeReq, nil); err != nil {
+						if a.savedThread(sid) {
+							// Keep the conversation: no new one in its place
+							// (see handleSessionOpen).
+							return nil, fmt.Errorf("Codex could not reopen this conversation with %s: %w", firstNonEmpty(dispModel, want), err)
+						}
 						startReq := map[string]any{
 							"cwd":                   cwd,
 							"approvalPolicy":        approval,
@@ -1247,20 +1259,53 @@ func (a *Agent) handleCompact(ctx context.Context) (*acp.PromptResult, error) {
 		_ = a.agent.Notify("_agentc/status", map[string]any{"status": ""})
 	}()
 
-	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	if err := p.Conn().Call(cctx, "thread/compact/start", map[string]any{"threadId": sid}, nil); err != nil {
+	startCtx, cancelStart := context.WithTimeout(ctx, 60*time.Second)
+	defer cancelStart()
+	if err := p.Conn().Call(startCtx, "thread/compact/start", map[string]any{"threadId": sid}, nil); err != nil {
+		a.dropCompactWaiter(waitCh)
 		return nil, err
 	}
+	// A long conversation can take minutes to summarize.
+	waitCtx, cancelWait := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancelWait()
+	text := "Conversation context compacted."
 	select {
 	case <-waitCh:
-	case <-cctx.Done():
+	case <-waitCtx.Done():
+		a.dropCompactWaiter(waitCh)
+		if ctx.Err() != nil {
+			return &acp.PromptResult{StopReason: "cancelled"}, nil
+		}
+		// Only Codex saying so means it happened.
+		text = "Compacting hasn't finished after 5 minutes, so the conversation may not be compacted yet."
 	}
 	a.emitSessionUpdate(map[string]any{
 		"sessionUpdate": "agent_message_chunk",
-		"content":       map[string]any{"type": "text", "text": "Conversation context compacted."},
+		"content":       map[string]any{"type": "text", "text": text},
 	})
 	return &acp.PromptResult{StopReason: "end_turn"}, nil
+}
+
+// savedThread reports whether Codex keeps a saved copy of conversation id
+// (not archived) where this agent's Codex looks for it.
+func (a *Agent) savedThread(id string) bool {
+	if strings.TrimSpace(id) == "" || a.o.Ephemeral {
+		return false
+	}
+	_, archived, ok := FindRolloutPath(id, a.o.CodexHome)
+	return ok && !archived
+}
+
+// dropCompactWaiter forgets a compaction waiter that stopped waiting.
+func (a *Agent) dropCompactWaiter(ch chan struct{}) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, w := range a.compactWaiters {
+		if w == ch {
+			a.compactWaiters = append(a.compactWaiters[:i], a.compactWaiters[i+1:]...)
+			return
+		}
+	}
 }
 
 func (a *Agent) handleLiveFork(ctx context.Context, beforeTurnID, cwd string) (*Thread, error) {

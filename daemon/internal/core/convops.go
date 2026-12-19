@@ -430,12 +430,11 @@ func (m *Manager) Delete(ctx context.Context, id string) error {
 		s.stopTimers()
 		s.mu.Lock()
 		cwd = s.meta.Cwd
-		s.removed = true
 		s.mu.Unlock()
+		m.dropSaved(s)
 		m.mu.Lock()
 		delete(m.sessions, id)
 		m.mu.Unlock()
-		_ = os.Remove(m.sessionFile(id))
 		_ = os.RemoveAll(m.attachmentDir(id))
 	}
 	if cwd != "" {

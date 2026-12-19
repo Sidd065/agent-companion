@@ -10,7 +10,6 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1020,11 +1019,6 @@ func (a *Agent) onAssistant(raw json.RawMessage) {
 				a.update(map[string]any{"sessionUpdate": "plan", "entries": TodosToPlan(input)})
 				continue
 			}
-			if b.Name == "EnterPlanMode" {
-				a.mu.Lock()
-				a.mode = "plan"
-				a.mu.Unlock()
-			}
 			ti := DescribeTool(b.Name, input, cwd)
 			u := map[string]any{"sessionUpdate": "tool_call", "toolCallId": b.ID, "name": b.Name, "title": ti.Title,
 				"kind": ti.Kind, "status": "in_progress", "rawInput": input}
@@ -1118,6 +1112,17 @@ func (a *Agent) onUser(raw json.RawMessage) {
 			u["content"] = content
 		}
 		a.update(u)
+		if ts.name == "EnterPlanMode" && !b.IsError {
+			// Claude went into plan mode itself: the apps show it, as they
+			// do when it leaves (system/init then reports the same mode).
+			a.mu.Lock()
+			changed := a.mode != "plan"
+			a.mode = "plan"
+			a.mu.Unlock()
+			if changed {
+				a.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+			}
+		}
 		if ts.name == "ExitPlanMode" && !b.IsError {
 			a.mu.Lock()
 			if a.mode == "plan" {
@@ -1487,10 +1492,19 @@ func (a *Agent) tasksLocked() []Task {
 			out = append(out, *t)
 		}
 	}
-	// Keep the list bounded: drop the oldest finished entries.
-	if len(out) > 60 {
-		sort.SliceStable(out, func(i, j int) bool { return out[i].Status == "running" && out[j].Status != "running" })
-		out = out[:60]
+	// Keep the list bounded: drop the oldest finished entries (the list is
+	// oldest first); running ones always stay.
+	const keep = 60
+	if drop := len(out) - keep; drop > 0 {
+		kept := out[:0]
+		for _, t := range out {
+			if drop > 0 && t.Status != "running" {
+				drop--
+				continue
+			}
+			kept = append(kept, t)
+		}
+		out = kept
 	}
 	return out
 }

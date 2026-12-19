@@ -925,7 +925,7 @@ func (m *Manager) openCodex(ctx context.Context, h *HistEntry, flags *Flags) (*S
 		s.replaying = false
 		s.meta.NeedsReload = false
 		if thr.Name != nil && *thr.Name != "" {
-			s.meta.Title = *thr.Name
+			s.meta.Title, s.meta.TitleAuto = *thr.Name, false
 		}
 		if thr.ModelProvider != "" && (flags == nil || flags.Provider == "") && s.meta.Provider == "" {
 			s.meta.Provider = strings.ToLower(strings.TrimSpace(thr.ModelProvider))
@@ -1398,12 +1398,11 @@ func (m *Manager) deleteCodex(ctx context.Context, id string) error {
 		s.stopTimers()
 		s.mu.Lock()
 		cwd = s.meta.Cwd
-		s.removed = true
 		s.mu.Unlock()
+		m.dropSaved(s)
 		m.mu.Lock()
 		delete(m.sessions, id)
 		m.mu.Unlock()
-		_ = os.Remove(m.sessionFile(id))
 		_ = os.RemoveAll(m.attachmentDir(id))
 	}
 	if cwd != "" {

@@ -448,8 +448,33 @@ func (m *Manager) claudeFollowLoop() {
 				continue
 			}
 			s.followClaude()
+			s.noteLiveElse()
 		}
 	}
+}
+
+// noteLiveElse tells the apps when the conversation opens or closes in a
+// Claude Code process outside agentc (a terminal on the computer): until
+// then they would go on saying "close it there to continue here".
+func (s *Session) noteLiveElse() {
+	s.mu.Lock()
+	if s.proc != nil {
+		s.mu.Unlock()
+		return
+	}
+	id, prev := s.meta.ID, s.liveElse
+	s.mu.Unlock()
+	cur := ""
+	if ls, ok := s.m.claudeLiveCached()[id]; ok {
+		cur = firstNonEmpty(ls.Status, "running")
+	}
+	if cur == prev {
+		return
+	}
+	s.mu.Lock()
+	s.liveElse = cur
+	s.mu.Unlock()
+	s.emit()
 }
 
 // ---- history ----
@@ -1188,13 +1213,10 @@ func (m *Manager) deleteClaude(id string) error {
 	if s := m.Get(id); s != nil {
 		s.Hibernate()
 		s.stopTimers()
-		s.mu.Lock()
-		s.removed = true
-		s.mu.Unlock()
+		m.dropSaved(s)
 		m.mu.Lock()
 		delete(m.sessions, id)
 		m.mu.Unlock()
-		_ = os.Remove(m.sessionFile(id))
 		_ = os.RemoveAll(m.attachmentDir(id))
 	}
 	if pathErr != nil && cwd != "" {
@@ -1455,11 +1477,11 @@ func (s *Session) autoTitle(desc string) {
 	}
 	title := strings.TrimSpace(r.Title)
 	s.mu.Lock()
-	if s.meta.TitleLocked || (s.meta.Title != "" && s.meta.Title != "New session") {
+	if s.meta.TitleLocked || (s.meta.Title != "" && s.meta.Title != "New session" && !s.meta.TitleAuto) {
 		s.mu.Unlock()
 		return
 	}
-	s.meta.Title = title
+	s.meta.Title, s.meta.TitleAuto = title, false
 	s.mu.Unlock()
 	if _, err := a.Control(ctx, "rename_session", map[string]any{"title": title}); err != nil {
 		log.Printf("session %s: save title: %v", s.ID(), err)
