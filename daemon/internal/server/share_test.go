@@ -111,6 +111,11 @@ func newShareHarness(t *testing.T, page bool) *shareHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The daemon writes down when a device was last seen as the device's connection ends, which here is a
+	// moment after the test's last step: t.TempDir() then fails, its folder gaining a file while it is removed.
+	// Written here instead, after the cleanups below have closed the connections and stopped the daemon, it is
+	// not written again (nothing new was seen).
+	t.Cleanup(devs.Flush)
 	mgr := core.NewManager(core.Config{
 		AgyPath: "nonexistent-agy-for-test", ClaudePath: "nonexistent-claude-for-test",
 		StateDir: stateDir, ConfigDir: filepath.Join(tmp, "config"), WorktreeDir: filepath.Join(tmp, "worktrees"), HomeDir: tmp,

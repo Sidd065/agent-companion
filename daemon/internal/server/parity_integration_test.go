@@ -141,6 +141,9 @@ func TestDaemonParityEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Last of the deferred calls: see newShareHarness (when a device was last seen, written as its connection
+	// ends, would otherwise land in the folder t.TempDir() is removing).
+	defer devs.Flush()
 	hub := core.NewHub()
 	mgr := core.NewManager(core.Config{
 		AgyPath:     "nonexistent-agy-for-test",
