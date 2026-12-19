@@ -106,6 +106,7 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
   // Each thread gets its own timeline instance, so scroll position and
   // expanded sections belong to the thread and are not inherited by the next one.
   // The info card and the limit banner are per thread too: nothing of the previous thread shows in them.
+  // (Siblings, so each has a key of its own: with one key shared, React kept the old ones beside the new.)
   const timelineKey = `${activeHost.creds.id}:${activeSession.id}`;
 
   // Until the host has sent the messages, an empty timeline says what it is waiting for, not "No messages yet".
@@ -123,7 +124,7 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
   return (
     <div data-testid="thread-view" className="flex-1 flex flex-col min-h-0 min-w-0">
       {infoCardOpen && (
-        <ThreadInfoCard key={timelineKey} hostId={hostId} session={activeSession} detail={activeDetail} />
+        <ThreadInfoCard key={`info:${timelineKey}`} hostId={hostId} session={activeSession} detail={activeDetail} />
       )}
 
       {/* In-Thread Find Bar (Ctrl+F) */}
@@ -178,7 +179,7 @@ export const ThreadView: React.FC<Props> = ({ findSignal = 0, openModelPickerSig
         </div>
       )}
 
-      <ClaudeLimitBanner key={timelineKey} hostId={hostId} session={activeSession} />
+      <ClaudeLimitBanner key={`limit:${timelineKey}`} hostId={hostId} session={activeSession} />
 
       <Timeline
         key={timelineKey}
