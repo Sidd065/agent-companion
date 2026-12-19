@@ -115,6 +115,8 @@ export interface ServerEventMap {
   'session.changed': SessionSummary;
   'session.removed': { id: string };
   'sessions.invalidate': { id?: string };
+  /** What is in Recently deleted changed (capability "trash"): ask trash.list again. */
+  'trash.changed': { id?: string };
   'session.snapshot': { id: string; session: SessionDetail; seq: number; items: TranscriptItem[] };
   'session.delta': { id: string; session: SessionDetail; seq: number; ops: TranscriptOp[] };
   'session.ops': { id: string; ops: TranscriptOp[] };

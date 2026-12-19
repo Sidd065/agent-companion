@@ -98,14 +98,11 @@ func (m *Manager) isAgyID(id string) bool {
 	if m.isClaudeID(id) || m.isCodexID(id) {
 		return false
 	}
-	agyDir := m.cfg.AgyDataDir
-	if agyDir == "" && m.cfg.HomeDir != "" {
-		agyDir = filepath.Join(m.cfg.HomeDir, ".gemini", "antigravity")
-	}
-	if agyDir == "" {
+	f := m.agyConversationFile(id)
+	if f == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(agyDir, "conversations", id+".db"))
+	_, err := os.Stat(f)
 	return err == nil
 }
 

@@ -468,6 +468,16 @@ func AppendTitle(path, id, title string) error {
 	return err
 }
 
+// SessionFiles are where a conversation with transcript path keeps itself:
+// the transcript, the transcripts set aside by rewinding to the first
+// message, and its sidecar directory. Not all of them need be there.
+func SessionFiles(path string) []string {
+	out := []string{path}
+	old, _ := filepath.Glob(path + ".rewound-*")
+	out = append(out, old...)
+	return append(out, strings.TrimSuffix(path, ".jsonl"))
+}
+
 // DeleteSession removes a transcript and its sidecar directory.
 func DeleteSession(path string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

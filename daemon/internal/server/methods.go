@@ -429,6 +429,36 @@ func (s *Server) registerMethods() {
 		in, _ := bind[idParam](p)
 		return map[string]any{"ok": true}, s.Mgr.Delete(ctx, in.ID)
 	}
+	// Deleted threads, which can be restored for a while (core/trash.go).
+	m["trash.list"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		return trashList(s.Mgr), nil
+	}
+	m["trash.restore"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, _ := bind[idParam](p)
+		sum, err := s.Mgr.RestoreTrash(ctx, in.ID)
+		if err != nil {
+			return nil, err
+		}
+		res := map[string]any{"ok": true}
+		if sum != nil {
+			res["session"] = sum
+		}
+		return res, nil
+	}
+	m["trash.purge"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
+		in, _ := bind[struct {
+			ID  string `json:"id"`
+			All bool   `json:"all"`
+		}](p)
+		if in.All {
+			n, err := s.Mgr.EmptyTrash(ctx)
+			return map[string]any{"ok": err == nil, "purged": n}, err
+		}
+		if in.ID == "" {
+			return nil, errors.New("which thread? give its id, or all")
+		}
+		return map[string]any{"ok": true, "purged": 1}, s.Mgr.PurgeTrash(ctx, in.ID)
+	}
 	m["session.fork"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
 			ID     string `json:"id"`

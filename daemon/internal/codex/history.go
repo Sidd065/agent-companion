@@ -108,6 +108,38 @@ func FindRolloutPath(id string, codexHomes ...string) (path string, archived boo
 	return "", false, false
 }
 
+// RolloutPaths lists every rollout file of thread id in the given Codex home
+// directories, active and archived ones.
+func RolloutPaths(id string, codexHomes ...string) []string {
+	id = strings.TrimSpace(id)
+	if id == "" || strings.ContainsAny(id, "/\\") || strings.Contains(id, "..") {
+		return nil
+	}
+	wantSuffix := "-" + strings.ToLower(id) + ".jsonl"
+	exactName := strings.ToLower(id) + ".jsonl"
+	var out []string
+	seen := map[string]bool{}
+	for _, home := range codexHomes {
+		if strings.TrimSpace(home) == "" {
+			continue
+		}
+		for _, sub := range []string{"sessions", "archived_sessions"} {
+			_ = filepath.WalkDir(filepath.Join(home, sub), func(p string, d fs.DirEntry, err error) error {
+				if err != nil || d.IsDir() {
+					return nil
+				}
+				low := strings.ToLower(d.Name())
+				if (strings.HasSuffix(low, wantSuffix) || low == exactName) && !seen[filepath.Clean(p)] {
+					seen[filepath.Clean(p)] = true
+					out = append(out, p)
+				}
+				return nil
+			})
+		}
+	}
+	return out
+}
+
 // HasThread reports whether thread id exists in any of the given Codex home directories.
 func HasThread(id string, codexHomes ...string) bool {
 	_, _, ok := FindRolloutPath(id, codexHomes...)

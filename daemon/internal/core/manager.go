@@ -127,6 +127,11 @@ type Manager struct {
 	// for the next start (interrupted: the threads it has to tell about).
 	stopping    atomic.Bool
 	interrupted []string
+	// trash: the deleted threads that can still be restored, by id (trash.go).
+	// trashOp: one move into or out of the trash at a time.
+	trashMu sync.Mutex
+	trash   map[string]*trashRecord
+	trashOp sync.Mutex
 	// Parity subsystems (Projects, Git/Worktrees, Providers, Usage, Scheduler).
 	Projects          *projects.Store
 	Git               *gitops.Service
@@ -183,6 +188,7 @@ func NewManager(cfg Config, hub *Hub) *Manager {
 		log.Printf("scheduler: %v", err)
 	}
 	m.Shares = OpenShares(filepath.Join(cfg.StateDir, "shares.json"))
+	m.loadTrash()
 	m.loadSessions()
 	go m.janitor()
 	go m.liveLoop()
@@ -242,27 +248,7 @@ func (m *Manager) loadSessions() {
 			log.Printf("skip corrupt session file %s: %v", f, err)
 			continue
 		}
-		for _, it := range ss.Items {
-			if it.Kind == "user" && (it.State == "sent" || it.State == "delivered") {
-				it.State = ""
-			}
-			if it.Kind == "perm" && it.State == "pending" {
-				it.State = "cancelled"
-			}
-		}
-		ss.Meta.LastError = ""
-		if m.isClaudeAgent(ss.Meta.Agent) {
-			claude.RelabelDefaultModel(ss.Meta.Models)
-		}
-		for i := range ss.Meta.Asides {
-			if ss.Meta.Asides[i].State == "pending" {
-				ss.Meta.Asides[i].State, ss.Meta.Asides[i].Error = "failed", "Interrupted: agentc restarted before Claude answered."
-			}
-		}
-		compacted := compactToolDiffs(ss.Items)
-		s := newSession(m, ss.Meta)
-		s.tr.LoadItems(ss.Items, ss.Seq)
-		s.lastActivity = time.UnixMilli(ss.Meta.UpdatedAt)
+		s, compacted := m.sessionFromSaved(&ss)
 		m.sessions[ss.Meta.ID] = s
 		s.restoreAutoResumeTimer()
 		// What the last stop cut off here goes into the thread now, and to the
@@ -277,6 +263,35 @@ func (m *Manager) loadSessions() {
 		}
 	}
 	log.Printf("loaded %d sessions from %s", len(m.sessions), m.cfg.StateDir)
+}
+
+// sessionFromSaved makes a session of what was saved of it. Nothing that was
+// in flight when it was saved is anymore: messages being sent, prompts and
+// side questions waiting for an answer. It says whether it changed the
+// transcript (compacted diffs), which the file should then get too.
+func (m *Manager) sessionFromSaved(ss *savedSession) (*Session, bool) {
+	for _, it := range ss.Items {
+		if it.Kind == "user" && (it.State == "sent" || it.State == "delivered") {
+			it.State = ""
+		}
+		if it.Kind == "perm" && it.State == "pending" {
+			it.State = "cancelled"
+		}
+	}
+	ss.Meta.LastError = ""
+	if m.isClaudeAgent(ss.Meta.Agent) {
+		claude.RelabelDefaultModel(ss.Meta.Models)
+	}
+	for i := range ss.Meta.Asides {
+		if ss.Meta.Asides[i].State == "pending" {
+			ss.Meta.Asides[i].State, ss.Meta.Asides[i].Error = "failed", "Interrupted: agentc restarted before Claude answered."
+		}
+	}
+	compacted := compactToolDiffs(ss.Items)
+	s := newSession(m, ss.Meta)
+	s.tr.LoadItems(ss.Items, ss.Seq)
+	s.lastActivity = time.UnixMilli(ss.Meta.UpdatedAt)
+	return s, compacted
 }
 
 func (m *Manager) saveSession(s *Session) {
@@ -794,6 +809,17 @@ func (m *Manager) History(ctx context.Context, force bool) []HistEntry {
 			continue // deleted
 		}
 		out = append(out, *e)
+	}
+	// Deleted ones that can still be restored (an agy thread stays in
+	// Antigravity's store until it is purged).
+	if trashed := m.trashedIDs(); len(trashed) > 0 {
+		kept := out[:0]
+		for _, e := range out {
+			if !trashed[e.ID] {
+				kept = append(kept, e)
+			}
+		}
+		out = kept
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
 	m.histMu.Lock()
@@ -1484,6 +1510,7 @@ func (m *Manager) janitor() {
 		if time.Since(lastPrune) > 6*time.Hour {
 			lastPrune = time.Now()
 			m.pruneLogs()
+			go m.expireTrash(context.Background())
 		}
 	}
 }

@@ -472,6 +472,8 @@ func main() {
 		os.Exit(devicesCmd(args[1:]))
 	case "share", "shares":
 		os.Exit(shareCmd(args[1:]))
+	case "trash", "deleted":
+		os.Exit(trashCmd(args[1:]))
 	case "tunnel":
 		os.Exit(tunnelCmd(args[1:]))
 	case "config":
@@ -507,6 +509,9 @@ usage:
                                      not paired: to read, or with --send to write to it (ask: each
                                      message waits for you; direct: it goes to the agent)
   agentc share list | revoke ID      list the links, or end one
+  agentc trash                       list deleted threads; each can be restored for 30 days
+  agentc trash restore ID | purge ID|--all
+                                     put a deleted thread back, or delete it (or all of them) for good
   agentc tunnel [status|auth|quick|clear-auth|reload|stop]
                                      configure static Cloudflare tunnels (with free quick-tunnel fallback)
   agentc serve [--listen ADDR] [--openrouter-api-key KEY] [--openrouter-api-key-file FILE] [--codex-path PATH]
@@ -1428,6 +1433,84 @@ func shareCmd(args []string) int {
 	}
 	fmt.Fprintf(os.Stderr, "End it with: agentc share revoke %v\n", out["id"])
 	return 0
+}
+
+func trashCmd(args []string) int {
+	if len(args) == 0 || args[0] == "list" || args[0] == "ls" {
+		var out struct {
+			Items []map[string]any `json:"items"`
+			Days  int              `json:"days"`
+		}
+		if err := localGet("/local/trash", &out); err != nil {
+			return notRunning(err)
+		}
+		if len(out.Items) == 0 {
+			fmt.Printf("no deleted threads (a deleted thread can be restored for %d days)\n", out.Days)
+			return 0
+		}
+		at := func(v any) string {
+			if ms := int64(toF(v)); ms > 0 {
+				return time.UnixMilli(ms).Format("2006-01-02 15:04")
+			}
+			return "-"
+		}
+		clip := func(s string, n int) string {
+			s = strings.Join(strings.Fields(s), " ")
+			if r := []rune(s); len(r) > n {
+				return string(r[:n-1]) + "…"
+			}
+			return s
+		}
+		tw := tabwriter.NewWriter(os.Stdout, 0, 2, 2, ' ', 0)
+		fmt.Fprintln(tw, "ID\tTITLE\tAGENT\tDELETED\tGONE FOR GOOD\tSIZE\tNOTE")
+		for _, it := range out.Items {
+			size := fmt.Sprintf("%.1f MB", toF(it["size"])/1e6)
+			if toF(it["size"]) < 1e5 {
+				size = fmt.Sprintf("%.0f kB", toF(it["size"])/1e3)
+			}
+			note := clip(fmt.Sprint(firstNonNil(it["note"], "")), 40)
+			fmt.Fprintf(tw, "%v\t%s\t%v\t%s\t%s\t%s\t%s\n", it["id"], clip(fmt.Sprint(it["title"]), 48), it["agent"],
+				at(it["deletedAt"]), at(it["expiresAt"]), size, firstNonEmpty(note, "-"))
+		}
+		tw.Flush()
+		fmt.Fprintln(os.Stderr, "\nagentc trash restore ID puts one back; agentc trash purge ID (or --all) deletes for good")
+		return 0
+	}
+	if len(args) < 2 {
+		fmt.Fprintln(os.Stderr, "usage: agentc trash restore ID | agentc trash purge ID|--all   (the ids: agentc trash)")
+		return 2
+	}
+	var out map[string]any
+	switch args[0] {
+	case "restore", "undelete":
+		code, err := localPost("/local/trash/restore", map[string]any{"id": args[1]}, &out)
+		if err != nil {
+			return notRunning(err)
+		}
+		if code != 200 {
+			fmt.Fprintln(os.Stderr, out["error"])
+			return 1
+		}
+		fmt.Println("restored", args[1])
+		return 0
+	case "purge", "rm", "delete":
+		body := map[string]any{"id": args[1]}
+		if args[1] == "--all" || args[1] == "all" {
+			body = map[string]any{"all": true}
+		}
+		code, err := localPost("/local/trash/purge", body, &out)
+		if err != nil {
+			return notRunning(err)
+		}
+		if code != 200 {
+			fmt.Fprintln(os.Stderr, out["error"])
+			return 1
+		}
+		fmt.Printf("deleted for good: %v\n", out["purged"])
+		return 0
+	}
+	fmt.Fprintf(os.Stderr, "unknown: agentc trash %s (list, restore ID, purge ID|--all)\n", args[0])
+	return 2
 }
 
 func firstNonNil(v ...any) any {

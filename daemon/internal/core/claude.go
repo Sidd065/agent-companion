@@ -1193,41 +1193,37 @@ func (m *Manager) setFlagClaude(id, flag string, on bool) error {
 	return fmt.Errorf("unknown flag %q", flag)
 }
 
-func (m *Manager) deleteClaude(id string) error {
+// deleteClaude moves a Claude conversation to the trash: agentc's thread and
+// Claude's transcript with what it keeps beside it.
+func (m *Manager) deleteClaude(ctx context.Context, id string) error {
 	if live := m.claudeLiveElsewhere(id); live != nil {
 		return fmt.Errorf("this conversation is open in another Claude Code process (pid %d); close it there first", live.Pid)
 	}
-	cwd := ""
-	if s := m.Get(id); s != nil {
+	s := m.Get(id)
+	cwd, dir := "", m.claudeDefaultDir()
+	if s != nil {
 		s.mu.Lock()
 		cwd = s.meta.Cwd
-		s.mu.Unlock()
-	}
-	path, pathErr := m.claudeTranscript(id, cwd)
-	dir := m.claudeDefaultDir()
-	if s := m.Get(id); s != nil {
-		s.mu.Lock()
 		dir = m.claudeAccount(s.meta.Agent).Dir
 		s.mu.Unlock()
 	}
-	if s := m.Get(id); s != nil {
+	path, pathErr := m.claudeTranscript(id, cwd)
+	if s != nil {
 		s.Hibernate()
 		s.stopTimers()
-		m.dropSaved(s)
-		m.mu.Lock()
-		delete(m.sessions, id)
-		m.mu.Unlock()
-		_ = os.RemoveAll(m.attachmentDir(id))
 	}
 	if pathErr != nil && cwd != "" {
 		// No live transcript (rewound to the first message, or never saved):
-		// still clear what it left in its project folder.
+		// still take what it left in its project folder.
 		path, pathErr = filepath.Join(dir, "projects", claude.SanitizePath(cwd), id+".jsonl"), nil
 	}
+	var files []string
 	if pathErr == nil {
-		if err := claude.DeleteSession(path); err != nil {
-			return err
-		}
+		files = claude.SessionFiles(path)
+	}
+	plan := trashPlan{id: id, s: s, agent: "claude", files: files, claudePinned: m.claudeAnnotations()[id].Pinned}
+	if err := m.moveToTrash(ctx, plan); err != nil {
+		return err
 	}
 	_ = m.setClaudePinned(id, false)
 	m.invalidateHistory()

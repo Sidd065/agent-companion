@@ -63,6 +63,7 @@ var exportedTypes = []namedType{
 	{"TranscriptItem", reflect.TypeOf(core.Item{})},
 	{"TranscriptOp", reflect.TypeOf(core.Op{})},
 	{"SessionSummary", reflect.TypeOf(core.Summary{})},
+	{"TrashItem", reflect.TypeOf(core.TrashItem{})},
 	{"SessionDetail", reflect.TypeOf(core.Detail{})},
 	{"SessionFlags", reflect.TypeOf(core.Flags{})},
 	{"CreateSessionParams", reflect.TypeOf(core.CreateParams{})},

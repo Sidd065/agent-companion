@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"agentc/internal/acp"
-	"agentc/internal/checkpoints"
 	"agentc/internal/lsapi"
 )
 
@@ -415,37 +414,29 @@ func (m *Manager) SetFlag(ctx context.Context, id, flag string, on bool) error {
 	return nil
 }
 
-// Delete permanently deletes a conversation from agy.
+// Delete deletes a conversation: it goes to the trash, from where it can be
+// restored for TrashRetention (trash.go).
 func (m *Manager) Delete(ctx context.Context, id string) error {
+	m.trashOp.Lock()
+	defer m.trashOp.Unlock()
+	if m.trashed(id) != nil {
+		return nil // deleted already
+	}
 	if m.isClaudeID(id) {
-		return m.deleteClaude(id)
+		return m.deleteClaude(ctx, id)
 	}
 	if m.isCodexID(id) {
 		return m.deleteCodex(ctx, id)
 	}
 	wasAgy := m.isAgyID(id)
-	var cwd string
-	if s := m.Get(id); s != nil {
+	s := m.Get(id)
+	if s != nil {
 		s.Hibernate()
 		s.stopTimers()
-		s.mu.Lock()
-		cwd = s.meta.Cwd
-		s.mu.Unlock()
-		m.dropSaved(s)
-		m.mu.Lock()
-		delete(m.sessions, id)
-		m.mu.Unlock()
-		_ = os.RemoveAll(m.attachmentDir(id))
 	}
-	if cwd != "" {
-		checkpoints.Cleanup(ctx, cwd, id)
-	}
-	if wasAgy {
-		ls, err := m.UtilityLS(ctx)
-		if err != nil {
-			return err
-		}
-		if err := ls.Call(ctx, "DeleteCascadeTrajectory", map[string]any{"cascadeId": id}, nil); err != nil {
+	// Antigravity keeps its conversation until the trash is emptied of it.
+	if s != nil || wasAgy {
+		if err := m.moveToTrash(ctx, trashPlan{id: id, s: s, agent: "agy", agy: wasAgy}); err != nil {
 			return err
 		}
 	}

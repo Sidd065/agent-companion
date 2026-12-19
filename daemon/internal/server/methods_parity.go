@@ -70,6 +70,9 @@ var Capabilities = []string{
 	// claude.accounts and claude.addAccount; threads run as one of them, and
 	// term.create kind "claude-login" signs one in.
 	"claude.accounts",
+	// A deleted thread can be restored for 30 days: trash.list, trash.restore
+	// and trash.purge, and "trash.changed" when what is there changes.
+	"trash",
 }
 
 func (s *Server) registerParityMethods() {

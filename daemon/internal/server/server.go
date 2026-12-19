@@ -613,6 +613,43 @@ func (s *Server) LocalHandler() http.Handler {
 		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	})
+	// Deleted threads, for `agentc trash` (core/trash.go).
+	mux.HandleFunc("GET /local/trash", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, trashList(s.Mgr))
+	})
+	mux.HandleFunc("POST /local/trash/restore", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID string `json:"id"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
+		sum, err := s.Mgr.RestoreTrash(r.Context(), in.ID)
+		if err != nil {
+			writeJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "session": sum})
+	})
+	mux.HandleFunc("POST /local/trash/purge", func(w http.ResponseWriter, r *http.Request) {
+		var in struct {
+			ID  string `json:"id"`
+			All bool   `json:"all"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in)
+		n, err := 1, error(nil)
+		switch {
+		case in.All:
+			n, err = s.Mgr.EmptyTrash(r.Context())
+		case in.ID != "":
+			err = s.Mgr.PurgeTrash(r.Context(), in.ID)
+		default:
+			n, err = 0, errors.New("which thread? give its id, or all")
+		}
+		if err != nil {
+			writeJSON(w, 400, map[string]any{"error": err.Error(), "purged": n})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "purged": n})
+	})
 	mux.HandleFunc("POST /local/devices/revoke", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
 			ID string `json:"id"`
@@ -774,4 +811,10 @@ func (s *Server) ListenLocal(path string) (net.Listener, error) {
 		}
 	}()
 	return ln, nil
+}
+
+// trashList is what trash.list and `agentc trash` show: the deleted threads
+// and for how many days a thread stays.
+func trashList(mgr *core.Manager) map[string]any {
+	return map[string]any{"items": mgr.ListTrash(), "days": int(core.TrashRetention / (24 * time.Hour))}
 }

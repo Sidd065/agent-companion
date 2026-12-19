@@ -1390,41 +1390,54 @@ func (m *Manager) setFlagCodex(ctx context.Context, id, flag string, on bool) er
 	return m.saveCodexAnnotations(anns)
 }
 
+// deleteCodex moves a Codex thread to the trash: agentc's thread and every
+// rollout file Codex has of it.
 func (m *Manager) deleteCodex(ctx context.Context, id string) error {
 	targetID := m.resolveCodexThreadID(id)
-	var cwd string
-	if s := m.Get(id); s != nil {
+	s := m.Get(id)
+	if s != nil {
 		s.Hibernate()
 		s.stopTimers()
-		s.mu.Lock()
-		cwd = s.meta.Cwd
-		s.mu.Unlock()
-		m.dropSaved(s)
-		m.mu.Lock()
-		delete(m.sessions, id)
-		m.mu.Unlock()
-		_ = os.RemoveAll(m.attachmentDir(id))
 	}
-	if cwd != "" {
-		checkpoints.Cleanup(ctx, cwd, id)
+	tids := []string{targetID}
+	if id != targetID {
+		tids = append(tids, id)
 	}
+	homes := m.CodexHomes()
+	if m.cfg.HomeDir != "" {
+		homes = append(homes, filepath.Join(m.cfg.HomeDir, ".codex"))
+	}
+	var files []string
+	kept := map[string]codexLocalAnnotation{}
 	anns := m.loadCodexAnnotations()
-	changedAnn := false
-	for _, k := range []string{id, targetID} {
-		if k != "" {
-			if _, ok := anns[k]; ok {
-				delete(anns, k)
-				changedAnn = true
-			}
+	for _, tid := range tids {
+		if tid == "" {
+			continue
+		}
+		files = append(files, codex.RolloutPaths(tid, homes...)...)
+		if a, ok := anns[tid]; ok {
+			kept[tid] = a
 		}
 	}
-	if changedAnn {
+	plan := trashPlan{id: id, s: s, agent: "codex", files: files, codexAnn: kept}
+	if targetID != id {
+		plan.codexThreadID = targetID
+	}
+	if err := m.moveToTrash(ctx, plan); err != nil {
+		return err
+	}
+	if len(kept) > 0 {
+		anns = m.loadCodexAnnotations()
+		for k := range kept {
+			delete(anns, k)
+		}
 		_ = m.saveCodexAnnotations(anns)
 	}
-	delCfg := codex.ProcConfig{CodexHome: m.CodexHome(), UserHome: m.cfg.HomeDir}
-	for _, tid := range []string{targetID, id} {
-		if tid != "" {
-			_ = codex.DeleteThreadRPC(ctx, delCfg, tid, m.CodexHomes()...)
+	for _, h := range homes {
+		for _, tid := range tids {
+			if tid != "" {
+				_ = os.Remove(filepath.Join(h, "thread-writer-locks", tid+".lock"))
+			}
 		}
 	}
 	m.invalidateHistory()
