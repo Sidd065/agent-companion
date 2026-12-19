@@ -171,6 +171,29 @@ data class SessionNote(
     val synced: String? = null,
 )
 
+/** A deleted session that its computer keeps for a while and can put back ("Recently deleted"). */
+@Serializable
+data class TrashItem(
+    val id: String,
+    val agent: String = "agy",
+    val title: String = "",
+    val cwd: String = "",
+    /** Its notes when it was deleted. */
+    val note: String? = null,
+    val updatedAt: Long = 0,
+    val deletedAt: Long = 0,
+    /** When it is deleted for good. */
+    val expiresAt: Long = 0,
+    /** The room it takes on the computer, in bytes. */
+    val size: Long = 0,
+) {
+    val displayTitle: String get() = plainInlineTitle(title).ifBlank { "Untitled conversation" }
+}
+
+/** What a computer keeps of the sessions deleted on it, the most recently deleted first, and for how many days. */
+@Serializable
+data class TrashList(val items: List<TrashItem> = emptyList(), val days: Int = 30)
+
 fun agentLabel(agent: String?): String = when {
     agent.isNullOrBlank() || agent == "agy" -> "agy"
     agent == "claude" -> "Claude"

@@ -14,8 +14,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -176,6 +178,18 @@ class SyncedTextHub(private val graph: AppGraph) {
             if (hostId != null && h.hostId != hostId) continue
             h.drafts.flush(sessionId)
             if (sessionId == null) h.notes.flush()
+        }
+    }
+
+    /**
+     * Sends what waits for one thread, its unsent message and its notes, and returns once its computer has them
+     * (or they could not be handed over): before the thread is deleted, so that the computer keeps them with it.
+     */
+    suspend fun settle(hostId: String, sessionId: String) = withContext(Dispatchers.Main.immediate) {
+        val h = hosts[hostId] ?: return@withContext
+        coroutineScope {
+            launch { h.drafts.settle(sessionId) }
+            launch { h.notes.settle(sessionId) }
         }
     }
 

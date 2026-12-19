@@ -122,6 +122,8 @@ import io.github.sidd065.agentcompanion.ui.components.relTime
 import io.github.sidd065.agentcompanion.ui.components.rememberHomeDir
 import io.github.sidd065.agentcompanion.ui.components.shortPath
 import io.github.sidd065.agentcompanion.ui.sessions.ConnectionBanner
+import io.github.sidd065.agentcompanion.ui.sessions.DeleteSessionDialog
+import io.github.sidd065.agentcompanion.ui.sessions.deleteSession
 import io.github.sidd065.agentcompanion.ui.sessions.DirectoryPicker
 import io.github.sidd065.agentcompanion.ui.sessions.homeDir
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
@@ -879,9 +881,9 @@ fun ChatScreen(sessionId: String, prefill: String) {
         ) { compactNow() }
     }
     if (deleting) {
-        ConfirmDialog("Delete session?", "This permanently deletes the conversation from ${io.github.sidd065.agentcompanion.core.agentProduct(s?.agent)}.", "Delete", destructive = true, onDismiss = { deleting = false }) {
+        DeleteSessionDialog(conn, sessionId, s, onDismiss = { deleting = false }) {
             rpc("Delete") {
-                conn.rpc.call("session.delete", params { put("id", sessionId) })
+                deleteSession(conn, g.synced, sessionId, s?.displayTitle ?: "Untitled conversation", snack)
                 nav.popBackStack()
             }
         }

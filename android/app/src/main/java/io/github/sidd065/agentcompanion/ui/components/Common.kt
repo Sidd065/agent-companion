@@ -25,6 +25,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material3.AlertDialog
@@ -52,6 +53,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -257,14 +259,24 @@ fun ConfirmDialog(
     confirm: String,
     onDismiss: () -> Unit,
     destructive: Boolean = false,
+    /** More under [text], for what the user is to see before saying yes (what else is lost, say). */
+    extra: (@Composable () -> Unit)? = null,
     onConfirm: () -> Unit,
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = { Text(text) },
+        text = {
+            if (extra == null) Text(text) else {
+                // (Scrolls when it is more than the dialog has room for: large text on a small phone.)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(text)
+                    extra()
+                }
+            }
+        },
         confirmButton = {
-            TextButton(onClick = { onDismiss(); onConfirm() }) {
+            TextButton(onClick = { onDismiss(); onConfirm() }, modifier = Modifier.testTag("confirm-dialog-confirm")) {
                 Text(confirm, color = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
             }
         },

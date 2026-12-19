@@ -13,6 +13,7 @@ import io.github.sidd065.agentcompanion.core.Proposal
 import io.github.sidd065.agentcompanion.core.SessionExtras
 import io.github.sidd065.agentcompanion.core.SessionSummary
 import io.github.sidd065.agentcompanion.core.ShareInfo
+import io.github.sidd065.agentcompanion.core.TrashList
 import io.github.sidd065.agentcompanion.BuildConfig
 import io.github.sidd065.agentcompanion.desktop.CAP_DESKTOP
 import io.github.sidd065.agentcompanion.desktop.DesktopInfo
@@ -99,6 +100,9 @@ class HostConnection(
     /** Goes up when the computer's Claude accounts changed (added, renamed, removed, signed in). */
     private val _claudeAccountsVersion = MutableStateFlow(0)
     val claudeAccountsVersion: StateFlow<Int> = _claudeAccountsVersion
+    /** Goes up when what the computer keeps of deleted sessions changed: one was deleted, restored or deleted for good, from any device. */
+    private val _trashVersion = MutableStateFlow(0)
+    val trashVersion: StateFlow<Int> = _trashVersion
 
     private val stores = ConcurrentHashMap<String, SessionStore>()
 
@@ -222,6 +226,7 @@ class HostConnection(
                 }
             }
             "claude.accounts" -> _claudeAccountsVersion.value++
+            "trash.changed" -> _trashVersion.value++
             "claude.setupToken" -> {
                 val obj = runCatching { ev.data.jsonObject }.getOrNull()
                 val msg = obj?.get("message")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
@@ -298,6 +303,26 @@ class HostConnection(
     suspend fun shareProposal(sessionId: String, id: String, send: Boolean) {
         rpc.call("share.proposal", params { put("sessionId", sessionId); put("id", id); put("send", send) })
     }
+
+    // ---- deleted sessions, which the computer keeps for a while ("Recently deleted") ----
+
+    /** Whether this computer keeps a deleted session for a while, so that it can be restored (one from before cannot). */
+    val canRestoreDeleted: Boolean get() = hasCapability(CAP_TRASH)
+
+    suspend fun trashList(): TrashList = rpc.call("trash.list").decode(TrashList.serializer())
+
+    /**
+     * Puts a deleted session back where it was. The computer then tells every app that its list changed; the
+     * session is returned when agentc kept it itself (one it only listed from the agent's history comes back there).
+     */
+    suspend fun trashRestore(id: String): SessionSummary? =
+        rpc.call("trash.restore", params { put("id", id) }).jsonObject["session"]
+            ?.takeIf { it !is JsonNull }
+            ?.let { runCatching { it.decode(SessionSummary.serializer()) }.getOrNull() }
+
+    /** Deletes one session in Recently deleted for good, or all of them when [id] is null. Returns how many went. */
+    suspend fun trashPurge(id: String?): Int =
+        rpc.call("trash.purge", params { if (id == null) put("all", true) else put("id", id) }).jsonObject["purged"]?.jsonPrimitive?.intOrNull ?: 0
 
     /** Asks the computer about its desktop. Null from a daemon that knows nothing of desktops. */
     suspend fun refreshDesktop(): DesktopInfo? {
@@ -543,6 +568,12 @@ data class StoreEvent(
  * read than the app has, and the app was closed by the system.
  */
 const val CAP_SESSION_WINDOW = "session.window"
+
+/**
+ * A deleted session goes to Recently deleted on its computer, and can be restored from there for 30 days. A
+ * computer without this deletes it for good at once.
+ */
+const val CAP_TRASH = "trash"
 
 /** Live transcript of one session, mirrored from the daemon. */
 class SessionStore(val id: String, private val conn: HostConnection) {

@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.material.icons.outlined.AutoDelete
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.outlined.StopCircle
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Unarchive
 import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -98,7 +101,6 @@ import io.github.sidd065.agentcompanion.ui.LocalNav
 import io.github.sidd065.agentcompanion.ui.Routes
 import io.github.sidd065.agentcompanion.ui.activeConnection
 import io.github.sidd065.agentcompanion.ui.selectActiveHost
-import io.github.sidd065.agentcompanion.ui.components.ConfirmDialog
 import io.github.sidd065.agentcompanion.ui.components.EmptyState
 import io.github.sidd065.agentcompanion.ui.components.LoadingBox
 import io.github.sidd065.agentcompanion.ui.components.LocalSnack
@@ -346,6 +348,10 @@ fun SessionsScreen() {
         )
     }
     val agentsPresent = sessions.map { it.agent }.distinct().sorted()
+    // A computer that keeps what is deleted on it, for "Recently deleted". (What each can do comes with the
+    // connection: read so that the chip appears when it has come.)
+    conns.forEach { c -> androidx.compose.runtime.key(c.config.id) { c.hello.collectAsState().value } }
+    val trashHost = conns.firstOrNull { it.canRestoreDeleted }
     val counts = mapOf(
         "working" to sessions.count { it.busy && !it.needsYou },
         "input" to sessions.count { it.needsYou },
@@ -413,11 +419,22 @@ fun SessionsScreen() {
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
             conns.forEach { ConnectionBanner(it) }
-            LazyRow(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyRow(Modifier.testTag("session-chips"), contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val chips = listOf("all" to "Inbox", "working" to "Working", "input" to "Needs input", "idle" to "Idle", "settled" to "Settled", "archived" to "Archived")
                 items(chips) { (k, l) ->
                     val c = counts[k]
                     FilterChip(selected = filter == k, onClick = { filter = k }, label = { Text(if (c != null && c > 0) "$l · $c" else l) })
+                }
+                // Not a filter of this list, but where a session that was deleted is found again, next to the archived ones.
+                trashHost?.let { th ->
+                    item(key = "recently-deleted") {
+                        AssistChip(
+                            onClick = { nav.openFromList(Routes.trash(host = th.config.id)) },
+                            label = { Text("Recently deleted") },
+                            leadingIcon = { Icon(Icons.Outlined.AutoDelete, null, Modifier.size(AssistChipDefaults.IconSize)) },
+                            modifier = Modifier.testTag("open-recently-deleted"),
+                        )
+                    }
                 }
                 if (hostedProjects.isNotEmpty()) {
                     items(hostedProjects, key = { (c, pr) -> "pr:${c.config.id}:${pr.id}" }) { (c, pr) ->
@@ -810,6 +827,7 @@ fun SessionActionsSheet(
 ) {
     val ctx = LocalContext.current
     val nav = LocalNav.current
+    val snack = LocalSnack.current
     val agents by conn.agents.collectAsState()
     @Suppress("UNUSED_EXPRESSION")
     agents
@@ -875,10 +893,9 @@ fun SessionActionsSheet(
         })
     }
     if (deleting) {
-        ConfirmDialog("Delete session?", "This permanently deletes the conversation from ${io.github.sidd065.agentcompanion.core.agentProduct(s.agent)} on ${conn.config.label}.", "Delete", destructive = true,
-            onDismiss = { deleting = false; onDismiss() }, onConfirm = {
-                rpc("Delete") { conn.rpc.call("session.delete", params { put("id", s.id) }) }
-            })
+        DeleteSessionDialog(conn, s.id, s, onDismiss = { deleting = false; onDismiss() }) {
+            rpc("Delete") { deleteSession(conn, ctx.graph.synced, s.id, s.displayTitle, snack) }
+        }
     }
 }
 

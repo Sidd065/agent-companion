@@ -200,6 +200,8 @@ object Routes {
     fun asides(sessionId: String, host: String? = null) = "asides/$sessionId?${h(host)}"
     /** The graphical desktop of a computer. */
     fun desktop(host: String? = null) = "desktop?${h(host)}"
+    /** The sessions deleted on a computer in the last 30 days, which can be restored from there. */
+    fun trash(host: String? = null) = "trash?${h(host)}"
 }
 
 internal const val ROUTE_FOLDER = "folder?path={path}&h={h}"
@@ -211,6 +213,7 @@ internal const val ROUTE_TERM_TEXT = "termtext/{tid}?sp={sp}&h={h}"
 internal const val ROUTE_DIFF = "diff/{sid}?path={path}&h={h}"
 internal const val ROUTE_ARTIFACT = "artifact/{sid}?path={path}&h={h}"
 internal const val ROUTE_DESKTOP = "desktop?h={h}"
+internal const val ROUTE_TRASH = "trash?h={h}"
 
 /** Provides [hostId] (blank = the selected host) to a host-scoped screen. */
 @Composable
@@ -467,6 +470,11 @@ private fun MainNavHost(nav: NavHostController) {
         composable(ROUTE_DESKTOP, arguments = listOf(hArg)) {
             HostScope(it.arguments?.getString("h")) {
                 androidx.compose.runtime.key(LocalHostId.current) { io.github.sidd065.agentcompanion.ui.desktop.DesktopScreen() }
+            }
+        }
+        composable(ROUTE_TRASH, arguments = listOf(hArg)) {
+            HostScope(it.arguments?.getString("h")) {
+                androidx.compose.runtime.key(LocalHostId.current) { io.github.sidd065.agentcompanion.ui.sessions.RecentlyDeletedScreen() }
             }
         }
         composable("text/{key}", arguments = listOf(navArgument("key") { type = NavType.StringType })) {

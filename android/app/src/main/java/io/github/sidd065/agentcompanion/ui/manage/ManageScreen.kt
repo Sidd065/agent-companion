@@ -68,6 +68,7 @@ import io.github.sidd065.agentcompanion.core.CmdResult
 import io.github.sidd065.agentcompanion.core.ConfigFileInfo
 import io.github.sidd065.agentcompanion.core.McpList
 import io.github.sidd065.agentcompanion.core.SkillInfo
+import io.github.sidd065.agentcompanion.core.TrashList
 import io.github.sidd065.agentcompanion.net.HostConnection
 import io.github.sidd065.agentcompanion.net.decode
 import io.github.sidd065.agentcompanion.net.params
@@ -83,8 +84,10 @@ import io.github.sidd065.agentcompanion.ui.components.LocalSnack
 import io.github.sidd065.agentcompanion.ui.components.Pill
 import io.github.sidd065.agentcompanion.ui.selectActiveHost
 import io.github.sidd065.agentcompanion.ui.components.copyText
+import io.github.sidd065.agentcompanion.ui.components.fmtBytes
 import io.github.sidd065.agentcompanion.ui.components.fmtDuration
 import io.github.sidd065.agentcompanion.ui.sessions.ConnectionBanner
+import io.github.sidd065.agentcompanion.ui.sessions.TRASH_DAYS
 import io.github.sidd065.agentcompanion.ui.theme.LocalExtra
 import kotlinx.coroutines.launch
 import kotlinx.serialization.builtins.ListSerializer
@@ -368,6 +371,32 @@ fun ManageScreen() {
                                 },
                             )
                         }
+                    }
+                }
+            }
+
+            // Recently deleted: the sessions deleted on this computer, which it keeps for a while and can put back
+            val hello by conn.hello.collectAsState()
+            if (hello != null && conn.canRestoreDeleted) {
+                val trashVersion by conn.trashVersion.collectAsState()
+                var kept by remember(conn.config.id) { mutableStateOf<TrashList?>(null) }
+                LaunchedEffect(conn.config.id, reload, trashVersion) { runCatching { conn.trashList() }.onSuccess { kept = it } }
+                Block("Recently deleted", action = {
+                    TextButton(onClick = { nav.navigate(Routes.trash(host = conn.config.id)) }, modifier = Modifier.testTag("host-trash-open")) { Text("Open") }
+                }) {
+                    Text(
+                        "Sessions deleted on ${conn.config.label} are kept for ${kept?.days ?: TRASH_DAYS} days, and can be restored.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    kept?.items?.let { items ->
+                        Text(
+                            when (items.size) {
+                                0 -> "Nothing in it now."
+                                1 -> "1 session in it now · ${fmtBytes(items.sumOf { it.size })}"
+                                else -> "${items.size} sessions in it now · ${fmtBytes(items.sumOf { it.size })}"
+                            },
+                            style = MaterialTheme.typography.labelSmall, color = LocalExtra.current.muted,
+                        )
                     }
                 }
             }

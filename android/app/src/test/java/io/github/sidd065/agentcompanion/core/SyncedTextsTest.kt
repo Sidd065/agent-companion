@@ -18,12 +18,15 @@ class SyncedTextsTest {
         val pushed = ArrayList<Pair<String, String>>()
         var online = true
         var clock = 1000L
+        /** How long the computer takes to take a text. */
+        var pushMs = 0L
         private fun get(s: String) = texts[s] ?: SyncedTexts.Local("", 0, null)
         lateinit var sync: SyncedTexts
         private val port = object : SyncedTexts.Port {
             override fun canSync() = can
             override suspend fun push(sessionId: String, text: String) {
                 if (!online) throw java.io.IOException("out of reach")
+                if (pushMs > 0) kotlinx.coroutines.delay(pushMs)
                 pushed += sessionId to text
             }
             override fun read(sessionId: String) = get(sessionId)
@@ -76,6 +79,38 @@ class SyncedTextsTest {
         d.sync.flush()
         runCurrent()
         assertEquals(listOf("s1", "s2"), d.pushed.map { it.first })
+    }
+
+    @Test
+    fun beforeAThreadIsDeleted_whatWaitsGoesAtOnce_andSettleReturnsWhenTheComputerHasIt() = runTest {
+        val d = Device(this)
+        d.type("s1", "Notes written just now")
+        d.type("s2", "Another thread's")
+        d.sync.settle("s1")
+        assertEquals(listOf("s1" to "Notes written just now"), d.pushed)
+        assertEquals(false, d.sync.waiting("s1"))
+        // The other thread's goes in its own time.
+        advanceTimeBy(5000)
+        assertEquals(listOf("s1", "s2"), d.pushed.map { it.first })
+        // Nothing waiting: nothing is sent, and it returns at once.
+        d.sync.settle("s1")
+        d.sync.settle("never-written-in")
+        assertEquals(2, d.pushed.size)
+    }
+
+    @Test
+    fun settle_waitsForWhatIsOnItsWay_thenSendsWhatWasTypedMeanwhile() = runTest {
+        val d = Device(this)
+        d.pushMs = 300
+        d.type("s1", "First")
+        advanceTimeBy(601) // its sending has begun, and takes a while
+        assertEquals(true, d.sync.waiting("s1"))
+        d.type("s1", "First, and more")
+        d.sync.settle("s1")
+        assertEquals(listOf("s1" to "First", "s1" to "First, and more"), d.pushed)
+        assertEquals(false, d.sync.waiting("s1"))
+        advanceTimeBy(5000)
+        assertEquals(2, d.pushed.size)
     }
 
     @Test

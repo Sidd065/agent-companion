@@ -86,6 +86,24 @@ class SyncedTexts(
         }
     }
 
+    /**
+     * Sends what waits for one thread now, and returns once its computer has it or it could not be handed over:
+     * for a thread about to be deleted, so that what its computer keeps of it is what was last written here.
+     * What is on its way already is waited for, a few seconds at most.
+     */
+    suspend fun settle(sessionId: String) {
+        val p = pending[sessionId] ?: return
+        var waited = 0L
+        while (p.sending && waited < 5_000) {
+            delay(25)
+            waited += 25
+        }
+        val timer = p.timer ?: return
+        timer.cancel()
+        p.timer = null
+        send(sessionId)
+    }
+
     private suspend fun send(sessionId: String) {
         val p = state(sessionId)
         if (p.sending) {
