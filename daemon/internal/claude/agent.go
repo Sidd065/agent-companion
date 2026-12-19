@@ -1044,9 +1044,9 @@ func (a *Agent) onAssistant(raw json.RawMessage) {
 		}
 		a.mu.Unlock()
 		if changed {
-			if size == 0 {
-				size = 200000
-			}
+			// size is 0 until Claude's first result says the model's window:
+			// the session keeps the one it knew (a restarted 1M-token thread
+			// would read 450k of 200k for its whole first turn).
 			a.update(map[string]any{"sessionUpdate": "usage_update", "used": used, "size": size})
 		}
 	}

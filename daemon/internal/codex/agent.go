@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -2183,6 +2184,13 @@ func (a *Agent) updateSubagentsLive(ids []string, tool, prompt string, states ma
 	for _, t := range a.subagents {
 		tasks = append(tasks, t)
 	}
+	// In the order they started (a map has none: the list reshuffled itself).
+	sort.Slice(tasks, func(i, j int) bool {
+		if tasks[i].Start != tasks[j].Start {
+			return tasks[i].Start < tasks[j].Start
+		}
+		return tasks[i].ID < tasks[j].ID
+	})
 	a.mu.Unlock()
 	_ = a.agent.Notify("_agentc/live", map[string]any{"tasks": tasks})
 }

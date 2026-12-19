@@ -715,8 +715,15 @@ func (s *Session) onUpdate(raw json.RawMessage) {
 			Size int64 `json:"size"`
 		}
 		if json.Unmarshal(raw, &u) == nil {
-			s.meta.ContextUsed, s.meta.ContextSize = u.Used, u.Size
-			s.m.hub.ToSubscribers(s.meta.ID, "session.usage", map[string]any{"id": s.meta.ID, "used": u.Used, "size": u.Size})
+			s.meta.ContextUsed = u.Used
+			if u.Size > 0 || !s.isClaude() {
+				s.meta.ContextSize = u.Size
+			} else if s.meta.ContextSize == 0 {
+				// Claude says its model's window with its first result; until
+				// then the window known from before, else its usual one.
+				s.meta.ContextSize = 200000
+			}
+			s.m.hub.ToSubscribers(s.meta.ID, "session.usage", map[string]any{"id": s.meta.ID, "used": u.Used, "size": s.meta.ContextSize})
 		}
 		content = false
 	case "session_info_update":
