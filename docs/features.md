@@ -36,7 +36,6 @@ differ it is in how a thing is done, not whether (see [macOS](#macos)).
 | Notes on a thread | ✓ | ✓ | The same on all your devices, kept by the thread's computer (a daemon after 0.6.9; with an older one they stay on the device). The agent sees them only when you put them into a message, and the holder of a share link never does. |
 | Pin, archive, mark as settled | ✓ | ✓ | |
 | Delete a thread, and get it back within 30 days | ✓ | ✓ | Deleting asks first, and says what goes with the thread: its notes (quoting their start) and its share links, which end. The thread goes to Recently deleted on its computer, with its transcript, notes and attachments, and comes back from the Undo on the message that says it was deleted, or from Recently deleted (laptop: Settings, or the sidebar's menu; phone: the chip above the list, or the computer's page). After 30 days it is deleted for good. A computer whose daemon is 0.6.15 or older deletes for good at once, as before. On the computer itself: `agentc trash`. |
-| Snooze a thread | — | — | The laptop's command palette can set a time ("Snooze Current Thread for 1 Hour"), but nothing acts on it: the thread stays where it is, on both apps. To be finished or taken out. |
 
 ### What a search puts first
 

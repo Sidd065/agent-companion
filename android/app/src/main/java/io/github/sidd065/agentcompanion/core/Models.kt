@@ -95,7 +95,6 @@ data class SessionSummary(
     val worktreePath: String? = null,
     val branch: String? = null,
     val settled: Boolean = false,
-    val snoozedUntil: Long = 0,
     /**
      * What the user has written for themselves in this thread, kept by its computer for all their devices
      * (core/SyncedTexts.kt): the message they have not sent yet and their notes, each with when it was last

@@ -173,18 +173,6 @@ export const CommandPalette: React.FC = () => {
           },
         },
         {
-          id: 'cur-snooze-1h',
-          label: 'Snooze Current Thread for 1 Hour',
-          detail: title,
-          group: 'Current Thread',
-          icon: <Clock className="w-4 h-4" />,
-          run: () => {
-            void callHost(hId, 'session.snooze', { id: sId, until: Date.now() + 3600_000 });
-            pushToast({ text: 'Snoozed thread for 1 hour', level: 'info' });
-            close();
-          },
-        },
-        {
           id: 'cur-fork',
           label: 'Fork Current Thread',
           detail: title,

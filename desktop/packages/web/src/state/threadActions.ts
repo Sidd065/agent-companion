@@ -95,16 +95,6 @@ export function useThreadActions() {
         }
       },
 
-      /** Out of the way until then; it comes back by itself, or sooner when it needs you. */
-      snooze: async (s: ThreadTarget, ms: number, said: string) => {
-        try {
-          await callHost(s.hostId, 'session.snooze', { id: s.id, until: Date.now() + ms });
-          pushToast({ text: said, level: 'info' });
-        } catch (err) {
-          fail('Could not snooze the thread')(err);
-        }
-      },
-
       /** A new thread that starts as a copy of this one, up to `itemId` when given. */
       fork: async (s: ThreadTarget, itemId?: string) => {
         try {

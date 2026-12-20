@@ -146,7 +146,6 @@ type SessionSummaryWire struct {
 	WorktreePath       string              `json:"worktreePath,omitempty"`
 	Branch             string              `json:"branch,omitempty"`
 	Settled            bool                `json:"settled,omitempty"`
-	SnoozedUntil       int64               `json:"snoozedUntil,omitempty"`
 	Draft              string              `json:"draft,omitempty"`
 	LastCheckpoint     *TurnCheckpointWire `json:"lastCheckpoint,omitempty"`
 }

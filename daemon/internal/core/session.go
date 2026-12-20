@@ -104,7 +104,6 @@ type SessionMeta struct {
 	WorktreePath string                       `json:"worktreePath,omitempty"`
 	Branch       string                       `json:"branch,omitempty"`
 	Settled      bool                         `json:"settled,omitempty"`
-	SnoozedUntil int64                        `json:"snoozedUntil,omitempty"`
 	GroupedUnder string                       `json:"groupedUnder,omitempty"`
 	// Draft is the message the user is writing in this thread and has not
 	// sent; Note is what they have written down about it for themselves. Both
@@ -169,7 +168,6 @@ type Summary struct {
 	WorktreePath   string                      `json:"worktreePath,omitempty"`
 	Branch         string                      `json:"branch,omitempty"`
 	Settled        bool                        `json:"settled,omitempty"`
-	SnoozedUntil   int64                       `json:"snoozedUntil,omitempty"`
 	GroupedUnder   string                      `json:"groupedUnder,omitempty"`
 	Draft             string                      `json:"draft,omitempty"`
 	DraftAt           int64                       `json:"draftAt,omitempty"`
@@ -331,7 +329,7 @@ func (s *Session) summaryLocked() Summary {
 		ContextSize: m.ContextSize, Usage: m.Usage, Turns: m.Turns, Archived: m.Archived, Pinned: m.Pinned,
 		ForkedFrom: m.ForkedFrom, Origin: m.Origin, Error: m.LastError, Status: s.status, Suggestion: s.suggestion,
 		ProjectID: m.ProjectID, WorktreePath: m.WorktreePath, Branch: m.Branch, Settled: m.Settled,
-		SnoozedUntil: m.SnoozedUntil, GroupedUnder: m.GroupedUnder,
+		GroupedUnder: m.GroupedUnder,
 		Draft: m.Draft, DraftAt: m.DraftAt, DraftBy: m.DraftBy, Note: m.Note, NoteAt: m.NoteAt, NoteBy: m.NoteBy,
 		AutoResumeEnabled: m.AutoResumeEnabled, AutoResumeAt: m.AutoResumeAt,
 		AutoResumePrompt: m.AutoResumePrompt, AutoResumePending: m.AutoResumePending,

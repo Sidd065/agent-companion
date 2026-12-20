@@ -35,7 +35,7 @@ var Capabilities = []string{
 	"usage",
 	"schedules",
 	"host_health",
-	"settle_snooze",
+	"settle",
 	"remain_on_exit",
 	"providers.codex",
 	"providers.openrouter",
@@ -495,7 +495,7 @@ func (s *Server) registerParityMethods() {
 		return t, err
 	}
 
-	// ---- Session Parity: Checkpoints, Settle/Snooze, Draft, Handoff, Inline Exec ----
+	// ---- Session Parity: Checkpoints, Settle, Draft, Handoff, Inline Exec ----
 	m["session.turnDiff"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
 		in, _ := bind[struct {
 			ID        string `json:"id"`
@@ -518,14 +518,6 @@ func (s *Server) registerParityMethods() {
 			Settled bool   `json:"settled"`
 		}](p)
 		err := s.Mgr.Settle(in.ID, in.Settled)
-		return map[string]any{"ok": err == nil}, err
-	}
-	m["session.snooze"] = func(ctx context.Context, c *core.Client, p json.RawMessage) (any, error) {
-		in, _ := bind[struct {
-			ID    string `json:"id"`
-			Until int64  `json:"until"`
-		}](p)
-		err := s.Mgr.Snooze(in.ID, in.Until)
 		return map[string]any{"ok": err == nil}, err
 	}
 	// The message being written in a thread, and the user's notes on it: kept here for all their devices

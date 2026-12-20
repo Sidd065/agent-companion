@@ -148,7 +148,7 @@ func (m *Manager) InvalidateAgentsCache() {
 	m.hub.Broadcast("providers.changed", m.Agents())
 }
 
-// ---- Session settle / snooze / draft ----
+// ---- Session settle / draft ----
 
 // Settle marks a session settled (moved out of active inbox) or active again.
 func (m *Manager) Settle(id string, settled bool) error {
@@ -161,21 +161,6 @@ func (m *Manager) Settle(id string, settled bool) error {
 	if settled {
 		s.meta.Attention = ""
 	}
-	s.meta.UpdatedAt = now()
-	s.mu.Unlock()
-	s.emit()
-	m.saveSession(s)
-	return nil
-}
-
-// Snooze defers a session until the given unix ms timestamp (0 clears snooze).
-func (m *Manager) Snooze(id string, until int64) error {
-	s := m.Get(id)
-	if s == nil {
-		return errors.New("unknown session")
-	}
-	s.mu.Lock()
-	s.meta.SnoozedUntil = until
 	s.meta.UpdatedAt = now()
 	s.mu.Unlock()
 	s.emit()

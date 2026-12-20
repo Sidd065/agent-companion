@@ -52,7 +52,6 @@ function actions(): ThreadActions {
     settle: vi.fn(),
     archive: vi.fn(),
     remove: vi.fn(),
-    snooze: vi.fn(),
     fork: vi.fn(),
     compact: vi.fn(),
     continueInTerminal: vi.fn(),
