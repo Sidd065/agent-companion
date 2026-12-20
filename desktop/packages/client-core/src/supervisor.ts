@@ -247,7 +247,7 @@ export class HostSupervisor {
         devicePriv: base64ToBytes(this.creds.devicePriv),
         deviceName: this.opts.deviceName,
         platform: this.opts.platform ?? 'linux-desktop',
-        appVersion: this.opts.appVersion ?? '0.6.15',
+        appVersion: this.opts.appVersion ?? '0.6.16',
         WebSocketImpl: this.opts.WebSocketImpl,
         onEvent: (ev, data) => {
           if (this.client !== client) return;
@@ -297,7 +297,7 @@ export class HostSupervisor {
         }
         const info = await client.call<DaemonInfo>(
           'hello',
-          { device: this.opts.deviceName, app: this.opts.appVersion ?? '0.6.15' },
+          { device: this.opts.deviceName, app: this.opts.appVersion ?? '0.6.16' },
           20_000,
         );
         if (this.client !== client || this.disposed) return;
