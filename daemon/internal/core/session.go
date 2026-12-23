@@ -260,6 +260,8 @@ type Session struct {
 	pendingOps   []Op
 	flushTimer   *time.Timer
 	saveTimer    *time.Timer
+	saveRunning  bool // a debounced save is in flight; scheduleSaveLocked coalesces into savePending
+	savePending  bool // another change arrived while saveRunning was true
 	lastActivity time.Time
 	sentInFlight []string
 	// Claude Code: background tasks/subagents, transient status, suggestion, auto-resume.
@@ -419,6 +421,7 @@ func (s *Session) stopTimers() {
 		s.saveTimer.Stop()
 		s.saveTimer = nil
 	}
+	s.savePending = false
 	if s.autoResumeTimer != nil {
 		s.autoResumeTimer.Stop()
 		s.autoResumeTimer = nil
@@ -563,19 +566,46 @@ func (s *Session) FullItem(id string) *Item {
 	return nil
 }
 
+// saveDebounce is how long debounced session saves wait before writing. A variable for tests.
+var saveDebounce = 1500 * time.Millisecond
+
 func (s *Session) scheduleSaveLocked() {
-	if s.saveTimer != nil || s.removed || s.m == nil || s.m.isStopped() {
+	if s.removed || s.m == nil || s.m.isStopped() {
 		return
 	}
-	s.saveTimer = time.AfterFunc(1500*time.Millisecond, func() {
+	if s.saveRunning {
+		s.savePending = true
+		return
+	}
+	if s.saveTimer != nil {
+		return
+	}
+	s.saveTimer = time.AfterFunc(saveDebounce, func() {
 		s.mu.Lock()
 		s.saveTimer = nil
-		removed := s.removed
-		s.mu.Unlock()
-		if removed || s.m == nil || s.m.isStopped() {
+		if s.removed || s.m == nil || s.m.isStopped() {
+			s.mu.Unlock()
 			return
 		}
+		if s.saveRunning {
+			s.savePending = true
+			s.mu.Unlock()
+			return
+		}
+		s.saveRunning = true
+		s.savePending = false
+		s.mu.Unlock()
+
 		s.m.saveSession(s)
+
+		s.mu.Lock()
+		s.saveRunning = false
+		again := s.savePending
+		s.savePending = false
+		if again {
+			s.scheduleSaveLocked()
+		}
+		s.mu.Unlock()
 	})
 }
 

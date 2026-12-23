@@ -314,6 +314,11 @@ func (m *Manager) saveSession(s *Session) {
 		return
 	}
 	s.tr.Dirty = false
+	s.savePending = false
+	if s.saveTimer != nil {
+		s.saveTimer.Stop()
+		s.saveTimer = nil
+	}
 	// Kept in the file, so that the next start can say what a crash cut off.
 	s.meta.Held = s.holdingLocked(now())
 	b, err := json.Marshal(savedSession{Meta: s.meta, Seq: s.tr.Seq, Items: s.tr.Items})
@@ -323,7 +328,7 @@ func (m *Manager) saveSession(s *Session) {
 		log.Printf("save %s: %v", id, err)
 		return
 	}
-	if err := writeFileAtomic(m.sessionFile(id), b); err != nil {
+	if err := writeSessionFile(m.sessionFile(id), b); err != nil {
 		log.Printf("save %s: %v", id, err)
 	}
 }
@@ -342,6 +347,9 @@ func (m *Manager) dropSaved(s *Session) {
 		_ = os.Remove(m.sessionFile(id))
 	}
 }
+
+// writeSessionFile persists a serialized session; overridable in tests.
+var writeSessionFile = writeFileAtomic
 
 // writeFileAtomic replaces path with b. Each write gets its own temporary
 // file, so concurrent writers can't interleave or lose the file mid-rename.
