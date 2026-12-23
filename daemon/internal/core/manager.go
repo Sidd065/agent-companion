@@ -54,8 +54,9 @@ type Config struct {
 	IdleHibernate        time.Duration
 	MaxLive              int
 	DefaultSkip          bool
-	AgyAutoAllowReads    bool
-	ClaudeAutoResume     bool
+	AgyAutoAllowReads       bool
+	ClaudeAutoResume        bool
+	ClaudeAutoApproveSafety bool
 	NotifyEvents         []string
 }
 
@@ -105,8 +106,9 @@ type Manager struct {
 	notifs          []Notification
 	notSeq          int64
 	notifyEvents      []string
-	agyAutoAllowReads atomic.Bool
-	claudeAutoResume  atomic.Bool
+	agyAutoAllowReads       atomic.Bool
+	claudeAutoResume        atomic.Bool
+	claudeAutoApproveSafety atomic.Bool
 	agentsMu        sync.Mutex
 	agentsList      []AgentProfile
 	agentsAt        time.Time
@@ -154,6 +156,7 @@ func NewManager(cfg Config, hub *Hub) *Manager {
 	m := &Manager{cfg: cfg, hub: hub, sessions: map[string]*Session{}, stopCh: make(chan struct{}), liveWatches: map[string]*liveWatch{}, Git: gitops.New(), notifyEvents: push.NormalizeEvents(cfg.NotifyEvents)}
 	m.agyAutoAllowReads.Store(cfg.AgyAutoAllowReads)
 	m.claudeAutoResume.Store(cfg.ClaudeAutoResume)
+	m.claudeAutoApproveSafety.Store(cfg.ClaudeAutoApproveSafety)
 	// Apps ask for "notifications after number N" when they reconnect. Starting
 	// from the clock keeps the numbers rising across restarts; counting from 1
 	// again made an app that knew a higher number miss everything raised after
@@ -465,6 +468,28 @@ func (m *Manager) ClaudeAutoResume() bool {
 // SetClaudeAutoResume updates the host-level default for Claude 5h limit auto-resume.
 func (m *Manager) SetClaudeAutoResume(v bool) {
 	m.claudeAutoResume.Store(v)
+}
+
+// ClaudeAutoApproveSafety reports whether Claude safety prompts in bypassPermissions mode are auto-approved.
+func (m *Manager) ClaudeAutoApproveSafety() bool {
+	return m.claudeAutoApproveSafety.Load()
+}
+
+// SetClaudeAutoApproveSafety updates host-level auto-approval of Claude bypass-mode safety prompts and unblocks any waiting ones.
+func (m *Manager) SetClaudeAutoApproveSafety(v bool) {
+	m.claudeAutoApproveSafety.Store(v)
+	if !v {
+		return
+	}
+	m.mu.Lock()
+	list := make([]*Session, 0, len(m.sessions))
+	for _, s := range m.sessions {
+		list = append(list, s)
+	}
+	m.mu.Unlock()
+	for _, s := range list {
+		s.AutoResolvePendingSafety()
+	}
 }
 
 // AgyAutoAllowReads reports whether agy file read/search permission prompts are auto-approved.

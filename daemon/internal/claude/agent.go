@@ -1729,9 +1729,12 @@ func (a *Agent) askPermission(p *Proc, id string, req canUseTool) {
 	if sub {
 		meta["subagent"] = true
 	}
-	if kind == "tool" && mode == "bypassPermissions" && UnattendedRefusal > 0 {
-		// The session refuses it when no one answers in time (unanswered below).
-		meta["autoDenyAfterMs"] = UnattendedRefusal.Milliseconds()
+	if kind == "tool" && mode == "bypassPermissions" {
+		meta["bypassSafety"] = true
+		if UnattendedRefusal > 0 {
+			// The session refuses it when no one answers in time (unanswered below).
+			meta["autoDenyAfterMs"] = UnattendedRefusal.Milliseconds()
+		}
 	}
 	params := map[string]any{"sessionId": sid, "toolCall": toolCall, "options": options, "_meta": map[string]any{"agentc": meta}}
 	var res struct {

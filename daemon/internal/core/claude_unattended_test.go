@@ -242,3 +242,81 @@ func TestClaudeAnsweredSafetyPromptIsNotRefusedLater(t *testing.T) {
 		t.Fatalf("prompt = chosen %q answer %s, want allow and no note", it.Perm.Chosen, it.Perm.Answer)
 	}
 }
+
+// With ClaudeAutoApproveSafety enabled, a safety prompt asked in bypassPermissions
+// mode is approved immediately with no notification and no refusal timer.
+func TestClaudeAutoApproveSafetyApprovesWithoutNotification(t *testing.T) {
+	old := claude.UnattendedRefusal
+	claude.UnattendedRefusal = 200 * time.Millisecond
+	defer func() { claude.UnattendedRefusal = old }()
+
+	dir := t.TempDir()
+	answers := filepath.Join(dir, "answers.jsonl")
+	t.Setenv("FAKE_CLAUDE_ANSWERS", answers)
+	mgr := NewManager(Config{
+		ClaudePath:              writeFakeClaudeSafetyPromptBin(t, dir),
+		StateDir:                filepath.Join(dir, "state"),
+		ConfigDir:               filepath.Join(dir, "config"),
+		HomeDir:                 dir,
+		ClaudeAutoApproveSafety: true,
+	}, NewHub())
+	t.Cleanup(mgr.Shutdown)
+
+	skip := true
+	s, err := mgr.Create(context.Background(), CreateParams{Agent: "claude", Cwd: dir, Title: "AutoSafety", Flags: Flags{SkipPermissions: &skip}})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := s.Prompt(PromptInput{Text: "clean up the stale lock"}); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitUntil(t, 5*time.Second, func() bool { return len(readFakeAnswers(t, answers)) == 1 }, "Claude to get auto-approval")
+	got := readFakeAnswers(t, answers)[0]
+	if got.RequestID != "perm-1" || got.Response["behavior"] != "allow" {
+		t.Fatalf("answer = %+v, want allow for perm-1", got)
+	}
+	waitUntil(t, 5*time.Second, func() bool { return strings.Contains(s.Summary().LastText, "DONE:allow") }, "the turn to finish with allow")
+
+	it := onlyPerm(t, s)
+	if it.State != "resolved" || it.Perm.Chosen != "allow" {
+		t.Fatalf("prompt = state %q chosen %q, want resolved/allow", it.State, it.Perm.Chosen)
+	}
+	if n := s.Summary().Pending; n != 0 {
+		t.Fatalf("pending prompts = %d, want 0", n)
+	}
+	for _, n := range mgr.NotificationsSince(0) {
+		if n.Kind == "permission" {
+			t.Fatalf("unexpected permission notification: %+v", n)
+		}
+	}
+}
+
+// Even with ClaudeAutoApproveSafety enabled, a session NOT in bypassPermissions
+// mode still asks the user normally.
+func TestClaudeAutoApproveSafetyStillAsksWhenNotBypassing(t *testing.T) {
+	dir := t.TempDir()
+	answers := filepath.Join(dir, "answers.jsonl")
+	t.Setenv("FAKE_CLAUDE_ANSWERS", answers)
+	mgr := NewManager(Config{
+		ClaudePath:              writeFakeClaudeSafetyPromptBin(t, dir),
+		StateDir:                filepath.Join(dir, "state"),
+		ConfigDir:               filepath.Join(dir, "config"),
+		HomeDir:                 dir,
+		ClaudeAutoApproveSafety: true,
+	}, NewHub())
+	t.Cleanup(mgr.Shutdown)
+
+	skip := false
+	s, err := mgr.Create(context.Background(), CreateParams{Agent: "claude", Cwd: dir, Title: "AskMode", Flags: Flags{SkipPermissions: &skip}})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if _, err := s.Prompt(PromptInput{Text: "clean up the stale lock"}); err != nil {
+		t.Fatalf("Prompt: %v", err)
+	}
+	waitUntil(t, 5*time.Second, func() bool { return pendingReqID(s) != "" }, "prompt to wait")
+	time.Sleep(400 * time.Millisecond)
+	if got := readFakeAnswers(t, answers); len(got) != 0 {
+		t.Fatalf("expected prompt to wait in asking mode, got %+v", got)
+	}
+}

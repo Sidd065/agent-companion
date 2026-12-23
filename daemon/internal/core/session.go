@@ -224,8 +224,9 @@ type pendingPerm struct {
 	kind     string // tool|question|plan
 	toolKind string
 	tool     string
-	options  []acp.PermissionOption
-	subagent bool // asked by one of Claude's subagents, not by the turn itself
+	options      []acp.PermissionOption
+	subagent     bool // asked by one of Claude's subagents, not by the turn itself
+	bypassSafety bool // Claude tool safety prompt asked in bypassPermissions mode
 }
 
 // agentProc is a running agent backend: `agy acp` or the Claude Code adapter.
@@ -843,8 +844,9 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 				Kind        string `json:"kind"`
 				Tool        string `json:"tool"`
 				Reason      string `json:"reason"`
-				BlockedPath string `json:"blockedPath"`
-				Subagent    bool   `json:"subagent"`
+				BlockedPath  string `json:"blockedPath"`
+				Subagent     bool   `json:"subagent"`
+				BypassSafety bool   `json:"bypassSafety"`
 				// Refuse it when no one answers in this time (Claude in bypassPermissions mode).
 				AutoDenyAfterMs int64 `json:"autoDenyAfterMs"`
 			} `json:"agentc"`
@@ -864,7 +866,9 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 	if am.Kind == "question" || am.Kind == "plan" {
 		p.Input = tc.RawInput
 	}
-	if isAgyReadPermission(s.meta.Agent, tc.Kind, am.Tool, am.Kind) && (s.meta.AutoAllowReads || (s.m != nil && s.m.AgyAutoAllowReads())) {
+	autoApprove := (isAgyReadPermission(s.meta.Agent, tc.Kind, am.Tool, am.Kind) && (s.meta.AutoAllowReads || (s.m != nil && s.m.AgyAutoAllowReads()))) ||
+		(am.BypassSafety && am.Kind == "tool" && s.m != nil && s.m.ClaudeAutoApproveSafety())
+	if autoApprove {
 		if optID := firstAllowOptionID(req.Options); optID != "" {
 			_, addOp := s.tr.AddPerm(p)
 			s.queueOpsLocked(addOp)
@@ -882,7 +886,7 @@ func (s *Session) onPermission(c *acp.Conn, id json.RawMessage, params json.RawM
 	s.perms[reqID] = &pendingPerm{
 		rpcID: id, conn: c, itemID: it.ID, callID: tc.ToolCallID,
 		key: am.Key, kind: firstNonEmpty(am.Kind, "tool"),
-		toolKind: tc.Kind, tool: am.Tool, options: req.Options, subagent: am.Subagent,
+		toolKind: tc.Kind, tool: am.Tool, options: req.Options, subagent: am.Subagent, bypassSafety: am.BypassSafety,
 	}
 	if am.AutoDenyAfterMs > 0 && firstRejectOptionID(req.Options) != "" {
 		wait := time.Duration(am.AutoDenyAfterMs) * time.Millisecond
@@ -1087,6 +1091,42 @@ func (s *Session) AutoResolvePendingReads() int {
 	s.mu.Lock()
 	for reqID, p := range s.perms {
 		if !isAgyReadPermission(s.meta.Agent, p.toolKind, p.tool, p.kind) {
+			continue
+		}
+		optID := firstAllowOptionID(p.options)
+		if optID == "" {
+			continue
+		}
+		delete(s.perms, reqID)
+		if op, ok := s.tr.ResolvePerm(reqID, "resolved", optID); ok {
+			s.queueOpsLocked(op)
+		}
+		replies = append(replies, toReply{p: p, optID: optID})
+	}
+	s.mu.Unlock()
+	for _, r := range replies {
+		if r.p.conn != nil {
+			_ = r.p.conn.Reply(r.p.rpcID, map[string]any{
+				"outcome": map[string]any{"outcome": "selected", "optionId": r.optID},
+			})
+		}
+	}
+	if len(replies) > 0 {
+		s.emit()
+	}
+	return len(replies)
+}
+
+// AutoResolvePendingSafety immediately approves any pending Claude bypass-mode safety prompts on this session.
+func (s *Session) AutoResolvePendingSafety() int {
+	type toReply struct {
+		p     *pendingPerm
+		optID string
+	}
+	var replies []toReply
+	s.mu.Lock()
+	for reqID, p := range s.perms {
+		if !p.bypassSafety || p.kind != "tool" {
 			continue
 		}
 		optID := firstAllowOptionID(p.options)
