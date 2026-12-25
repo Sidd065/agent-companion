@@ -346,6 +346,10 @@ func (s *Session) summaryLocked() Summary {
 	}
 	if len(m.Checkpoints) > 0 {
 		cp := m.Checkpoints[len(m.Checkpoints)-1]
+		// Per-file checkpoint lists can be hundreds of KB on busy repos; summaries
+		// (hello, sessions.list, session.changed) only need totals, while Detail
+		// keeps the full file list for the opened thread.
+		cp.Files = nil
 		sum.LastCheckpoint = &cp
 	}
 	if s.inflight > 0 && !s.turnStart.IsZero() {
